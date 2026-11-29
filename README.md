@@ -200,8 +200,7 @@ Windows and macOS instructions live in [docs/BUILD-PLATFORMS.md](docs/BUILD-PLAT
 ---
 
 ## Current Status
- - Nocturne is slowing down in development due to other work occupying my time but all pull requests will be looked into if opened.
- - v0.8 Has the base of NocturneUI set. I am starting work on v0.9.x to get crucial features ironed out along with translations set.
+ - at the moment Nocturne is at a cleaning up phase. I am actively ironing out any bugs or vulnerabilities within the code for a smooth 1.0 release.
 ## Star History
 
 <a href="https://www.star-history.com/?repos=neo-xd%2Fnocturne-music&type=date&legend=top-left">
