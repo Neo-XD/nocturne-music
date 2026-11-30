@@ -55,9 +55,11 @@
 	let userShowPanel = $state(false);
 	let volDragging = $state(false);
 
-	// Limusic v1.3.0 Theater auto-fading controls dock
+	const isSpotifyLayout = $derived(prefs.fullscreenLayout === 'spotify');
+
+	// Theater / Spotify auto-hiding controls dock (3s idle in Spotify mode)
 	let controlsVisible = $state(true);
-	let mouseTimer: any = null;
+	let mouseTimer: ReturnType<typeof setTimeout> | null = null;
 
 	let lastX = NaN;
 	let lastY = NaN;
@@ -68,23 +70,39 @@
 		onUserActivity();
 	}
 
-	function onUserActivity() {
-		controlsVisible = true;
+	function scheduleHide() {
 		if (mouseTimer) clearTimeout(mouseTimer);
-		if (!playback.paused) {
+		const delay = isSpotifyLayout ? 3000 : 3500;
+		if (isSpotifyLayout || !playback.paused) {
 			mouseTimer = setTimeout(() => {
-				if (!playback.paused && !volDragging && seekDrag === null) {
+				const canHide = isSpotifyLayout
+					? !userShowPanel && !volDragging && seekDrag === null
+					: !playback.paused && !volDragging && seekDrag === null;
+				if (canHide) {
 					controlsVisible = false;
 				}
-			}, 3500);
+			}, delay);
 		}
 	}
 
+	function onUserActivity() {
+		controlsVisible = true;
+		scheduleHide();
+	}
+
 	$effect(() => {
-		if (playback.paused) {
+		// Re-arm idle timer on mount, layout switch, or play/pause changes.
+		void isSpotifyLayout;
+		void userShowPanel;
+		if (!isSpotifyLayout && playback.paused) {
 			controlsVisible = true;
 			if (mouseTimer) clearTimeout(mouseTimer);
+		} else {
+			scheduleHide();
 		}
+		return () => {
+			if (mouseTimer) clearTimeout(mouseTimer);
+		};
 	});
 
 	function durationSecs(d?: string): number | undefined {
@@ -266,7 +284,7 @@
 
 <!-- Fullscreen Root Container: Covers whole screen at z-[90] -->
 <div
-	class="fixed inset-0 z-[90] flex flex-col select-none overflow-hidden bg-background text-foreground animate-in fade-in-0 duration-300 {!userShowPanel && (!controlsVisible && !playback.paused) ? 'cursor-none [&_*]:cursor-none' : ''}"
+	class="fixed inset-0 z-[90] flex flex-col select-none overflow-hidden bg-background text-foreground animate-in fade-in-0 duration-300 {!userShowPanel && !controlsVisible && (isSpotifyLayout || !playback.paused) ? 'cursor-none [&_*]:cursor-none' : ''}"
 	tabindex="-1"
 >
 	<!-- Dynamic Background: Canvas Motion OR Shaders OR Static Cover Wash -->
@@ -307,10 +325,11 @@
 		style="background: radial-gradient(120% 120% at 50% 15%, color-mix(in srgb, var(--primary) 45%, transparent) 0%, transparent 65%), radial-gradient(90% 90% at 85% 85%, color-mix(in srgb, var(--primary) 25%, transparent) 0%, transparent 70%);"
 	></div>
 
-	<!-- Top Header Bar (With generous top padding from screen edge) -->
-	<header
-		class="relative z-20 flex shrink-0 items-center justify-between px-8 pt-16 pb-6 sm:px-14 sm:pt-20 xl:px-20 xl:pt-24 transition-opacity duration-500 {!userShowPanel && (!controlsVisible && !playback.paused) ? 'opacity-0 pointer-events-none' : 'opacity-100 pointer-events-auto'}"
-	>
+	<!-- Top Header Bar (Hidden in Spotify minimalist mode until a side panel is opened) -->
+	{#if !isSpotifyLayout || userShowPanel}
+		<header
+			class="relative z-20 flex shrink-0 items-center justify-between px-8 pt-16 pb-6 sm:px-14 sm:pt-20 xl:px-20 xl:pt-24 transition-opacity duration-500 {!userShowPanel && (!controlsVisible && !playback.paused) ? 'opacity-0 pointer-events-none' : 'opacity-100 pointer-events-auto'}"
+		>
 		<div class="flex items-center gap-3.5 min-w-0">
 			<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-foreground/10 text-foreground backdrop-blur-md shadow-sm border border-white/10">
 				<HugeiconsIcon icon={MusicNote01Icon} class="h-4.5 w-4.5" />
@@ -393,6 +412,7 @@
 			</Button>
 		</div>
 	</header>
+	{/if}
 
 	<!-- Main Content Area -->
 	<div class="relative z-10 flex min-h-0 flex-1 w-full overflow-hidden">
@@ -648,6 +668,255 @@
 						<CommentsView videoId={playback.now?.videoId} />
 					</section>
 				{/if}
+			</main>
+		{:else if isSpotifyLayout}
+			<!-- Spotify Minimalist Fullscreen Layout: Centered artwork, bottom-left info, 3s idle slide-up controls -->
+			<main
+				class="relative flex h-full w-full min-h-0 items-center justify-center p-8"
+				onwheel={wheelVolume}
+			>
+				<div
+					role="button"
+					tabindex="0"
+					onclick={() => handleTogglePause()}
+					onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleTogglePause()}
+					class="group/art relative aspect-square w-[min(46vw,54vh,30rem)] overflow-hidden rounded-2xl ring-1 ring-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.55)] transition-transform duration-300 hover:scale-[1.01] cursor-pointer"
+					title={playback.paused ? 'Play' : 'Pause'}
+				>
+					{#if coverSrc}
+						<img
+							src={coverSrc}
+							alt={playback.now?.title ?? 'Album Art'}
+							class="h-full w-full object-cover transition duration-500 group-hover/art:scale-102"
+							in:fade={{ duration: 250 }}
+						/>
+						{#if prefs.animatedAlbumArt && canvasUrl}
+							<!-- svelte-ignore a11y_media_has_caption -->
+							<video
+								bind:this={theaterCanvasVideoEl}
+								src={canvasUrl}
+								autoplay
+								loop
+								muted
+								playsinline
+								onloadeddata={() => (canvasReady = true)}
+								oncanplay={() => (canvasReady = true)}
+								class="pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ease-out {canvasReady ? 'opacity-100' : 'opacity-0'} group-hover/art:scale-102"
+							></video>
+						{/if}
+					{:else}
+						<div class="flex h-full w-full items-center justify-center bg-muted text-muted-foreground/40">
+							<HugeiconsIcon icon={MusicNote01Icon} class="h-28 w-28" />
+						</div>
+					{/if}
+				</div>
+
+				<!-- Bottom-left track metadata (glides up smoothly when playback controls appear) -->
+				<div
+					class="pointer-events-none fixed bottom-9 left-10 right-10 sm:left-14 sm:right-14 z-20 max-w-2xl transition-transform duration-300 ease-out {controlsVisible ? '-translate-y-28 sm:-translate-y-32' : 'translate-y-0'}"
+				>
+					<h2 class="truncate font-heading text-xl sm:text-2xl font-bold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.5)]">
+						{playback.now?.title ?? 'Nothing playing'}
+					</h2>
+					<div class="mt-0.5 flex items-center gap-1.5 text-sm font-medium text-white/75 drop-shadow-[0_1px_6px_rgba(0,0,0,0.45)] truncate">
+						<span class="truncate pointer-events-auto">
+							<ArtistLine
+								runs={playback.now?.artistRuns}
+								text={playback.now?.artists ?? ''}
+								class="text-white/75 hover:text-white transition-colors"
+							/>
+						</span>
+						{#if playback.now?.audioQuality}
+							<span class="shrink-0 text-white/50">•</span>
+							<span class="shrink-0 text-white/75">{playback.now.audioQuality}</span>
+						{/if}
+					</div>
+				</div>
+
+				<!-- Slide-up playback controls dock (hidden after 3s idle, slides up smoothly on cursor activity) -->
+				<div
+					class="fixed inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/80 via-black/45 to-transparent px-10 pt-10 pb-7 sm:px-14 transition-all duration-300 ease-out {controlsVisible ? 'translate-y-0 opacity-100 pointer-events-auto' : 'translate-y-full opacity-0 pointer-events-none'}"
+				>
+					<div class="w-full">
+						<div class="flex items-center gap-3">
+							<span class="w-10 text-right text-xs font-medium tabular-nums text-white/75">
+								{fmt(currentPos)}
+							</span>
+							<div class="flex-1">
+								{#if prefs.waveformSeekbar}
+									<WaveformSeekbar
+										position={currentPos}
+										duration={durationNum || 0}
+										height={22}
+										barCount={96}
+										onSeek={(v) => (seekDrag = v)}
+										onCommit={(v) => {
+											seekDrag = null;
+											handleSeek(v);
+										}}
+									/>
+								{:else}
+									<input
+										type="range"
+										class="range theater-range w-full cursor-pointer"
+										style="--pct:{progressPct}%"
+										min="0"
+										max={durationNum || 0}
+										value={currentPos}
+										oninput={onSeekInput}
+										onchange={onSeekCommit}
+										aria-label="Seek position"
+									/>
+								{/if}
+							</div>
+							<span class="w-10 text-left text-xs font-medium tabular-nums text-white/75">
+								{playback.now?.duration ?? fmt(durationNum)}
+							</span>
+						</div>
+
+						<div class="mt-4 grid grid-cols-3 items-center gap-4">
+							<!-- Left: Like & Add to playlist -->
+							<div class="flex items-center gap-2">
+								<button
+									type="button"
+									onclick={toggleLike}
+									class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+									aria-label="Like"
+								>
+									<HugeiconsIcon
+										icon={FavouriteIcon}
+										class="h-5 w-5 {playback.rating === 'like' ? 'fill-primary text-primary' : ''}"
+									/>
+								</button>
+								{#if currentSong}
+									<button
+										type="button"
+										onclick={() => openAddToPlaylist(currentSong)}
+										class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+										aria-label="Add to playlist"
+									>
+										<HugeiconsIcon icon={Add01Icon} class="h-5 w-5" />
+									</button>
+								{/if}
+							</div>
+
+							<!-- Center: Transport -->
+							<div class="flex items-center justify-center gap-4 sm:gap-5">
+								<button
+									type="button"
+									onclick={() => api.toggleShuffle()}
+									class="relative flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+									aria-label="Shuffle"
+								>
+									<HugeiconsIcon icon={ShuffleIcon} class="h-4.5 w-4.5 {playback.queue.shuffle ? 'text-primary' : ''}" />
+									{#if playback.queue.shuffle}
+										<span class="absolute bottom-1 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary"></span>
+									{/if}
+								</button>
+								<button
+									type="button"
+									onclick={() => handlePrevTrack()}
+									class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-white/90 transition-colors hover:bg-white/10 hover:text-white"
+									aria-label="Previous track"
+								>
+									<HugeiconsIcon icon={PreviousIcon} class="h-6 w-6" />
+								</button>
+								<button
+									type="button"
+									onclick={() => handleTogglePause()}
+									class="flex h-12 w-12 cursor-pointer items-center justify-center rounded-full bg-white text-black shadow-lg transition hover:scale-105 active:scale-95"
+									aria-label={playback.paused ? 'Play' : 'Pause'}
+								>
+									<HugeiconsIcon icon={playback.paused ? PlayIcon : PauseIcon} class="h-6 w-6 fill-current" />
+								</button>
+								<button
+									type="button"
+									onclick={() => handleNextTrack()}
+									class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-white/90 transition-colors hover:bg-white/10 hover:text-white"
+									aria-label="Next track"
+								>
+									<HugeiconsIcon icon={NextIcon} class="h-6 w-6" />
+								</button>
+								<button
+									type="button"
+									onclick={cycleRepeat}
+									class="relative flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+									aria-label="Repeat: {repeat}"
+								>
+									<HugeiconsIcon
+										icon={repeat === 'one' ? RepeatOne01Icon : RepeatIcon}
+										class="h-4.5 w-4.5 {repeat !== 'off' ? 'text-primary' : ''}"
+									/>
+									{#if repeat !== 'off'}
+										<span class="absolute bottom-1 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary"></span>
+									{/if}
+								</button>
+							</div>
+
+							<!-- Right: Panels, Volume & Exit -->
+							<div class="flex items-center justify-end gap-2">
+								<button
+									type="button"
+									onclick={() => {
+										activeTab = 'lyrics';
+										userShowPanel = true;
+									}}
+									class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+									aria-label="Lyrics"
+									title="Lyrics (L)"
+								>
+									<HugeiconsIcon icon={Mic01Icon} class="h-4.5 w-4.5" />
+								</button>
+								<button
+									type="button"
+									onclick={() => {
+										activeTab = 'queue';
+										userShowPanel = true;
+									}}
+									class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+									aria-label="Queue"
+									title="Queue (Q)"
+								>
+									<HugeiconsIcon icon={Queue01Icon} class="h-4.5 w-4.5" />
+								</button>
+								<div class="hidden sm:flex items-center gap-2 ml-1">
+									<button
+										type="button"
+										onclick={toggleMute}
+										class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+										aria-label={playback.volume === 0 ? 'Unmute' : 'Mute'}
+									>
+										<HugeiconsIcon
+											icon={playback.volume === 0 ? VolumeMute02Icon : VolumeHighIcon}
+											class="h-4 w-4"
+										/>
+									</button>
+									<input
+										type="range"
+										class="range w-24 cursor-pointer"
+										style="--pct:{playback.volume}%"
+										min="0"
+										max="100"
+										value={playback.volume}
+										onpointerdown={() => (volDragging = true)}
+										oninput={(e) => dragVolume(Number(e.currentTarget.value))}
+										onchange={(e) => commitVolume(Number(e.currentTarget.value))}
+										aria-label="Volume"
+									/>
+								</div>
+								<button
+									type="button"
+									onclick={() => (np.fullscreenOpen = false)}
+									class="ml-1 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+									aria-label="Exit Fullscreen (Esc)"
+									title="Exit Fullscreen (Esc)"
+								>
+									<HugeiconsIcon icon={Cancel01Icon} class="h-4.5 w-4.5" />
+								</button>
+							</div>
+						</div>
+					</div>
+				</div>
 			</main>
 		{:else}
 			<!-- Centered Theater View (Click artwork to pause/play, scroll volume, auto-fade controls) -->

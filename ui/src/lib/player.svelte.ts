@@ -96,6 +96,33 @@ export const APP_LAYOUT_PRESETS: AppLayoutPreset[] = [
 	}
 ];
 
+export type FullscreenLayoutMode = 'nocturne' | 'spotify';
+
+export interface FullscreenLayoutPreset {
+	id: FullscreenLayoutMode;
+	name: string;
+	subtitle: string;
+	badge: string;
+	description: string;
+}
+
+export const FULLSCREEN_LAYOUT_PRESETS: FullscreenLayoutPreset[] = [
+	{
+		id: 'nocturne',
+		name: 'Nocturne (Default)',
+		subtitle: 'Theater View',
+		badge: 'Default',
+		description: 'Centered artwork, title, and integrated theater transport dock with quick side panels.'
+	},
+	{
+		id: 'spotify',
+		name: 'Spotify',
+		subtitle: 'Minimalist Focus',
+		badge: 'Spotify',
+		description: 'Centered artwork with bottom-left track info and slide-up playback controls that auto-hide after 3s idle.'
+	}
+];
+
 function getInitialFloatingMode(): FloatingSidebarMode {
 	if (!browser) return 'both';
 	const savedMode = localStorage.getItem('floating_sidebar_mode') as FloatingSidebarMode | null;
@@ -108,6 +135,7 @@ function getInitialFloatingMode(): FloatingSidebarMode {
 }
 
 export type LyricsAnimationStyle =
+	| 'spicy'
 	| 'wave'
 	| 'apple'
 	| 'apple_v2'
@@ -125,6 +153,11 @@ export interface LyricsAnimationOption {
 }
 
 export const LYRICS_ANIMATION_OPTIONS: LyricsAnimationOption[] = [
+	{
+		id: 'spicy',
+		label: 'Spicy Lyrics (Spicetify)',
+		description: 'Smooth syllable gradient sweep, soft luminous glow, gentle word float, and spring auto-scroll'
+	},
 	{
 		id: 'wave',
 		label: 'Fluid Wave',
@@ -180,8 +213,13 @@ export const prefs = $state({
 		const saved = localStorage.getItem('app_layout_mode');
 		return saved === 'applemusic' ? 'applemusic' : 'default';
 	})(),
+	fullscreenLayout: ((): FullscreenLayoutMode => {
+		if (!browser) return 'nocturne';
+		const saved = localStorage.getItem('fullscreen_layout_mode');
+		return saved === 'spotify' ? 'spotify' : 'nocturne';
+	})(),
 	customizationMode: (browser ? (localStorage.getItem('customization_mode') as 'basic' | 'extreme') : null) || 'basic',
-	lyricsAnimationStyle: (browser ? (localStorage.getItem('lyrics_animation_style') as LyricsAnimationStyle) : null) || 'wave',
+	lyricsAnimationStyle: (browser ? (localStorage.getItem('lyrics_animation_style') as LyricsAnimationStyle) : null) || 'spicy',
 	musicVideos: false,
 	filterExplicit: false,
 	animatedArtwork: true,
@@ -245,6 +283,13 @@ export function setAppLayout(layout: AppLayoutMode) {
 	if (browser) {
 		localStorage.setItem('app_layout_mode', layout);
 		document.documentElement.dataset.appLayout = layout;
+	}
+}
+
+export function setFullscreenLayout(layout: FullscreenLayoutMode) {
+	prefs.fullscreenLayout = layout;
+	if (browser) {
+		localStorage.setItem('fullscreen_layout_mode', layout);
 	}
 }
 

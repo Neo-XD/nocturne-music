@@ -118,7 +118,11 @@
 <div
 	class="relative w-full min-w-0"
 	onfocusout={(e) => {
-		if (!e.currentTarget.contains(e.relatedTarget as Node | null)) close();
+		const next = e.relatedTarget as Node | null;
+		if (e.currentTarget.contains(next)) return;
+		if (next instanceof Element && next.closest('[data-track-menu-portal]')) return;
+		if (document.querySelector('[data-track-menu-portal]')) return;
+		close();
 	}}
 >
 	<Input
@@ -253,6 +257,7 @@
 								<TrackMenu
 									song={asSong(item)}
 									triggerClass="track-menu-trigger"
+									onAction={close}
 									onAdd={() => {
 										close();
 										openAddToPlaylist(asSong(item));

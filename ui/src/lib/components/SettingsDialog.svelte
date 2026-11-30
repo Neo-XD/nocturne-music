@@ -70,7 +70,9 @@
 		playback,
 		setAppLayout,
 		APP_LAYOUT_PRESETS,
-		type AppLayoutMode
+		type AppLayoutMode,
+		setFullscreenLayout,
+		FULLSCREEN_LAYOUT_PRESETS
 	} from '$lib/player.svelte';
 	import DiscordSettings from '$lib/components/DiscordSettings.svelte';
 	import DiscordIcon from '$lib/components/DiscordIcon.svelte';
@@ -91,6 +93,7 @@
 	import Changelog from '$lib/components/Changelog.svelte';
 	import AppleIcon from '$lib/components/icons/AppleIcon.svelte';
 	import SpotifyConnectSettings from '$lib/components/SpotifyConnectSettings.svelte';
+	import SpotifyIcon from '$lib/components/icons/SpotifyIcon.svelte';
 	import NocturneIcon from '$lib/components/icons/NocturneIcon.svelte';
 	import * as Popover from '$lib/components/ui/popover';
 	import {
@@ -1921,6 +1924,12 @@
 											title: 'Interface Layout Style',
 											desc: 'Choose between the signature Nocturne glassmorphic interface and the Cupertino-inspired Apple Music pill dock.',
 											below: appLayoutSelector,
+											tall: true
+										})}
+										{@render row({
+											title: 'Fullscreen Mode Layout',
+											desc: 'Choose between Nocturne\'s theater view and Spotify\'s minimalist centered artwork with auto-hiding slide-up controls.',
+											below: fullscreenLayoutSelector,
 											tall: true
 										})}
 									</div>
@@ -4134,6 +4143,51 @@
 							<NocturneIcon class="size-5" />
 						{:else if preset.id === 'applemusic'}
 							<AppleIcon class="size-5 text-rose-500" />
+						{/if}
+					</div>
+					{#if isSelected}
+						<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase bg-primary text-primary-foreground">
+							<HugeiconsIcon icon={Tick02Icon} size={11} strokeWidth={2.8} />
+							Active
+						</span>
+					{:else}
+						<span class="text-[10px] text-muted-foreground/70 uppercase tracking-wider font-medium">
+							{preset.badge}
+						</span>
+					{/if}
+				</div>
+
+				<h4 class="text-xs font-semibold text-foreground tracking-tight flex items-center gap-1.5">
+					{preset.name}
+				</h4>
+				<span class="text-[11px] font-medium text-primary/80 mb-1">{preset.subtitle}</span>
+				<p class="text-[11px] leading-relaxed text-muted-foreground mt-0.5">
+					{preset.description}
+				</p>
+			</button>
+		{/each}
+	</div>
+{/snippet}
+{#snippet fullscreenLayoutSelector()}
+	<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+		{#each FULLSCREEN_LAYOUT_PRESETS as preset (preset.id)}
+			{@const isSelected = prefs.fullscreenLayout === preset.id}
+			<button
+				type="button"
+				onclick={() => {
+					setFullscreenLayout(preset.id);
+					toast.success(`Switched fullscreen layout to ${preset.name}`);
+				}}
+				class="group relative flex flex-col items-start p-3.5 rounded-xl border text-left transition-all cursor-pointer {isSelected
+					? 'border-primary bg-primary/10 shadow-sm ring-1 ring-primary/40'
+					: 'border-border/60 bg-muted/20 hover:border-border hover:bg-muted/40'}"
+			>
+				<div class="flex items-center justify-between w-full mb-2.5">
+					<div class="flex items-center justify-center size-9 rounded-lg border border-border/50 {isSelected ? 'bg-primary/20 text-primary' : 'bg-card text-foreground group-hover:scale-105 transition-transform'}">
+						{#if preset.id === 'nocturne'}
+							<NocturneIcon class="size-5" />
+						{:else if preset.id === 'spotify'}
+							<SpotifyIcon class="size-5 text-emerald-500" />
 						{/if}
 					</div>
 					{#if isSelected}

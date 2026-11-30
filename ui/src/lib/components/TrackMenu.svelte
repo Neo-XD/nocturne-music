@@ -58,6 +58,7 @@
 		triggerClass = '',
 		onAdd,
 		onRemove,
+		onAction,
 		removeLabel = 'Remove from playlist',
 		linksOnly = false
 	}: {
@@ -68,6 +69,8 @@
 		onAdd?: () => void;
 		/** Adds a remove menu item (label via `removeLabel`). */
 		onRemove?: () => void;
+		/** Fired after any menu action runs (lets search popups dismiss after the action). */
+		onAction?: () => void;
 		removeLabel?: string;
 		/** Player-bar variant: ⋮ trigger, and only artist/album/shortcuts (queue and like already
 		    have their own buttons there). */
@@ -116,6 +119,7 @@
 		e.stopPropagation();
 		menuOpen = false;
 		action?.();
+		onAction?.();
 	}
 	// Right-clicking off the menu dismisses it, same as a left click: the backdrop swallows the
 	// event, so the row underneath never sees it.
@@ -134,7 +138,13 @@
 </script>
 
 <button
+	type="button"
 	class="{triggerClass} {menuOpen ? 'opacity-100' : ''}"
+	onmousedown={(e) => {
+		e.preventDefault();
+		e.stopPropagation();
+	}}
+	onpointerdown={(e) => e.stopPropagation()}
 	onclick={openMenu}
 	aria-label="Track options"
 	{@attach ctxHost(openMenu)}
@@ -150,15 +160,22 @@
 
 {#if menuOpen}
 	<button
-		class="fixed inset-0 z-40 cursor-default"
+		type="button"
+		data-track-menu-portal
+		class="track-menu-portal fixed inset-0 z-[10000] cursor-default"
+		onpointerdown={(e) => e.stopPropagation()}
 		onclick={close}
 		oncontextmenu={close}
 		aria-label="Close menu"
 		{@attach toBody}
 	></button>
 	<div
-		class="fixed z-50 min-w-44 animate-in rounded-lg border border-border/80 bg-popover/85 p-1 text-popover-foreground shadow-2xl backdrop-blur-2xl duration-150 fade-in-0 zoom-in-95"
+		role="menu"
+		tabindex="-1"
+		data-track-menu-portal
+		class="track-menu-portal fixed z-[10001] min-w-44 animate-in rounded-lg border border-border/80 bg-popover/85 p-1 text-popover-foreground shadow-2xl backdrop-blur-2xl duration-150 fade-in-0 zoom-in-95"
 		style={anchor.style}
+		onpointerdown={(e) => e.stopPropagation()}
 		{@attach toBody}
 		{@attach fitMenu(anchor)}
 	>

@@ -127,7 +127,9 @@
 
 	const needsFrameClock = $derived(
 		!!lyrics?.synced &&
-		(currentAnimStyle === 'apple_v2' || lyrics.lines.some((l) => (l.words?.length ?? 0) > 0))
+		(currentAnimStyle === 'spicy' ||
+			currentAnimStyle === 'apple_v2' ||
+			lyrics.lines.some((l) => (l.words?.length ?? 0) > 0))
 	);
 
 	$effect(() => {
@@ -189,6 +191,7 @@
 	// Linger duration based on chosen animation style
 	const lingerMs = $derived.by(() => {
 		const s = currentAnimStyle;
+		if (s === 'spicy') return 140;
 		if (s === 'wave') return 180;
 		if (s === 'apple' || s === 'apple_v2') return 120;
 		if (s === 'glow') return 200;
@@ -277,9 +280,54 @@
 	// Auto-scroll pauses while the user is scrolling (wheel/touch/scrollbar), resumes after 3s.
 	let userScrollUntil = 0;
 	let hasScrolled = false;
+	let springRaf = 0;
+	let springPos = 0;
+	let springTarget = 0;
+	let springVelocity = 0;
+
+	function stopSpringScroll() {
+		if (springRaf) {
+			cancelAnimationFrame(springRaf);
+			springRaf = 0;
+		}
+		springVelocity = 0;
+	}
+
+	function springScrollTo(el: HTMLElement, target: number) {
+		const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+		springTarget = Math.max(0, Math.min(target, maxScroll));
+		if (!springRaf) {
+			springPos = el.scrollTop;
+			let lastTime = performance.now();
+			const step = (now: number) => {
+				if (!scroller || Date.now() < userScrollUntil) {
+					stopSpringScroll();
+					return;
+				}
+				const dt = Math.min((now - lastTime) / 1000, 0.05);
+				lastTime = now;
+				const displacement = springTarget - springPos;
+				const accel = displacement * 180 - springVelocity * 26;
+				springVelocity += accel * dt;
+				springPos += springVelocity * dt;
+				if (Math.abs(displacement) < 0.5 && Math.abs(springVelocity) < 5) {
+					scroller.scrollTop = springTarget;
+					stopSpringScroll();
+					return;
+				}
+				scroller.scrollTop = springPos;
+				springRaf = requestAnimationFrame(step);
+			};
+			springRaf = requestAnimationFrame(step);
+		}
+	}
+
 	function onUserScroll() {
+		stopSpringScroll();
 		userScrollUntil = Date.now() + 3000;
 	}
+
+	$effect(() => () => stopSpringScroll());
 
 	let wasExpanded: boolean | undefined;
 
@@ -310,23 +358,23 @@
 			return;
 		}
 		if (Date.now() < userScrollUntil) return;
-		if (i === 0) {
-			scroller.scrollTo({
-				top: 0,
-				behavior: hasScrolled ? 'smooth' : 'instant'
-			});
-			hasScrolled = true;
-			return;
-		}
 		const line = scroller.querySelector(`[data-line="${i}"]`);
 		if (!line) return;
 		const lineRect = line.getBoundingClientRect();
 		const boxRect = scroller.getBoundingClientRect();
-		scroller.scrollTo({
-			top:
-				scroller.scrollTop + (lineRect.top - boxRect.top) - (boxRect.height - lineRect.height) / 2,
-			behavior: hasScrolled ? 'smooth' : 'instant'
-		});
+		const targetTop =
+			i === 0 && !expanded
+				? 0
+				: scroller.scrollTop + (lineRect.top - boxRect.top) - (boxRect.height - lineRect.height) / 2;
+		if (hasScrolled && currentAnimStyle === 'spicy') {
+			springScrollTo(scroller, targetTop);
+		} else {
+			stopSpringScroll();
+			scroller.scrollTo({
+				top: targetTop,
+				behavior: hasScrolled ? 'smooth' : 'instant'
+			});
+		}
 		hasScrolled = true;
 	});
 
@@ -371,6 +419,12 @@
 	}
 
 	function getAppleV2GraphemeBackground(progress: number): string {
+		if (progress <= 0) {
+			return 'linear-gradient(90deg, color-mix(in srgb, var(--foreground) 35%, transparent) 0%, color-mix(in srgb, var(--foreground) 35%, transparent) 100%)';
+		}
+		if (progress >= 1) {
+			return 'linear-gradient(90deg, var(--foreground) 0%, var(--foreground) 100%)';
+		}
 		const smooth = easeSwipe(progress);
 		const pct = Math.min(100, Math.max(0, Math.round(smooth * 100)));
 		const tail = Math.min(100, pct + 4);
@@ -385,58 +439,115 @@
 		const pct = Math.min(100, Math.max(0, Math.round(progress * 100)));
 		const tail = Math.min(100, pct + 4);
 
+		if (style === 'spicy') {
+			const dim = 'color-mix(in srgb, var(--foreground) 34%, transparent)';
+			if (rawProgress <= 0) {
+				return {
+					bg: `linear-gradient(90deg, ${dim} 0%, ${dim} 100%)`,
+					cls: '',
+					style: 'transform: translate3d(0, 0px, 0) scale(1); will-change: transform;'
+				};
+			}
+			if (isFinished) {
+				return {
+					bg: 'linear-gradient(90deg, var(--foreground) 0%, var(--foreground) 100%)',
+					cls: '',
+					style: 'transform: translate3d(0, -2.20px, 0) scale(1); filter: drop-shadow(0 0 4.0px rgba(255,255,255,0.18)); will-change: transform;'
+				};
+			}
+			const lead = Math.max(0, pct - 4);
+			const feather = Math.min(100, pct + 10);
+			// C1-continuous lift: 0px at t=0 -> smooth peak -> -2.20px at t=1 (zero snap at either end).
+			const rise = 1 - Math.pow(1 - progress, 3);
+			const pulse = Math.sin(progress * Math.PI);
+			const liftPx = -(rise * 2.2 + pulse * 0.8);
+			const scale = 1 + pulse * 0.032;
+			const glowPx = (4 + pulse * 10).toFixed(1);
+			const glowAlpha = (0.18 + pulse * 0.48).toFixed(2);
+			return {
+				bg: `linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${lead}%, ${dim} ${feather}%, ${dim} 100%)`,
+				cls: '',
+				style: `transform: translate3d(0, ${liftPx.toFixed(2)}px, 0) scale(${scale.toFixed(4)}); filter: drop-shadow(0 0 ${glowPx}px rgba(255,255,255,${glowAlpha})); will-change: transform;`
+			};
+		}
 		if (style === 'wave') {
 			return {
 				bg: `linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${pct}%, color-mix(in srgb, var(--foreground) 75%, transparent) ${Math.min(100, pct + 2)}%, var(--muted-foreground) ${tail}%, var(--muted-foreground) 100%)`,
-				cls: isCurrent ? 'scale-[1.025] drop-shadow-[0_0_12px_rgba(255,255,255,0.4)]' : ''
+				cls: isCurrent ? 'scale-[1.025] drop-shadow-[0_0_12px_rgba(255,255,255,0.4)]' : '',
+				style: ''
 			};
 		}
 		if (style === 'apple') {
 			return {
 				bg: `linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${pct}%, color-mix(in srgb, var(--foreground) 38%, transparent) ${tail}%, color-mix(in srgb, var(--foreground) 38%, transparent) 100%)`,
-				cls: isCurrent ? 'scale-[1.02] drop-shadow-[0_0_12px_rgba(255,255,255,0.5)]' : ''
+				cls: isCurrent ? 'scale-[1.02] drop-shadow-[0_0_12px_rgba(255,255,255,0.5)]' : '',
+				style: ''
 			};
 		}
 		if (style === 'karaoke') {
 			return {
 				bg: `linear-gradient(90deg, var(--primary) 0%, var(--primary) ${pct}%, var(--muted-foreground) ${Math.min(100, pct + 1)}%, var(--muted-foreground) 100%)`,
-				cls: isCurrent ? 'scale-[1.01] drop-shadow-[0_0_10px_rgba(var(--primary-rgb,255,255,255),0.5)]' : ''
+				cls: isCurrent ? 'scale-[1.01] drop-shadow-[0_0_10px_rgba(var(--primary-rgb,255,255,255),0.5)]' : '',
+				style: ''
 			};
 		}
 		if (style === 'glow') {
 			return {
 				bg: `linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${pct}%, color-mix(in srgb, var(--foreground) 50%, var(--muted-foreground)) ${Math.min(100, pct + 6)}%, var(--muted-foreground) ${Math.min(100, pct + 12)}%, var(--muted-foreground) 100%)`,
-				cls: isCurrent ? 'drop-shadow-[0_0_16px_rgba(var(--primary-rgb,255,255,255),0.75)]' : ''
+				cls: isCurrent ? 'drop-shadow-[0_0_16px_rgba(var(--primary-rgb,255,255,255),0.75)]' : '',
+				style: ''
 			};
 		}
 		if (style === 'slide') {
 			return {
 				bg: `linear-gradient(90deg, var(--primary) 0%, var(--primary) ${pct}%, var(--muted-foreground) ${Math.min(100, pct + 1)}%, var(--muted-foreground) 100%)`,
-				cls: ''
+				cls: '',
+				style: ''
 			};
 		}
 		if (style === 'fade') {
 			return {
 				bg: `linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${pct}%, color-mix(in srgb, var(--foreground) 50%, var(--muted-foreground)) ${Math.min(100, pct + 6)}%, var(--muted-foreground) ${Math.min(100, pct + 12)}%, var(--muted-foreground) 100%)`,
-				cls: ''
+				cls: '',
+				style: ''
 			};
 		}
 		if (style === 'og') {
 			return {
 				bg: `linear-gradient(90deg, var(--primary) 0%, var(--primary) ${pct}%, var(--muted-foreground) ${Math.min(100, pct + 1)}%, var(--muted-foreground) 100%)`,
-				cls: ''
+				cls: '',
+				style: ''
 			};
 		}
 		// 'none' / static
 		const solid = isFinished || isCurrent ? 100 : 0;
 		return {
 			bg: `linear-gradient(90deg, var(--foreground) ${solid}%, var(--muted-foreground) ${solid}%)`,
-			cls: ''
+			cls: '',
+			style: ''
 		};
+	}
+
+	function getSpicyLineSweepBg(index: number, currentMs: number): string {
+		const timing = lineTimings[index];
+		const dim = 'color-mix(in srgb, var(--foreground) 38%, transparent)';
+		if (!timing || timing.endMs <= timing.startMs) return '';
+		const raw = (currentMs - timing.startMs) / (timing.endMs - timing.startMs);
+		if (raw <= 0) {
+			return `background-image: linear-gradient(90deg, ${dim} 0%, ${dim} 100%);`;
+		}
+		if (raw >= 1) {
+			return 'background-image: linear-gradient(90deg, var(--foreground) 0%, var(--foreground) 100%);';
+		}
+		const pct = Math.round(easeSwipe(raw) * 100);
+		const lead = Math.max(0, pct - 4);
+		const feather = Math.min(100, pct + 12);
+		return `background-image: linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${lead}%, ${dim} ${feather}%, ${dim} 100%);`;
 	}
 
 	function getLineFallbackClass(isHighlight: boolean, style: LyricsAnimationStyle): string {
 		if (!isHighlight) return '';
+		if (style === 'spicy') return 'bg-clip-text text-transparent [-webkit-text-fill-color:transparent] font-bold drop-shadow-[0_0_14px_rgba(255,255,255,0.45)]';
 		if (style === 'wave') return 'text-foreground font-bold';
 		if (style === 'apple' || style === 'apple_v2') return 'text-foreground drop-shadow-[0_0_16px_rgba(255,255,255,0.35)]';
 		if (style === 'karaoke') return 'text-primary font-bold';
@@ -449,6 +560,7 @@
 
 	function getLineClasses(isHighlight: boolean, isPast: boolean, dist: number, style: LyricsAnimationStyle): string {
 		if (isHighlight) {
+			if (style === 'spicy') return 'scale-[1.03] -translate-y-0.5 text-foreground font-bold opacity-100 blur-0 drop-shadow-[0_0_18px_rgba(255,255,255,0.28)]';
 			if (style === 'wave') return 'scale-[1.03] -translate-y-0.5 text-foreground font-bold opacity-100 blur-0 drop-shadow-[0_0_16px_rgba(255,255,255,0.35)]';
 			if (style === 'apple' || style === 'apple_v2') return 'scale-[1.025] -translate-y-0.5 text-foreground font-bold opacity-100 blur-0 drop-shadow-[0_0_18px_rgba(255,255,255,0.35)]';
 			if (style === 'karaoke') return 'scale-100 translate-y-0 text-foreground font-bold opacity-100 blur-0 drop-shadow-[0_0_12px_rgba(var(--primary-rgb,255,255,255),0.4)]';
@@ -460,6 +572,11 @@
 		}
 
 		if (isPast) {
+			if (style === 'spicy') {
+				if (dist === 1) return 'scale-100 translate-y-0 font-semibold text-muted-foreground/75 opacity-65 blur-[0.35px] hover:blur-none hover:opacity-95';
+				if (dist === 2) return 'scale-100 translate-y-0 font-medium text-muted-foreground/55 opacity-45 blur-[0.9px] hover:blur-none hover:opacity-90';
+				return 'scale-100 translate-y-0 font-medium text-muted-foreground/45 opacity-30 blur-[1.6px] hover:blur-none hover:opacity-85';
+			}
 			if (style === 'wave') {
 				if (dist === 1) return 'scale-100 translate-y-0 font-semibold text-muted-foreground/80 opacity-75 blur-0 hover:blur-none hover:opacity-100';
 				if (dist === 2) return 'scale-100 translate-y-0 font-medium text-muted-foreground/60 opacity-50 blur-[0.6px] hover:blur-none hover:opacity-90';
@@ -492,6 +609,11 @@
 		}
 
 		// Upcoming lines
+		if (style === 'spicy') {
+			if (dist === 1) return 'scale-100 translate-y-0 font-semibold text-muted-foreground/80 opacity-65 blur-[0.35px] hover:blur-none hover:opacity-95';
+			if (dist === 2) return 'scale-100 translate-y-0 font-medium text-muted-foreground/60 opacity-45 blur-[0.9px] hover:blur-none hover:opacity-90';
+			return 'scale-100 translate-y-0 font-medium text-muted-foreground/50 opacity-30 blur-[1.6px] hover:blur-none hover:opacity-85';
+		}
 		if (style === 'wave') {
 			if (dist === 1) return 'scale-100 translate-y-0 font-semibold text-muted-foreground/80 opacity-75 blur-0 hover:blur-none hover:opacity-100';
 			if (dist === 2) return 'scale-100 translate-y-0 font-medium text-muted-foreground/60 opacity-50 blur-[0.6px] hover:blur-none hover:opacity-90';
@@ -620,10 +742,10 @@
 									{#if isHighlight}
 										{@const renderInfo = getWordRenderInfo(word, posMs, currentAnimStyle)}
 										<span
-											class="inline-block bg-clip-text text-transparent [-webkit-text-fill-color:transparent] transition-transform duration-100 ease-out {isWordEnd
+											class="inline-block bg-clip-text text-transparent [-webkit-text-fill-color:transparent] {currentAnimStyle === 'spicy' ? '' : 'transition-transform duration-100 ease-out'} {isWordEnd
 												? 'mr-[0.26em]'
 												: ''} {renderInfo.cls}"
-											style="background-image: {renderInfo.bg}"
+											style="background-image: {renderInfo.bg}; {renderInfo.style}"
 										>
 											{cleanText}
 										</span>
@@ -639,7 +761,10 @@
 								{/each}
 							</span>
 						{:else}
-							<span class="{getLineFallbackClass(isHighlight, currentAnimStyle)}">
+							<span
+								class="{getLineFallbackClass(isHighlight, currentAnimStyle)}"
+								style={isHighlight && currentAnimStyle === 'spicy' ? getSpicyLineSweepBg(i, posMs) : undefined}
+							>
 								{line.text || '♪'}
 							</span>
 						{/if}

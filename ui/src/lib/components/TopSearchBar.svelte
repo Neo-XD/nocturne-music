@@ -253,6 +253,12 @@
 		const handlePointerDown = (e: PointerEvent) => {
 			if (!open && !spotlightOpen) return;
 			const target = e.target as Node | null;
+			if (
+				target instanceof Element &&
+				target.closest('[data-track-menu-portal], .track-menu-trigger')
+			) {
+				return;
+			}
 			if (containerEl?.contains(target) || popupEl?.contains(target)) return;
 			if (!spotlightOpen) close();
 		};
@@ -370,6 +376,7 @@
 						<TrackMenu
 							song={asSong(item)}
 							triggerClass="track-menu-trigger"
+							onAction={close}
 							onAdd={() => {
 								close();
 								openAddToPlaylist(asSong(item));
