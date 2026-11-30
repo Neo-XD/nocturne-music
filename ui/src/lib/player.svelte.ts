@@ -1767,7 +1767,6 @@ export async function enqueue(
 		toast.error(String(e));
 		return;
 	}
-	if (lt.role === 'guest') return;
 	const n = items.length;
 	if (next) toast.success(n === 1 ? 'Playing next' : `${n} songs play next`);
 	else toast.success(n === 1 ? 'Added to queue' : `Added ${n} songs to the queue`);

@@ -347,8 +347,8 @@ pub fn run() {
             // config, not a rebuild. The sync channel feeds the guest-playback bridge below.
             let lt_url = db
                 .get_setting("lt_server_url")
-                .filter(|u| !u.is_empty())
-                .unwrap_or_else(|| "wss://fedora-1.tail9c4985.ts.net/ws".into());
+                .filter(|u| !u.is_empty() && u != "wss://fedora-1.tail9c4985.ts.net/ws")
+                .unwrap_or_else(|| "wss://nocturne-relay.onrender.com/ws".into());
             let (lt, lt_sync_rx) = listentogether::LtSession::new(handle.clone(), lt_url);
 
             let app_state = Arc::new(AppState::new(
@@ -660,6 +660,7 @@ pub fn run() {
             commands::lt_reject_join,
             commands::lt_kick,
             commands::lt_transfer_host,
+            commands::lt_set_guest_controls,
             commands::lt_suggest,
             commands::lt_approve_suggestion,
             commands::lt_reject_suggestion,

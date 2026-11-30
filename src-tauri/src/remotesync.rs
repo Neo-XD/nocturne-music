@@ -799,6 +799,7 @@ pub fn room_state_from_snapshot(v: &Value) -> RoomState {
         last_update_ms: now_ms,
         volume,
         queue,
+        guest_controls_enabled: false,
     }
 }
 

@@ -62,9 +62,8 @@
 		removeLabel?: string;
 	} = $props();
 
-	// In a session as guest, clicking a song adds it to the shared queue instead of playing it —
-	// reflect that in the hover icon + label so the row doesn't lie.
-	const guestAdd = $derived(lt.role === 'guest');
+	// When playback is host-only, clicking a song as a guest adds it to the shared queue instead.
+	const guestAdd = $derived(lt.role === 'guest' && !lt.guestControlsEnabled);
 
 	// Digits and colons, nothing else. A queue saved before the parser stopped reading a name with a
 	// colon in it ("Cast of EPIC: The Musical") as a length still holds those strings, and printing

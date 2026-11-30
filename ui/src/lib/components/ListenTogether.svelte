@@ -2,6 +2,7 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
+	import { Switch } from '$lib/components/ui/switch';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import {
 		Copy01Icon,
@@ -115,7 +116,8 @@
 				currentTrack: null,
 				queue: [],
 				pendingJoins: [],
-				suggestions: []
+				suggestions: [],
+				guestControlsEnabled: false
 			});
 			toast.info(isHost ? 'Ended Listen Together session' : 'Left Listen Together session');
 			ui.ltOpen = false;
@@ -222,6 +224,28 @@
 						Copy invite
 					</Button>
 				</div>
+
+				<!-- Shared playback & queue controls -->
+				{#if isHost}
+					<div class="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3.5 py-2.5">
+						<div class="min-w-0">
+							<div class="text-sm font-medium leading-tight">Allow everyone to control playback</div>
+							<div class="mt-0.5 text-xs text-muted-foreground">
+								Guests can play, pause, seek, and switch tracks. Everyone can always edit the queue.
+							</div>
+						</div>
+						<Switch
+							checked={lt.guestControlsEnabled}
+							onCheckedChange={(checked) => void api.ltSetGuestControls(checked)}
+						/>
+					</div>
+				{:else}
+					<div class="rounded-lg border bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground">
+						{lt.guestControlsEnabled
+							? 'Playback controls are unlocked for everyone. Anyone can also edit the shared queue.'
+							: 'Host controls playback. Anyone in the room can add, remove, and reorder the queue.'}
+					</div>
+				{/if}
 
 				<!-- Now playing -->
 				{#if lt.currentTrack}

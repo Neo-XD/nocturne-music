@@ -545,6 +545,7 @@ async fn run_connect_session(
                                     as i64,
                                 volume: 1.0,
                                 queue: vec![],
+                                guest_controls_enabled: false,
                             };
                             rs.broadcast_state(st);
                         }

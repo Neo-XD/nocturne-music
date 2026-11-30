@@ -13,7 +13,8 @@ export const lt = $state<LtState>({
 	currentTrack: null,
 	queue: [],
 	pendingJoins: [],
-	suggestions: []
+	suggestions: [],
+	guestControlsEnabled: false
 });
 
 /** True when we're in (or joining) a room. */

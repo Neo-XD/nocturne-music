@@ -1803,6 +1803,12 @@ pub async fn lt_transfer_host(state: St<'_>, user_id: String) -> Result<(), Stri
     Ok(())
 }
 
+#[tauri::command]
+pub async fn lt_set_guest_controls(state: St<'_>, enabled: bool) -> Result<(), String> {
+    state.lt.set_guest_controls(enabled).await;
+    Ok(())
+}
+
 /// Guest: send a track to the session queue (auto-approved by the host client, which stamps
 /// who added it).
 #[tauri::command]

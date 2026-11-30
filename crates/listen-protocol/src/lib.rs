@@ -53,6 +53,8 @@ pub struct RoomState {
     pub last_update_ms: i64,
     pub volume: f64,
     pub queue: Vec<Track>,
+    #[serde(default)]
+    pub guest_controls_enabled: bool,
 }
 
 impl RoomState {
@@ -164,7 +166,11 @@ pub enum ClientMessage {
     TransferHost {
         user_id: String,
     },
-    /// Host: a playback action to broadcast to everyone.
+    /// Host: toggle whether guests can change playback state (play/pause/seek/track).
+    SetGuestControls {
+        enabled: bool,
+    },
+    /// Playback or queue update to broadcast to the room.
     Playback(Playback),
     /// Guest: suggest a track to the host.
     Suggest {
@@ -225,6 +231,9 @@ pub enum ServerMessage {
     },
     HostChanged {
         host_id: String,
+    },
+    GuestControlsChanged {
+        enabled: bool,
     },
     /// A playback action to apply (guests) / echo (host).
     SyncPlayback(Playback),

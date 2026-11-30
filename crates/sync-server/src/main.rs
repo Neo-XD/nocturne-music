@@ -54,6 +54,7 @@ struct Room {
     last_update_ms: i64,
     volume: f64,
     queue: Vec<Track>,
+    guest_controls_enabled: bool,
 }
 
 impl Room {
@@ -80,6 +81,7 @@ impl Room {
             last_update_ms: self.last_update_ms,
             volume: self.volume,
             queue: self.queue.clone(),
+            guest_controls_enabled: self.guest_controls_enabled,
         }
     }
 
@@ -197,6 +199,7 @@ impl Server {
                     last_update_ms: 0,
                     volume: 1.0,
                     queue: Vec::new(),
+                    guest_controls_enabled: false,
                 };
                 let state = room.wire_state(&code);
                 rooms.insert(code.clone(), room);
@@ -303,7 +306,13 @@ impl Server {
                 let (Some(me), Some(code)) = (uid.clone(), room_code.clone()) else { return };
                 let mut rooms = self.rooms.lock().await;
                 let Some(room) = rooms.get_mut(&code) else { return };
-                if !room.is_host(&me) {
+                if !room.peers.contains_key(&me) {
+                    return;
+                }
+                let allowed = room.is_host(&me)
+                    || p.kind == PlaybackKind::SyncQueue
+                    || room.guest_controls_enabled;
+                if !allowed {
                     let _ = tx.send(err("not_host", "Only the host controls playback."));
                     return;
                 }
@@ -437,6 +446,17 @@ impl Server {
                 }
                 room.host_id = target.clone();
                 room.broadcast(&ServerMessage::HostChanged { host_id: target }, None);
+            }
+
+            ClientMessage::SetGuestControls { enabled } => {
+                let (Some(me), Some(code)) = (uid.clone(), room_code.clone()) else { return };
+                let mut rooms = self.rooms.lock().await;
+                let Some(room) = rooms.get_mut(&code) else { return };
+                if !room.is_host(&me) {
+                    return;
+                }
+                room.guest_controls_enabled = enabled;
+                room.broadcast(&ServerMessage::GuestControlsChanged { enabled }, None);
             }
 
             ClientMessage::Reconnect { session_token } => {
@@ -830,6 +850,86 @@ mod tests {
             .await;
         let msg = grx.try_recv().expect("guest gets a reply");
         assert!(matches!(msg, ServerMessage::Error { code, .. } if code == "not_host"));
+    }
+
+    #[tokio::test]
+    async fn guest_can_update_queue_and_control_playback_when_enabled() {
+        let server = Server::default();
+        let (htx, mut hrx) = dummy_tx();
+        let (gtx, mut grx) = dummy_tx();
+        let (mut huid, mut hcode) = (None, None);
+        server
+            .dispatch(
+                ClientMessage::CreateRoom { username: "host".into() },
+                &htx,
+                &mut huid,
+                &mut hcode,
+            )
+            .await;
+        let code = hcode.clone().unwrap();
+        let (mut guid, mut gcode) = (None, None);
+        server
+            .dispatch(
+                ClientMessage::JoinRoom { room_code: code, username: "guest".into() },
+                &gtx,
+                &mut guid,
+                &mut gcode,
+            )
+            .await;
+        server
+            .dispatch(
+                ClientMessage::ApproveJoin { user_id: guid.clone().unwrap() },
+                &htx,
+                &mut huid,
+                &mut hcode,
+            )
+            .await;
+        while hrx.try_recv().is_ok() {}
+        while grx.try_recv().is_ok() {}
+
+        // Guest queue updates always succeed even when guest playback controls are off.
+        let mut q = Playback::new(PlaybackKind::SyncQueue);
+        q.queue = Some(vec![Track {
+            id: "abc".into(),
+            title: "Song".into(),
+            artist: "Artist".into(),
+            thumbnail: None,
+            duration_ms: 180_000,
+            queued_by: Some("guest".into()),
+        }]);
+        server.dispatch(ClientMessage::Playback(q), &gtx, &mut guid, &mut gcode).await;
+        assert!(matches!(
+            hrx.try_recv().expect("host receives guest SyncQueue"),
+            ServerMessage::SyncPlayback(p) if p.kind == PlaybackKind::SyncQueue
+        ));
+
+        // Host enables guest playback controls -> guest Pause broadcasts to host.
+        server
+            .dispatch(
+                ClientMessage::SetGuestControls { enabled: true },
+                &htx,
+                &mut huid,
+                &mut hcode,
+            )
+            .await;
+        assert!(matches!(
+            grx.try_recv().expect("guest receives GuestControlsChanged"),
+            ServerMessage::GuestControlsChanged { enabled: true }
+        ));
+        while hrx.try_recv().is_ok() {}
+
+        server
+            .dispatch(
+                ClientMessage::Playback(Playback::at(PlaybackKind::Pause, 12_000)),
+                &gtx,
+                &mut guid,
+                &mut gcode,
+            )
+            .await;
+        assert!(matches!(
+            hrx.try_recv().expect("host receives guest Pause"),
+            ServerMessage::SyncPlayback(p) if p.kind == PlaybackKind::Pause && p.position_ms == 12_000
+        ));
     }
 
     /// The host makes a room, copies the code and leaves: the room must be gone, and anyone

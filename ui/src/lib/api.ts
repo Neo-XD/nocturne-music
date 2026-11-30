@@ -846,6 +846,7 @@ export interface LtState {
 	queue: LtTrack[];
 	pendingJoins: LtPendingJoin[];
 	suggestions: LtSuggestion[];
+	guestControlsEnabled: boolean;
 }
 
 export const ltGetState = () => invoke<LtState>('lt_get_state');
@@ -858,6 +859,8 @@ export const ltApproveJoin = (userId: string) => invoke<void>('lt_approve_join',
 export const ltRejectJoin = (userId: string) => invoke<void>('lt_reject_join', { userId });
 export const ltKick = (userId: string) => invoke<void>('lt_kick', { userId });
 export const ltTransferHost = (userId: string) => invoke<void>('lt_transfer_host', { userId });
+export const ltSetGuestControls = (enabled: boolean) =>
+	invoke<void>('lt_set_guest_controls', { enabled });
 export const ltApproveSuggestion = (id: string) => invoke<void>('lt_approve_suggestion', { id });
 export const ltRejectSuggestion = (id: string) => invoke<void>('lt_reject_suggestion', { id });
 export const ltRequestSync = () => invoke<void>('lt_request_sync');

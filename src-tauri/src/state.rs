@@ -46,6 +46,7 @@ pub struct AppState {
     pub orchestrator: Arc<Orchestrator>,
     /// Listen Together session (context/19). Drives host broadcasts + guest gating.
     pub lt: Arc<LtSession>,
+    lt_suppress_until_ms: AtomicU64,
     /// mpv's on-disk audio cache dir (context/14) — wiped by the settings "Clear caches" action.
     cache_dir: std::path::PathBuf,
     /// OS media integration (MPRIS/SMTC/NowPlaying). `None` if it failed to init. context/16.
@@ -409,6 +410,7 @@ impl AppState {
             app,
             orchestrator,
             lt,
+            lt_suppress_until_ms: AtomicU64::new(0),
             cache_dir,
             media,
             discord,
@@ -1494,10 +1496,9 @@ impl AppState {
     /// Start a fresh queue from one track (a search-result click), then hydrate the radio via
     /// `next` and prime the gapless lookahead.
     pub async fn play_song(self: &std::sync::Arc<Self>, seed: SongItem) {
-        if self.lt.is_guest().await {
-            // Guests follow the host; clicking a song adds it to the shared queue instead
-            // (Spotify-Jam-style). The host client auto-approves and stamps who added it.
-            self.lt.suggest(song_to_track(&seed)).await;
+        if self.lt.is_playback_locked().await {
+            // Playback is host-only; add the clicked track directly to the shared queue.
+            self.enqueue(vec![seed], false, None, None).await;
             return;
         }
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1624,7 +1625,7 @@ impl AppState {
         if items.is_empty() {
             return;
         }
-        if self.lt.is_guest().await {
+        if self.lt.is_playback_locked().await {
             self.emit_guest_hint();
             return;
         }
@@ -1696,7 +1697,7 @@ impl AppState {
         id: &str,
         name: Option<String>,
     ) -> Result<(), String> {
-        if self.lt.is_guest().await {
+        if self.lt.is_playback_locked().await {
             self.emit_guest_hint();
             return Ok(());
         }
@@ -1910,7 +1911,7 @@ impl AppState {
     /// loaded but the queue is non-empty, load the current track (applying any resume position);
     /// otherwise just toggle mpv. Keeps the UI's single play/pause button working after a restart.
     pub async fn resume_or_toggle(self: &std::sync::Arc<Self>) {
-        if self.lt.is_guest().await {
+        if self.lt.is_playback_locked().await {
             return; // guest playback is host-driven
         }
         if self.player.is_idle() {
@@ -1928,7 +1929,7 @@ impl AppState {
 
     /// Jump to a specific queue index.
     pub async fn play_index(self: &std::sync::Arc<Self>, index: usize) {
-        if self.lt.is_guest().await {
+        if self.lt.is_playback_locked().await {
             self.emit_guest_hint(); // guest playback is host-driven
             return;
         }
@@ -3061,7 +3062,7 @@ impl AppState {
     /// earlier track means pressing it again from the top. Guests fall through to `play_index`,
     /// which is where they get the host-only hint.
     pub async fn prev_in_queue(self: &std::sync::Arc<Self>) {
-        if self.current_position() > PREV_REWIND_SECS && !self.lt.is_guest().await {
+        if self.current_position() > PREV_REWIND_SECS && !self.lt.is_playback_locked().await {
             let _ = self.user_seek(0.0).await;
             return;
         }
@@ -3765,6 +3766,7 @@ impl AppState {
             return; // superseded by a newer sync
         }
         let stream_url = mpv_stream_url(&data);
+        self.lt_suppress_until_ms.store((now_ms() + 1200) as u64, Ordering::Relaxed);
         if let Err(e) =
             self.player.load(&stream_url, &data.headers, loudness_gain(data.loudness_db))
         {
@@ -3800,8 +3802,8 @@ impl AppState {
         }
     }
 
-    /// Guest: apply a play, offsetting the target position by transit latency (context/19 §6.5).
     async fn lt_apply_play(&self, position_ms: i64, server_time_ms: i64) {
+        self.lt_suppress_until_ms.store((now_ms() + 800) as u64, Ordering::Relaxed);
         let target = if server_time_ms > 0 {
             position_ms + (now_ms() - server_time_ms).max(0)
         } else {
@@ -3814,8 +3816,8 @@ impl AppState {
         let _ = self.player.play();
     }
 
-    /// Guest: apply a pause, correcting position if it drifted past tolerance.
     async fn lt_apply_pause(&self, position_ms: i64) {
+        self.lt_suppress_until_ms.store((now_ms() + 800) as u64, Ordering::Relaxed);
         let cur_ms = (self.current_position() * 1000.0) as i64;
         if (cur_ms - position_ms).abs() > 2000 {
             let _ = self.player.seek(position_ms as f64 / 1000.0);
@@ -3823,9 +3825,9 @@ impl AppState {
         let _ = self.player.pause();
     }
 
-    /// Host: broadcast the current track + upcoming queue as a ChangeTrack. No-op unless host.
+    /// Broadcast the current track + upcoming queue as a ChangeTrack when permitted.
     async fn lt_broadcast_current_track(&self, position_ms: i64, playing: bool) {
-        if !self.lt.is_host().await {
+        if !self.lt.can_control_playback().await {
             return;
         }
         let (track, queue) = {
@@ -3853,10 +3855,12 @@ impl AppState {
         self.lt_broadcast_current_track(position_ms, playing).await;
     }
 
-    /// Host: broadcast play/pause with the live position (called from the event pump). No-op unless
-    /// host.
+    /// Broadcast play/pause with the live position when permitted (suppressing remote sync echoes).
     pub async fn lt_on_play_state(&self, playing: bool) {
-        if !self.lt.is_host().await {
+        if !self.lt.can_control_playback().await {
+            return;
+        }
+        if (now_ms() as u64) < self.lt_suppress_until_ms.load(Ordering::Relaxed) {
             return;
         }
         let pos_ms = (self.current_position() * 1000.0) as i64;
@@ -3870,10 +3874,10 @@ impl AppState {
         self.lt.broadcast_playback(p).await;
     }
 
-    /// User seek from the UI. Blocked for guests; broadcast for host.
+    /// User seek from the UI. Blocked when guest controls are off; broadcast when permitted.
     pub async fn user_seek(&self, position: f64) -> Result<(), String> {
-        if self.lt.is_guest().await {
-            return Ok(()); // guests can't scrub — the host controls the timeline
+        if self.lt.is_playback_locked().await {
+            return Ok(());
         }
         if self.player.is_idle() {
             // Nothing loaded to seek, as with a track restored at launch: move where it will
@@ -3888,7 +3892,7 @@ impl AppState {
         self.queue.lock().await.crossfade_target = None;
         self.player.seek(position).map_err(|e| e.to_string())?;
         let _ = self.app.emit("position", serde_json::json!({ "position": position }));
-        if self.lt.is_host().await {
+        if self.lt.can_control_playback().await {
             self.lt
                 .broadcast_playback(Playback::at(PlaybackKind::Seek, (position * 1000.0) as i64))
                 .await;
@@ -3911,7 +3915,7 @@ impl AppState {
     /// ponytail: OFF restores from the snapshot — tracks added while shuffled are dropped from the
     /// restored order (still playing/played fine; snapshot semantics).
     pub async fn toggle_shuffle(self: &std::sync::Arc<Self>) {
-        if self.lt.is_guest().await {
+        if self.lt.is_playback_locked().await {
             self.emit_guest_hint();
             return;
         }
@@ -3981,7 +3985,7 @@ impl AppState {
         self: &std::sync::Arc<Self>,
         next: impl FnOnce(RepeatMode) -> RepeatMode,
     ) {
-        if self.lt.is_guest().await {
+        if self.lt.is_playback_locked().await {
             self.emit_guest_hint();
             return;
         }
@@ -4033,17 +4037,10 @@ impl AppState {
         if items.is_empty() {
             return;
         }
-        if self.lt.is_guest().await {
-            // A guest owns no queue: every track goes to the host as its own suggestion, in order.
-            for item in items {
-                self.lt.suggest(song_to_track(&item)).await;
-            }
-            return;
-        }
-        let items = match self.lt.is_host().await {
+        let items = match self.lt.in_room().await {
             false => items,
             true => {
-                let by = self.lt.my_username().await.unwrap_or_else(|| "Host".into());
+                let by = self.lt.my_username().await.unwrap_or_else(|| "Member".into());
                 items
                     .into_iter()
                     .map(|mut i| {
@@ -4173,9 +4170,6 @@ impl AppState {
     /// editing outside a session). The currently playing index can't be removed; guests can't
     /// remove anything (add-only).
     pub async fn remove_from_queue(self: &std::sync::Arc<Self>, index: usize) {
-        if self.lt.is_guest().await {
-            return;
-        }
         let stale_lookahead = {
             let mut q = self.queue.lock().await;
             if index >= q.items.len() || index == q.current {
@@ -4222,9 +4216,6 @@ impl AppState {
     /// still a playlist track, so the panel re-splits its headings around where it landed, which is
     /// the truth. Adopt-the-block-you-land-in only if that reads wrong in practice.
     pub async fn move_in_queue(self: &std::sync::Arc<Self>, from: usize, to: usize) {
-        if self.lt.is_guest().await {
-            return;
-        }
         let stale_lookahead = {
             let mut q = self.queue.lock().await;
             let first = q.current + 1;
@@ -4261,9 +4252,6 @@ impl AppState {
     /// "Add to queue" (the panel's Clear queue). Played/playing items and the playlist context
     /// stay. Guests: add-only, no clearing.
     pub async fn clear_queued(self: &std::sync::Arc<Self>) {
-        if self.lt.is_guest().await {
-            return;
-        }
         {
             let mut q = self.queue.lock().await;
             let cur = q.current;
@@ -4289,10 +4277,9 @@ impl AppState {
         self.lt_broadcast_queue().await;
     }
 
-    /// Host: broadcast the upcoming queue (everything after current) to the room. No-op for
-    /// non-hosts (`broadcast_playback` gates on role).
+    /// Broadcast the upcoming queue (everything after current) to the room.
     async fn lt_broadcast_queue(&self) {
-        if !self.lt.is_host().await {
+        if !self.lt.in_room().await {
             return;
         }
         let queue: Vec<Track> = {

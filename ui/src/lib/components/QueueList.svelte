@@ -13,9 +13,8 @@
 	import { playback, openAddToPlaylist } from '$lib/player.svelte';
 	import { lt } from '$lib/lt.svelte';
 
-	// Guests are add-only in a session — no removing (theirs or anyone's) and no reordering. The
-	// playing row can't be removed either (backend guards it too).
-	const canRemove = $derived(lt.role !== 'guest');
+	// Everyone in a Listen Together room can edit, remove, and reorder upcoming tracks.
+	const canRemove = true;
 
 	// --- drag to reorder ---------------------------------------------------------------------
 	// Upcoming rows only: the playing track and the history stay put (the backend clamps to the

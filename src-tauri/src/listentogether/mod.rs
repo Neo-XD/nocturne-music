@@ -98,6 +98,7 @@ struct Inner {
     queue: Vec<Track>,
     pending_joins: Vec<(String, String)>, // (user_id, username)
     suggestions: Vec<Suggestion>,
+    guest_controls_enabled: bool,
     outbound: Option<mpsc::UnboundedSender<ClientMessage>>,
 }
 
@@ -123,6 +124,7 @@ impl Inner {
         self.queue.clear();
         self.pending_joins.clear();
         self.suggestions.clear();
+        self.guest_controls_enabled = false;
         self.outbound = None;
         self.status_connected = false;
         self.connecting = false;
@@ -134,6 +136,7 @@ impl Inner {
         self.users = state.users.clone();
         self.current_track = state.current_track.clone();
         self.queue = state.queue.clone();
+        self.guest_controls_enabled = state.guest_controls_enabled;
     }
 }
 
@@ -171,7 +174,7 @@ impl LtSession {
         self.emit_state().await;
     }
 
-    /// True when we're a guest in a room — the caller should block local playback control.
+    /// True when we're a guest in a room.
     pub async fn is_guest(&self) -> bool {
         self.inner.lock().await.role == Role::Guest
     }
@@ -180,17 +183,38 @@ impl LtSession {
         self.inner.lock().await.role == Role::Host
     }
 
-    /// Our own display name in the room (None outside one) — stamps the host's queue adds.
+    pub async fn in_room(&self) -> bool {
+        self.inner.lock().await.role != Role::None
+    }
+
+    /// True when we are in a room and permitted to broadcast playback state changes.
+    pub async fn can_control_playback(&self) -> bool {
+        let inner = self.inner.lock().await;
+        inner.role == Role::Host || (inner.role == Role::Guest && inner.guest_controls_enabled)
+    }
+
+    /// True when we are a guest and the host has locked playback controls to host-only.
+    pub async fn is_playback_locked(&self) -> bool {
+        let inner = self.inner.lock().await;
+        inner.role == Role::Guest && !inner.guest_controls_enabled
+    }
+
+    /// Our own display name in the room (None outside one) — stamps queue adds.
     pub async fn my_username(&self) -> Option<String> {
         let inner = self.inner.lock().await;
         let me = inner.my_id.as_deref()?;
         inner.users.iter().find(|u| u.user_id == me).map(|u| u.username.clone())
     }
 
-    /// Host: broadcast a playback action to the room. No-op unless we're the host and connected.
+    /// Broadcast a playback or queue action to the room if our role permits it.
     pub async fn broadcast_playback(&self, p: Playback) {
         let inner = self.inner.lock().await;
-        if inner.role != Role::Host {
+        let allowed = match inner.role {
+            Role::Host => true,
+            Role::Guest => p.kind == PlaybackKind::SyncQueue || inner.guest_controls_enabled,
+            Role::None => false,
+        };
+        if !allowed {
             return;
         }
         if let Some(tx) = &inner.outbound {
@@ -230,6 +254,9 @@ impl LtSession {
     }
     pub async fn transfer_host(&self, user_id: String) {
         self.send(ClientMessage::TransferHost { user_id }).await;
+    }
+    pub async fn set_guest_controls(&self, enabled: bool) {
+        self.send(ClientMessage::SetGuestControls { enabled }).await;
     }
     pub async fn suggest(&self, track: Track) {
         self.send(ClientMessage::Suggest { track }).await;
@@ -567,9 +594,25 @@ impl LtSession {
                 }
             }
 
+            ServerMessage::GuestControlsChanged { enabled } => {
+                {
+                    let mut inner = self.inner.lock().await;
+                    if inner.role == Role::None {
+                        return true;
+                    }
+                    inner.guest_controls_enabled = enabled;
+                }
+                let msg = if enabled {
+                    "Everyone can now control playback."
+                } else {
+                    "Playback controls restricted to host."
+                };
+                self.emit_notice(msg).await;
+            }
+
             ServerMessage::SyncPlayback(p) => {
-                // Only guests apply; the host originated it (server excludes us anyway).
-                if self.inner.lock().await.role == Role::Guest {
+                // Server excludes the originator, so any member receiving this applies it.
+                if self.inner.lock().await.role != Role::None {
                     self.apply_playback(p).await;
                 }
             }
@@ -697,6 +740,7 @@ impl LtSession {
                 .map(|(id, name)| serde_json::json!({ "userId": id, "username": name }))
                 .collect::<Vec<_>>(),
             "suggestions": inner.suggestions,
+            "guestControlsEnabled": inner.guest_controls_enabled,
         })
     }
 
