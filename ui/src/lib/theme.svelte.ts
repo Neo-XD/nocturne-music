@@ -449,8 +449,9 @@ export async function registerFontFiles(): Promise<void> {
 			missing.push(path);
 			continue;
 		}
+		const safeSrc = convertFileSrc(path).replace(/['()\\]/g, (c) => `\\${c}`);
 		rules.push(
-			`@font-face { font-family: '${fileFamily(path)}'; src: url('${convertFileSrc(path)}'); }`
+			`@font-face { font-family: '${fileFamily(path)}'; src: url('${safeSrc}'); }`
 		);
 	}
 	if (missing.length) {

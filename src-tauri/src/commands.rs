@@ -306,7 +306,6 @@ const UI_SETTINGS: &[&str] = &[
     "lyrics_priority",
     "music_videos",
     "lastfm_api_key",
-    "lastfm_api_secret",
     "lastfm_config",
     "lastfm_primary_artist",
     "lastfm_primary_strict",
@@ -617,6 +616,18 @@ pub async fn allow_font_file(app: tauri::AppHandle, path: String) -> Result<(), 
     if !p.is_file() {
         return Err(format!("font file not found: {path}"));
     }
+    // Verify font header magic bytes before granting asset protocol access.
+    let mut header = [0u8; 4];
+    {
+        use std::io::Read;
+        let mut f = std::fs::File::open(p).map_err(|e| e.to_string())?;
+        f.read_exact(&mut header).map_err(|_| "not a valid font file".to_string())?;
+    }
+    let valid_magic =
+        matches!(&header, b"\x00\x01\x00\x00" | b"OTTO" | b"wOFF" | b"wOF2" | b"true" | b"ttcf");
+    if !valid_magic {
+        return Err(format!("invalid font file header: {path}"));
+    }
     let scope = app.asset_protocol_scope();
     scope.allow_file(&path).map_err(|e| e.to_string())?;
     // The scope check canonicalizes what it is asked about, so a font reached through a symlinked
@@ -661,9 +672,33 @@ pub async fn sign_out(state: St<'_>) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedAccountPublic {
+    pub id: String,
+    pub name: Option<String>,
+    pub handle: Option<String>,
+    pub email: Option<String>,
+    pub thumbnail: Option<String>,
+    pub channel_id: Option<String>,
+    pub is_active: bool,
+}
+
 #[tauri::command]
-pub async fn get_saved_accounts(state: St<'_>) -> Result<Vec<crate::state::SavedAccount>, String> {
-    Ok(state.get_saved_accounts())
+pub async fn get_saved_accounts(state: St<'_>) -> Result<Vec<SavedAccountPublic>, String> {
+    Ok(state
+        .get_saved_accounts()
+        .into_iter()
+        .map(|a| SavedAccountPublic {
+            id: a.id,
+            name: a.name,
+            handle: a.handle,
+            email: a.email,
+            thumbnail: a.thumbnail,
+            channel_id: a.channel_id,
+            is_active: a.is_active,
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -1525,6 +1560,18 @@ pub async fn set_playlist_cover(
     if src.metadata().map(|m| m.len()).unwrap_or(0) > MAX_BYTES {
         return Err("That image is over 8 MB. Pick a smaller one.".into());
     }
+    // Verify JPEG/PNG magic bytes so non-image files with spoofed extensions are rejected.
+    let mut magic = [0u8; 8];
+    {
+        use std::io::Read;
+        let mut f = std::fs::File::open(src).map_err(|e| e.to_string())?;
+        let n = f.read(&mut magic).map_err(|e| e.to_string())?;
+        let is_jpeg = n >= 3 && magic[..3] == [0xFF, 0xD8, 0xFF];
+        let is_png = n >= 8 && magic == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        if !is_jpeg && !is_png {
+            return Err("File is not a valid JPEG or PNG image.".into());
+        }
+    }
     let dir = crate::local::covers_dir(&app).join("playlists");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     // Timestamped, so replacing a cover can't be served out of the webview's cache under the name
@@ -1702,6 +1749,13 @@ pub async fn lt_get_state(state: St<'_>) -> Result<serde_json::Value, String> {
 #[tauri::command]
 pub async fn lt_set_server_url(state: St<'_>, url: String) -> Result<(), String> {
     let url = url.trim().to_string();
+    if !url.is_empty() {
+        let parsed = reqwest::Url::parse(&url).map_err(|_| "Invalid server URL".to_string())?;
+        let is_local = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "::1"));
+        if parsed.scheme() != "wss" && !(parsed.scheme() == "ws" && is_local) {
+            return Err("Listen Together server URL must use wss:// (or ws:// on localhost)".into());
+        }
+    }
     state.db.set_setting("lt_server_url", &url);
     state.lt.set_server_url(url).await;
     Ok(())
@@ -2327,9 +2381,6 @@ pub fn can_self_update(app: tauri::AppHandle) -> bool {
 /// the app itself off the SPA, with no way back.
 #[tauri::command]
 pub async fn open_external(url: String) -> Result<(), String> {
-    if !url.starts_with("https://") && !url.starts_with("http://") {
-        return Err("only http(s) links".into());
-    }
     crate::lastfm::open_browser(&url)
 }
 
@@ -2551,18 +2602,22 @@ pub struct SpotifyAccountStatus {
     pub auth_type: Option<String>,
 }
 
-fn extract_code_from_query(req: &str) -> Option<String> {
+fn extract_query_param(req: &str, key: &str) -> Option<String> {
     let line = req.lines().next()?;
     let path = line.split_whitespace().nth(1)?;
     let query = path.split_once('?')?;
     for pair in query.1.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
-            if k == "code" {
+            if k == key {
                 return Some(urlencoding::decode(v).unwrap_or_else(|_| v.into()).to_string());
             }
         }
     }
     None
+}
+
+fn extract_code_from_query(req: &str) -> Option<String> {
+    extract_query_param(req, "code")
 }
 
 fn generate_pkce_pair() -> (String, String) {
@@ -2707,14 +2762,23 @@ pub async fn spotify_start_dev_auth(
     }
 
     let (code_verifier, code_challenge) = generate_pkce_pair();
+    let oauth_state = {
+        use base64::Engine;
+        let mut bytes = [0u8; 24];
+        for b in &mut bytes {
+            *b = rand::random::<u8>();
+        }
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    };
     let redirect_uri = "http://127.0.0.1:8888/callback";
     let scopes = "user-read-private user-read-email user-library-read user-library-modify playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private streaming user-read-playback-state user-modify-playback-state user-read-currently-playing";
     let auth_url = format!(
-        "https://accounts.spotify.com/authorize?client_id={}&response_type=code&redirect_uri={}&code_challenge_method=S256&code_challenge={}&scope={}&show_dialog=true",
+        "https://accounts.spotify.com/authorize?client_id={}&response_type=code&redirect_uri={}&code_challenge_method=S256&code_challenge={}&scope={}&state={}&show_dialog=true",
         urlencoding::encode(&clean_id),
         urlencoding::encode(redirect_uri),
         urlencoding::encode(&code_challenge),
-        urlencoding::encode(scopes)
+        urlencoding::encode(scopes),
+        urlencoding::encode(&oauth_state)
     );
 
     let _ = state.db.set_setting("spotify_pending_client_id", &clean_id);
@@ -2724,6 +2788,7 @@ pub async fn spotify_start_dev_auth(
     let cid = clean_id.clone();
     let csec = clean_secret.clone();
     let cver = code_verifier.clone();
+    let expected_state = oauth_state;
     let app_clone = app.clone();
     let state_clone = state.inner().clone();
 
@@ -2741,7 +2806,9 @@ pub async fn spotify_start_dev_auth(
             let n = stream.read(&mut buf).await.unwrap_or(0);
             let req = String::from_utf8_lossy(&buf[..n]);
 
-            if let Some(code) = extract_code_from_query(&req) {
+            let received_state = extract_query_param(&req, "state");
+            let state_ok = received_state.as_deref() == Some(expected_state.as_str());
+            if let (true, Some(code)) = (state_ok, extract_code_from_query(&req)) {
                 let html = "<!DOCTYPE html><html><body style=\"font-family:system-ui,-apple-system,sans-serif;background:#0d0d11;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;\"><div style=\"text-align:center;padding:2.5rem;background:#18181f;border-radius:16px;border:1px solid rgba(255,255,255,0.1);max-width:400px;\"><div style=\"font-size:44px;margin-bottom:12px;\">✨</div><h1 style=\"color:#1ed760;margin:0 0 8px 0;font-size:22px;\">Linked with Nocturne!</h1><p style=\"color:#a1a1aa;margin:0;font-size:14px;line-height:1.5;\">Spotify authorization succeeded. You can safely close this tab and head back to Nocturne.</p></div><script>setTimeout(function(){ window.close(); }, 1200);</script></body></html>";
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -4985,8 +5052,26 @@ pub async fn download_playlist(
 }
 
 #[tauri::command]
-pub fn show_downloaded_file(path: String) -> Result<(), String> {
-    crate::download::show_in_folder(&path)
+pub fn show_downloaded_file(
+    app: tauri::AppHandle,
+    state: St<'_>,
+    path: String,
+) -> Result<(), String> {
+    let canon = std::path::Path::new(&path)
+        .canonicalize()
+        .map_err(|_| "Downloaded file does not exist".to_string())?;
+    let cache_dir = crate::download::get_offline_cache_dir(&app);
+    let in_cache = cache_dir.canonicalize().map(|d| canon.starts_with(&d)).unwrap_or(false);
+    let is_tracked = state.db.get_all_downloaded_tracks().iter().any(|t| {
+        std::path::Path::new(&t.path)
+            .canonicalize()
+            .map(|p| p == canon || p.parent() == Some(canon.as_path()))
+            .unwrap_or(false)
+    });
+    if !in_cache && !is_tracked {
+        return Err("Path is not a tracked download".into());
+    }
+    crate::download::show_in_folder(&canon.to_string_lossy())
 }
 
 // --- Custom lyrics & Lyric Selector ---------------------------------------------------------
@@ -5051,17 +5136,6 @@ pub fn set_cache_limit(
 #[tauri::command]
 pub fn clear_cache_data(app: tauri::AppHandle, which: Option<String>) -> Result<(), String> {
     crate::cache::clear_cache(&app, which.as_deref())
-}
-
-// --- In-App Updates -------------------------------------------------------------------------
-
-#[tauri::command]
-pub async fn install_app_update(
-    app: tauri::AppHandle,
-    version: String,
-    direct_url: Option<String>,
-) -> Result<(), String> {
-    crate::installer::download_and_install_update(app, version, direct_url).await
 }
 
 #[tauri::command]
@@ -5332,20 +5406,71 @@ pub async fn create_comment_reply(
     state.it.create_comment_reply(client, &reply_params, &text).await.map_err(|e| e.to_string())
 }
 
+fn is_public_image_host(parsed: &reqwest::Url) -> bool {
+    let Some(host) = parsed.host_str() else { return false };
+    let trimmed = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                !(v4.is_private()
+                    || v4.is_loopback()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_broadcast()
+                    || v4.is_multicast())
+            }
+            std::net::IpAddr::V6(v6) => {
+                !(v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_multicast()
+                    || (v6.segments()[0] & 0xfe00) == 0xfc00
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80)
+            }
+        };
+    }
+    let lower = host.to_ascii_lowercase();
+    lower != "localhost" && !lower.ends_with(".localhost") && !lower.ends_with(".local")
+}
+
 #[tauri::command]
 pub async fn fetch_image_data_url(url: String) -> Result<String, String> {
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return Err("Invalid URL".to_string());
+    const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+    let parsed = reqwest::Url::parse(&url).map_err(|_| "Invalid URL".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") || !is_public_image_host(&parsed) {
+        return Err("Invalid or disallowed image URL".to_string());
     }
     let client = crate::http::client();
-    let res = client.get(&url).send().await.map_err(|e| e.to_string())?;
-    let content_type = res
+    let mut res = client.get(parsed).send().await.map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("Image fetch failed with HTTP {}", res.status()));
+    }
+    if res.content_length().is_some_and(|len| len > MAX_IMAGE_BYTES as u64) {
+        return Err("Image exceeds 10 MiB limit".to_string());
+    }
+    let raw_ct = res
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("image/jpeg")
-        .to_string();
-    let bytes = res.bytes().await.map_err(|e| e.to_string())?;
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let content_type = match raw_ct.as_str() {
+        "image/jpeg" | "image/jpg" => "image/jpeg",
+        "image/png" => "image/png",
+        "image/webp" => "image/webp",
+        "image/gif" => "image/gif",
+        _ => return Err("Unsupported image content type".to_string()),
+    };
+    let mut bytes = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+        if bytes.len() + chunk.len() > MAX_IMAGE_BYTES {
+            return Err("Image exceeds 10 MiB limit".to_string());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
     Ok(format!("data:{};base64,{}", content_type, b64))
 }

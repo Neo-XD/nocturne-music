@@ -1419,8 +1419,8 @@ impl UnisonQuery {
 
     fn params(&self) -> Vec<(&'static str, String)> {
         let mut params = Vec::new();
-        if let Some(video_id) = &self.video_id {
-            params.push(("v", video_id.clone()));
+        if let Some(video_id) = self.video_id.as_deref().and_then(public_video_id) {
+            params.push(("v", video_id.to_string()));
         }
         params.push(("song", self.song.clone()));
         params.push(("artist", self.artist.clone()));
@@ -2560,8 +2560,8 @@ async fn betterlyrics_get(req: &LyricsRequest) -> Result<Option<Lyrics>, reqwest
 
             for dur in dur_opts {
                 let mut q: Vec<(&str, String)> = vec![("s", title.clone()), ("a", artist.clone())];
-                if !req.video_id.is_empty() {
-                    q.push(("v", req.video_id.clone()));
+                if let Some(vid) = public_video_id(&req.video_id) {
+                    q.push(("v", vid.to_string()));
                 }
                 if let Some(album) = &req.album {
                     q.push(("al", album.clone()));
@@ -2653,8 +2653,8 @@ impl YoulyPlusQuery {
         if let Some(album) = &self.album {
             params.push(("album", album.clone()));
         }
-        if let Some(video_id) = &self.video_id {
-            params.push(("id", video_id.clone()));
+        if let Some(video_id) = self.video_id.as_deref().and_then(public_video_id) {
+            params.push(("id", video_id.to_string()));
         }
         params
     }
@@ -3050,6 +3050,16 @@ fn custom_json_metadata(value: &serde_json::Value) -> CandidateMetadata {
     )
 }
 
+/// Strips synthetic LOCAL:/SP: track IDs so local file paths are never sent to external lyrics servers.
+fn public_video_id(id: &str) -> Option<&str> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() || trimmed.starts_with("LOCAL:") || trimmed.starts_with("SP:") {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
 async fn custom_provider_hit(
     provider: &CustomLyricProvider,
     req: &LyricsRequest,
@@ -3057,6 +3067,9 @@ async fn custom_provider_hit(
     let clean_title = clean_lyrics_title(&req.title);
     let clean_artist = clean_lyrics_artist(&req.artists);
     let dur_str = req.duration.map(|d| format!("{}", d.round() as i64)).unwrap_or_default();
+    let encoded_vid = public_video_id(&req.video_id)
+        .map(|v| urlencoding::encode(v).into_owned())
+        .unwrap_or_default();
 
     let mut target_url = provider.url.clone();
     target_url = target_url.replace("{title}", &urlencoding::encode(&clean_title));
@@ -3064,17 +3077,22 @@ async fn custom_provider_hit(
     target_url = target_url.replace("{raw_title}", &urlencoding::encode(&req.title));
     target_url = target_url.replace("{raw_artist}", &urlencoding::encode(&req.artists));
     target_url = target_url.replace("{duration}", &dur_str);
-    target_url = target_url.replace("{videoId}", &req.video_id);
-    target_url = target_url.replace("{video_id}", &req.video_id);
+    target_url = target_url.replace("{videoId}", &encoded_vid);
+    target_url = target_url.replace("{video_id}", &encoded_vid);
     if let Some(alb) = &req.album {
         target_url = target_url.replace("{album}", &urlencoding::encode(alb));
     } else {
         target_url = target_url.replace("{album}", "");
     }
 
+    let parsed = match reqwest::Url::parse(&target_url) {
+        Ok(u) if matches!(u.scheme(), "http" | "https") && u.host_str().is_some() => u,
+        _ => return Ok(None),
+    };
+
     const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
     let resp = match crate::http::client()
-        .get(&target_url)
+        .get(parsed)
         .header("User-Agent", BROWSER_UA)
         .timeout(Duration::from_secs(10))
         .send()

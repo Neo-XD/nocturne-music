@@ -12,7 +12,6 @@ mod discord;
 pub mod download;
 pub mod hotkeys;
 mod http;
-pub mod installer;
 mod lastfm;
 mod listentogether;
 mod local;
@@ -691,7 +690,6 @@ pub fn run() {
             commands::get_cache_stats,
             commands::set_cache_limit,
             commands::clear_cache_data,
-            commands::install_app_update,
             commands::get_audio_devices,
             commands::set_audio_device,
             commands::get_desktop_environment,

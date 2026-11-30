@@ -116,14 +116,26 @@ async fn serve(
     Ok(handle(req, state).await.unwrap_or_else(empty))
 }
 
+fn allowed_origin(req: &Request<Incoming>) -> &'static str {
+    let origin = req.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or("");
+    match origin {
+        "https://tauri.localhost" => "https://tauri.localhost",
+        "tauri://localhost" => "tauri://localhost",
+        "http://localhost:5183" => "http://localhost:5183",
+        "http://localhost:1420" => "http://localhost:1420",
+        _ => "http://tauri.localhost",
+    }
+}
+
 async fn handle(
     req: Request<Incoming>,
     state: Arc<AppState>,
 ) -> Result<Response<ProxyBody>, StatusCode> {
+    let cors_origin = allowed_origin(&req);
     if req.method() == Method::OPTIONS {
         return Response::builder()
             .status(StatusCode::NO_CONTENT)
-            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, cors_origin)
             .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "range")
             .body(Empty::<Bytes>::new().map_err(|e| match e {}).boxed())
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
@@ -161,7 +173,7 @@ async fn handle(
     let mut builder = Response::builder()
         .status(upstream_resp.status().as_u16())
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, cors_origin);
     for name in [header::CONTENT_TYPE, header::CONTENT_LENGTH, header::CONTENT_RANGE] {
         if let Some(v) = upstream_resp.headers().get(&name) {
             builder = builder.header(name, v);

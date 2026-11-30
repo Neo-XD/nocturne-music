@@ -149,12 +149,22 @@ impl Deck {
     }
 
     fn apply_headers(&self, headers: &HashMap<String, String>) -> Result<(), Error> {
+        let is_clean = |s: &str| !s.chars().any(|c| matches!(c, '\r' | '\n' | ',' | '\0'));
         if let Some(ua) = headers.get("User-Agent").or_else(|| headers.get("user-agent")) {
-            self.mpv.set_property("user-agent", ua.as_str())?;
+            if !ua.chars().any(|c| matches!(c, '\r' | '\n' | '\0')) {
+                self.mpv.set_property("user-agent", ua.as_str())?;
+            }
         }
+        // Only forward safe non-credential headers to global libmpv state; Cookie/Authorization stay in audioproxy.
         let fields: String = headers
             .iter()
-            .filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent"))
+            .filter(|(k, v)| {
+                let allowed = matches!(
+                    k.to_ascii_lowercase().as_str(),
+                    "referer" | "origin" | "accept" | "accept-language" | "range"
+                );
+                allowed && is_clean(k) && is_clean(v)
+            })
             .map(|(k, v)| format!("{k}: {v}"))
             .collect::<Vec<_>>()
             .join(",");
@@ -766,10 +776,13 @@ fn af_chain(af: &AudioFilters) -> String {
     let mut chain = Vec::new();
 
     // Volume / Preamp / ReplayGain
-    let total_gain = match (af.gain_db, af.eq_enabled && af.eq_preamp_db.abs() > 0.01) {
-        (Some(g), true) => Some(g + af.eq_preamp_db),
+    let gain_db = af.gain_db.filter(|g| g.is_finite()).map(|g| g.clamp(-36.0, 24.0));
+    let preamp_db =
+        if af.eq_preamp_db.is_finite() { af.eq_preamp_db.clamp(-24.0, 24.0) } else { 0.0 };
+    let total_gain = match (gain_db, af.eq_enabled && preamp_db.abs() > 0.01) {
+        (Some(g), true) => Some((g + preamp_db).clamp(-36.0, 24.0)),
         (Some(g), false) => Some(g),
-        (None, true) => Some(af.eq_preamp_db),
+        (None, true) => Some(preamp_db),
         (None, false) => None,
     };
     if let Some(g) = total_gain {
@@ -781,11 +794,14 @@ fn af_chain(af: &AudioFilters) -> String {
         let active_bands: Vec<String> = af
             .eq_bands
             .iter()
-            .filter(|b| b.gain.abs() > 0.05)
+            .take(32)
+            .filter(|b| {
+                b.freq.is_finite() && b.q.is_finite() && b.gain.is_finite() && b.gain.abs() > 0.05
+            })
             .map(|b| {
                 format!(
                     "equalizer=f={:.1}:t=q:w={:.2}:g={:.2}",
-                    b.freq,
+                    b.freq.clamp(20.0, 24_000.0),
                     b.q.clamp(0.1, 10.0),
                     b.gain.clamp(-24.0, 24.0)
                 )

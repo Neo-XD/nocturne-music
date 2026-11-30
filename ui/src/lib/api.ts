@@ -1046,9 +1046,6 @@ export interface UpdateDownloadProgress {
 	status: string;
 }
 
-export const installAppUpdate = (version: string, directUrl?: string) =>
-	invoke<void>('install_app_update', { version, directUrl });
-
 export const onUpdateDownloadProgress = (
 	cb: (p: UpdateDownloadProgress) => void
 ): Promise<UnlistenFn> =>

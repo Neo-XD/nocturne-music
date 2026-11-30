@@ -247,7 +247,7 @@ impl AddonTrack {
     }
 
     pub fn resolved_stream_url(&self) -> Option<String> {
-        self.stream_url.clone().or_else(|| self.url.clone())
+        self.stream_url.clone().or_else(|| self.url.clone()).filter(|u| is_safe_stream_url(u))
     }
 
     pub fn resolved_artwork(&self) -> Option<String> {
@@ -505,7 +505,9 @@ pub async fn test_addon_manifest(url: &str) -> Result<AddonManifest, String> {
                                 version: "1.0.0".to_string(),
                                 resources: vec!["search".to_string(), "stream".to_string()],
                                 types: None,
-                                description: Some("Synthesized from active search endpoint".to_string()),
+                                description: Some(
+                                    "Synthesized from active search endpoint".to_string(),
+                                ),
                                 allow_downloads: None,
                                 check_valid_lossless: None,
                             });
@@ -1206,6 +1208,13 @@ fn parse_search_response(val: serde_json::Value) -> Vec<AddonTrack> {
     Vec::new()
 }
 
+fn is_safe_stream_url(raw: &str) -> bool {
+    reqwest::Url::parse(raw.trim())
+        .ok()
+        .map(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some())
+        .unwrap_or(false)
+}
+
 fn parse_stream_response(
     val: serde_json::Value,
     target_title: Option<&str>,
@@ -1213,7 +1222,7 @@ fn parse_stream_response(
     let target_has_remix = target_title.map_or(false, |t| has_version_keyword(t, "remix"));
 
     let is_candidate_acceptable = |c: &AddonStreamCandidate| -> bool {
-        if c.url.as_ref().map_or(true, |u| u.trim().is_empty()) {
+        if c.url.as_ref().map_or(true, |u| !is_safe_stream_url(u)) {
             return false;
         }
         if !target_has_remix {
@@ -1234,7 +1243,7 @@ fn parse_stream_response(
 
     if let Ok(candidates) = serde_json::from_value::<Vec<AddonStreamCandidate>>(val.clone()) {
         let chosen = candidates.iter().find(|c| is_candidate_acceptable(c)).or_else(|| {
-            candidates.iter().find(|c| c.url.as_ref().map_or(false, |u| !u.trim().is_empty()))
+            candidates.iter().find(|c| c.url.as_ref().map_or(false, |u| is_safe_stream_url(u)))
         });
         if let Some(first) = chosen {
             let url = first.url.clone().unwrap();
@@ -1274,14 +1283,14 @@ fn parse_stream_response(
     let mut custom_headers = stream_obj.headers.clone().unwrap_or_default();
 
     if let Some(ref direct_url) = stream_obj.url {
-        if !direct_url.trim().is_empty() {
+        if is_safe_stream_url(direct_url) {
             return Some((direct_url.clone(), stream_obj, custom_headers));
         }
     }
 
     if let Some(candidates) = &stream_obj.streams {
         let chosen = candidates.iter().find(|c| is_candidate_acceptable(c)).or_else(|| {
-            candidates.iter().find(|c| c.url.as_ref().map_or(false, |u| !u.trim().is_empty()))
+            candidates.iter().find(|c| c.url.as_ref().map_or(false, |u| is_safe_stream_url(u)))
         });
         if let Some(first) = chosen {
             let url = first.url.clone().unwrap();
@@ -1630,7 +1639,10 @@ async fn resolve_candidate_from_addon(
             3
         } else if quality_label.contains("LOSSLESS") {
             2
-        } else if quality_label.contains("320") || quality_label.contains("256") || quality_label.contains("HIGH") {
+        } else if quality_label.contains("320")
+            || quality_label.contains("256")
+            || quality_label.contains("HIGH")
+        {
             1
         } else {
             0
@@ -1732,7 +1744,10 @@ async fn resolve_candidate_from_addon(
                                 3
                             } else if quality_label.contains("LOSSLESS") {
                                 2
-                            } else if quality_label.contains("320") || quality_label.contains("256") || quality_label.contains("HIGH") {
+                            } else if quality_label.contains("320")
+                                || quality_label.contains("256")
+                                || quality_label.contains("HIGH")
+                            {
                                 1
                             } else {
                                 0
@@ -1807,7 +1822,10 @@ pub async fn resolve_from_addons(
     if let Some(vid) = video_id {
         if !vid.is_empty() {
             if let Some(cached) = get_cached_addon_stream(&format!("vid:{}", vid)) {
-                eprintln!("[addon] ── StreamChoice cache hit for video_id=\"{}\" [{}] ──", vid, quality_pref);
+                eprintln!(
+                    "[addon] ── StreamChoice cache hit for video_id=\"{}\" [{}] ──",
+                    vid, quality_pref
+                );
                 return Some(cached);
             }
         }

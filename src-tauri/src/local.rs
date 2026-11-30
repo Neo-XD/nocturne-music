@@ -58,6 +58,16 @@ pub fn song_path(video_id: &str) -> Option<&str> {
     video_id.strip_prefix(SONG_PREFIX)
 }
 
+/// Returns the canonical path only if `video_id` is a registered track in `db.local_tracks`.
+pub fn verified_song_path(db: &Db, video_id: &str) -> Option<PathBuf> {
+    let raw = song_path(video_id)?;
+    if !db.has_local_track(raw) {
+        return None;
+    }
+    let path = PathBuf::from(raw);
+    path.is_file().then_some(path)
+}
+
 /// What the Local tab renders. `removed` is what vanished from disk since the last scan — the UI
 /// prunes those ids out of Shortcuts and recents immediately instead of leaving dead tiles.
 #[derive(Debug, Default, serde::Serialize)]

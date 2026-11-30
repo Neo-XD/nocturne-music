@@ -929,21 +929,51 @@ pub async fn stats(state: &AppState, period: Option<&str>) -> Option<LastfmStats
 }
 
 pub(crate) fn open_browser(url: &str) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(url).map_err(|_| "invalid URL".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err("only http(s) links with a valid host".into());
+    }
+    let clean = parsed.as_str();
+    if clean.chars().any(|c| c.is_control() || matches!(c, '"' | '`' | '\0')) {
+        return Err("URL contains disallowed characters".into());
+    }
+
     #[cfg(target_os = "linux")]
-    let cmd = {
+    {
         let mut cmd = std::process::Command::new("xdg-open");
-        cmd.arg(url);
+        cmd.arg(clean);
         unappimage(&mut cmd);
-        cmd.spawn()
-    };
+        cmd.spawn().map(|_| ()).map_err(|e| format!("Couldn't open the browser: {e}"))
+    }
     #[cfg(target_os = "macos")]
-    let cmd = std::process::Command::new("open").arg(url).spawn();
+    {
+        std::process::Command::new("open")
+            .arg(clean)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Couldn't open the browser: {e}"))
+    }
     #[cfg(target_os = "windows")]
-    let cmd = {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("cmd").raw_arg(format!("/C start \"\" \"{url}\"")).spawn()
-    };
-    cmd.map(|_| ()).map_err(|e| format!("Couldn't open the browser: {e}"))
+    {
+        // Use ShellExecuteW directly instead of cmd.exe to eliminate shell metacharacter injection.
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::{w, PCWSTR};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let wide: Vec<u16> = OsStr::new(clean).encode_wide().chain(std::iter::once(0)).collect();
+        let res = unsafe {
+            ShellExecuteW(None, w!("open"), PCWSTR(wide.as_ptr()), None, None, SW_SHOWNORMAL)
+        };
+        if (res.0 as isize) <= 32 {
+            return Err(format!(
+                "Couldn't open the browser (ShellExecuteW code {})",
+                res.0 as isize
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(target_os = "linux")]

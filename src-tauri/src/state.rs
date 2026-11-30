@@ -1063,23 +1063,28 @@ impl AppState {
             let audio_source =
                 self.db.get_setting("audio_stream_source").unwrap_or_else(|| "ytm".to_string());
 
-            if audio_source == "spotify" && !preview_url.trim().is_empty() {
-                return Ok(PlaybackData {
-                    video_id: video_id.to_owned(),
-                    stream_url: preview_url.to_string(),
-                    itag: 140,
-                    headers: Default::default(),
-                    expires_in_seconds: 3600,
-                    loudness_db: None,
-                    playback_ping: None,
-                    title: None,
-                    artists: None,
-                    duration: None,
-                    thumbnail: None,
-                    is_video: Some(false),
-                    stream_client: "spotify".to_owned(),
-                    audio_quality: Some("Spotify Stream (Preview)".into()),
-                });
+            let valid_preview = reqwest::Url::parse(preview_url.trim())
+                .ok()
+                .filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some());
+            if audio_source == "spotify" {
+                if let Some(preview) = valid_preview {
+                    return Ok(PlaybackData {
+                        video_id: video_id.to_owned(),
+                        stream_url: preview.to_string(),
+                        itag: 140,
+                        headers: Default::default(),
+                        expires_in_seconds: 3600,
+                        loudness_db: None,
+                        playback_ping: None,
+                        title: None,
+                        artists: None,
+                        duration: None,
+                        thumbnail: None,
+                        is_video: Some(false),
+                        stream_client: "spotify".to_owned(),
+                        audio_quality: Some("Spotify Stream (Preview)".into()),
+                    });
+                }
             }
 
             if !self.is_offline_mode() {
@@ -1133,8 +1138,11 @@ impl AppState {
 
         let video_id = actual_id.as_str();
 
-        // A local file is its own "stream": no network, no cache, no extraction (local.rs).
+        // A local file is its own "stream": verify it is a registered library track before opening.
         if let Some(path) = crate::local::song_path(video_id) {
+            if !self.db.has_local_track(path) {
+                return Err(ResolveError::LocalMissing(path.to_owned()));
+            }
             return crate::local::playback_data(video_id, path).map_err(|_| {
                 // Gone since the last scan. Forget it here rather than at the next scan, and say
                 // so — the UI drops the row (and any Shortcuts tile) on the spot instead of
@@ -1324,23 +1332,28 @@ impl AppState {
             let audio_source =
                 self.db.get_setting("audio_stream_source").unwrap_or_else(|| "ytm".to_string());
 
-            if audio_source == "spotify" && !preview_url.trim().is_empty() {
-                return Ok(PlaybackData {
-                    video_id: video_id.to_owned(),
-                    stream_url: preview_url.to_string(),
-                    itag: 140,
-                    headers: Default::default(),
-                    expires_in_seconds: 3600,
-                    loudness_db: None,
-                    playback_ping: None,
-                    title: None,
-                    artists: None,
-                    duration: None,
-                    thumbnail: None,
-                    is_video: Some(false),
-                    stream_client: "spotify".to_owned(),
-                    audio_quality: Some("Spotify Stream (Preview)".into()),
-                });
+            let valid_preview = reqwest::Url::parse(preview_url.trim())
+                .ok()
+                .filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some());
+            if audio_source == "spotify" {
+                if let Some(preview) = valid_preview {
+                    return Ok(PlaybackData {
+                        video_id: video_id.to_owned(),
+                        stream_url: preview.to_string(),
+                        itag: 140,
+                        headers: Default::default(),
+                        expires_in_seconds: 3600,
+                        loudness_db: None,
+                        playback_ping: None,
+                        title: None,
+                        artists: None,
+                        duration: None,
+                        thumbnail: None,
+                        is_video: Some(false),
+                        stream_client: "spotify".to_owned(),
+                        audio_quality: Some("Spotify Stream (Preview)".into()),
+                    });
+                }
             }
 
             if let Some(client) = self.clients.get(innertube::METADATA_CLIENT) {
@@ -3734,6 +3747,11 @@ impl AppState {
             q.radio_seed = None; // guests never autoplay — the host drives
             q.source_name = None; // the host's context isn't known — header falls back
         }
+        // Reject local-file or custom-preview synthetic IDs from remote Listen Together peers.
+        if crate::local::is_local_song(&track.id) || track.id.starts_with("SP:") {
+            self.emit_error(&track.id, "Remote peer sent unsupported track scheme");
+            return;
+        }
         // A Listen Together track is the host's; `Track` carries no upload flag and a guest could
         // not stream someone else's upload anyway.
         let data = match self.resolve(&track.id, false).await {
@@ -4711,7 +4729,11 @@ fn mpv_stream_url(data: &PlaybackData) -> String {
         return data.stream_url.clone();
     }
     let http = data.stream_url.starts_with("http://") || data.stream_url.starts_with("https://");
-    if http && data.stream_url.contains("googlevideo.com") {
+    let has_sensitive_header = data
+        .headers
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case("cookie") || k.eq_ignore_ascii_case("authorization"));
+    if http && (data.stream_url.contains("googlevideo.com") || has_sensitive_header) {
         if let Some(url) = crate::audioproxy::register(&data.stream_url, &data.headers) {
             return url;
         }

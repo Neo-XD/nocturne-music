@@ -373,6 +373,9 @@ impl InnerTube {
         // `path` may already carry query params (e.g. browse continuations); chain accordingly.
         let sep = if path.contains('?') { '&' } else { '?' };
         let url = if path.starts_with("https://") || path.starts_with("http://") {
+            if set_login && !is_trusted_google_url(path) {
+                return Err(Error::Other("refusing authenticated POST to untrusted host".into()));
+            }
             format!("{path}{sep}prettyPrint=false")
         } else {
             format!("{BASE_URL}{path}{sep}prettyPrint=false")
@@ -551,6 +554,9 @@ impl InnerTube {
         playlist_id: Option<&str>,
     ) -> Result<(), Error> {
         let url = build_playback_url(base_url, &client.client_name, cpn, playlist_id);
+        if !is_trusted_google_url(&url) {
+            return Ok(());
+        }
         let headers = self.headers(client, true);
         let resp = self.http.get(&url).headers(headers).send().await?.error_for_status()?;
         self.absorb_cookies(resp.headers());
@@ -627,6 +633,19 @@ impl Drop for Healing {
 
 /// Build the playback-tracking GET URL. context/01 §registerPlayback. Pure — unit-tested. The
 /// `base_url` already carries YouTube's own query params, so we chain onto it.
+fn is_trusted_google_url(raw: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(raw) else { return false };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else { return false };
+    let lower = host.to_ascii_lowercase();
+    matches!(lower.as_str(), "youtube.com" | "google.com" | "googleapis.com")
+        || lower.ends_with(".youtube.com")
+        || lower.ends_with(".google.com")
+        || lower.ends_with(".googleapis.com")
+}
+
 fn build_playback_url(
     base_url: &str,
     client_name: &str,

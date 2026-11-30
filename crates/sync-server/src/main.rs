@@ -161,7 +161,12 @@ impl Server {
             }
 
             ClientMessage::CreateRoom { username } => {
+                const MAX_ROOMS: usize = 1000;
                 let mut rooms = self.rooms.lock().await;
+                if rooms.len() >= MAX_ROOMS {
+                    let _ = tx.send(err("server_full", "Server room limit reached."));
+                    return;
+                }
                 let code = loop {
                     let c = gen_code();
                     if !rooms.contains_key(&c) {

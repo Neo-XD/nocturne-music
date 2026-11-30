@@ -37,7 +37,7 @@ pub async fn recognize_song_signature(
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
 
-    let sample_duration = sample_ms.unwrap_or(4500);
+    let sample_duration = sample_ms.unwrap_or(4500).clamp(1000, 30_000);
 
     let payload = serde_json::json!({
         "geolocation": {
@@ -133,7 +133,7 @@ pub async fn recognize_song_signature(
 
 #[tauri::command]
 pub async fn capture_pc_audio(sample_ms: Option<u32>) -> Result<Vec<f32>, String> {
-    let dur = sample_ms.unwrap_or(4500);
+    let dur = sample_ms.unwrap_or(4500).clamp(1000, 30_000);
     #[cfg(target_os = "windows")]
     {
         tokio::task::spawn_blocking(move || capture_wasapi_loopback(dur))
@@ -193,11 +193,21 @@ fn capture_wasapi_loopback(duration_ms: u32) -> Result<Vec<f32>, String> {
         let pwfx = audio_client
             .GetMixFormat()
             .map_err(|e| format!("Failed to get audio mix format: {e}"))?;
+        struct CoTaskMemGuard(*mut WAVEFORMATEX);
+        impl Drop for CoTaskMemGuard {
+            fn drop(&mut self) {
+                unsafe { windows::Win32::System::Com::CoTaskMemFree(Some(self.0 as *const _)) };
+            }
+        }
+        let _pwfx_guard = CoTaskMemGuard(pwfx);
 
         let wfx: &WAVEFORMATEX = &*pwfx;
         let sample_rate = wfx.nSamplesPerSec as usize;
         let channels = wfx.nChannels as usize;
         let bits_per_sample = wfx.wBitsPerSample as usize;
+        if sample_rate == 0 || channels == 0 {
+            return Err("Invalid audio mix format (zero channels or sample rate)".into());
+        }
 
         // Initialize audio client in loopback mode
         audio_client

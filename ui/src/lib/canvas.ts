@@ -707,8 +707,18 @@ export async function getPlaylistMotionArtwork(
 		match = await searchAppleMusicMotion(cleanT, 'playlists');
 	}
 
+	match = sanitizeHttpsUrl(match);
 	setCached(cacheKey, match);
 	return match;
+}
+
+function sanitizeHttpsUrl(url: string | null): string | null {
+	if (!url) return null;
+	try {
+		return new URL(url).protocol === 'https:' ? url : null;
+	} catch {
+		return null;
+	}
 }
 
 /**
@@ -745,6 +755,7 @@ export async function getAlbumMotionArtwork(
 		match = await searchAppleMusicMotion(cleanT, 'albums', primArtist);
 	}
 
+	match = sanitizeHttpsUrl(match);
 	setCached(cacheKey, match);
 	return match;
 }
@@ -804,6 +815,7 @@ export async function getSongMotionArtwork(
 		match = await searchAppleMusicMotion(validAlbum, 'albums', primA);
 	}
 
+	match = sanitizeHttpsUrl(match);
 	setCached(cacheKey, match);
 	return match;
 }

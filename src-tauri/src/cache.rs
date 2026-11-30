@@ -49,7 +49,7 @@ pub fn is_valid_audio_bytes(bytes: &[u8]) -> bool {
     {
         return false;
     }
-    true
+    detect_audio_extension_from_bytes(bytes).is_some()
 }
 
 pub fn detect_audio_extension_from_bytes(bytes: &[u8]) -> Option<&'static str> {

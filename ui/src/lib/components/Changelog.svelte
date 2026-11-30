@@ -115,12 +115,14 @@
 					{:else if b.t === 'p'}
 						<p class="mt-1">{@render spans(b.spans)}</p>
 					{:else if b.t === 'img'}
-						<img
-							src={b.src}
-							alt={b.alt}
-							loading="lazy"
-							class="mt-2 max-w-full rounded-lg border"
-						/>
+						{#if b.src.startsWith('https://')}
+							<img
+								src={b.src}
+								alt={b.alt}
+								loading="lazy"
+								class="mt-2 max-w-full rounded-lg border"
+							/>
+						{/if}
 					{:else if b.t === 'pre'}
 						<pre
 							class="mt-2 overflow-x-auto rounded bg-muted px-2 py-1.5 text-xs">{b.text}</pre>

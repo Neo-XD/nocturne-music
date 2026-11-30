@@ -149,7 +149,15 @@ pub async fn download_song_track(
     }
 
     let dir = match custom_dir {
-        Some(d) if !d.trim().is_empty() => PathBuf::from(d),
+        Some(d) if !d.trim().is_empty() => {
+            let p = PathBuf::from(d.trim());
+            let has_parent_dir =
+                p.components().any(|c| matches!(c, std::path::Component::ParentDir));
+            if has_parent_dir || p.parent().is_none() {
+                return Err("Invalid download directory".into());
+            }
+            p
+        }
         _ => get_offline_cache_dir(&app),
     };
     std::fs::create_dir_all(&dir)
@@ -166,13 +174,8 @@ pub async fn download_song_track(
         sanitize_filename(&video_id)
     };
 
-    // If stream_url is already a local file (e.g. from local library), copy to offline cache or use directly
-    if stream_url.starts_with("file://") || Path::new(&stream_url).is_file() {
-        let src_path = if let Some(stripped) = stream_url.strip_prefix("file://") {
-            PathBuf::from(stripped)
-        } else {
-            PathBuf::from(&stream_url)
-        };
+    // Only copy local files when the track is a verified LOCAL: library entry.
+    if let Some(src_path) = crate::local::verified_song_path(&state.db, &video_id) {
         let ext = src_path.extension().and_then(|e| e.to_str()).unwrap_or("m4a");
         let filename = format!("{}_{}.{}", clean_vid, sanitize_filename(&effective_title), ext);
         let target_path = dir.join(&filename);
@@ -514,11 +517,13 @@ pub async fn download_song_track(
 
     let saved_path_str = final_target_path.to_string_lossy().to_string();
 
-    // Download and save thumbnail locally for offline use
+    // Download and save thumbnail locally for offline use; never grant asset access to arbitrary paths.
     let covers_dir = crate::local::covers_dir(&app);
     let _ = std::fs::create_dir_all(&covers_dir);
+    let canon_covers_dir = covers_dir.canonicalize().unwrap_or_else(|_| covers_dir.clone());
     let thumb_url = thumbnail.clone().or_else(|| current_playback.thumbnail.clone());
     let mut local_thumbnail = None;
+    let mut allow_thumb_scope = false;
     if let Some(ref url) = thumb_url {
         if url.starts_with("http://") || url.starts_with("https://") {
             let cover_filename = format!("download_{}.jpg", sanitize_filename(&video_id));
@@ -528,16 +533,21 @@ pub async fn download_song_track(
                     if let Ok(bytes) = thumb_res.bytes().await {
                         if std::fs::write(&cover_path, &bytes).is_ok() {
                             local_thumbnail = Some(cover_path.to_string_lossy().to_string());
+                            allow_thumb_scope = true;
                         }
                     }
                 }
             }
-        } else {
-            local_thumbnail = Some(url.clone());
+        } else if let Ok(canon) = Path::new(url).canonicalize() {
+            if canon.starts_with(&canon_covers_dir) && canon.is_file() {
+                local_thumbnail = Some(canon.to_string_lossy().to_string());
+                allow_thumb_scope = true;
+            }
         }
     }
     if local_thumbnail.is_none() {
-        local_thumbnail = thumb_url;
+        local_thumbnail =
+            thumb_url.filter(|u| u.starts_with("http://") || u.starts_with("https://"));
     }
 
     // Attempt to write tags using lofty
@@ -583,13 +593,14 @@ pub async fn download_song_track(
     };
     state.db.save_downloaded_track(&record);
 
-    // Register asset scope
+    // Register narrow asset scope for the downloaded audio and verified cover file only.
     let scope = app.asset_protocol_scope();
     let _ = scope.allow_file(&final_target_path);
-    let _ = scope.allow_directory(&dir, true);
-    if let Some(ref thumb_path) = local_thumbnail {
-        if Path::new(thumb_path).is_file() {
-            let _ = scope.allow_file(thumb_path);
+    if allow_thumb_scope {
+        if let Some(ref thumb_path) = local_thumbnail {
+            if Path::new(thumb_path).is_file() {
+                let _ = scope.allow_file(thumb_path);
+            }
         }
     }
 

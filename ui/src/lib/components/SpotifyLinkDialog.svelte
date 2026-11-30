@@ -42,10 +42,8 @@
 	onMount(() => {
 		if (browser) {
 			clientId = localStorage.getItem('nocturne:spotify_client_id') || '';
-			clientSecret = localStorage.getItem('nocturne:spotify_client_secret') || '';
-			if (clientSecret) {
-				showSecretSection = true;
-			}
+			// Purge any legacy plaintext client secret from browser localStorage.
+			localStorage.removeItem('nocturne:spotify_client_secret');
 		}
 
 		void api.onSpotifyLinked((status) => {
@@ -78,11 +76,7 @@
 
 		if (browser) {
 			localStorage.setItem('nocturne:spotify_client_id', cid);
-			if (csec) {
-				localStorage.setItem('nocturne:spotify_client_secret', csec);
-			} else {
-				localStorage.removeItem('nocturne:spotify_client_secret');
-			}
+			localStorage.removeItem('nocturne:spotify_client_secret');
 		}
 
 		startingAuth = true;
