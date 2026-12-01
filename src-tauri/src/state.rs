@@ -114,6 +114,27 @@ pub struct AppState {
     /// its stale snapshot over the winner's fresh session. Async because it is held across those
     /// awaits, which a std `Mutex` cannot be.
     auth: tokio::sync::Mutex<()>,
+    /// Generation of an in-flight `start_current` resolve/load (0 when idle).
+    loading: AtomicU64,
+}
+
+/// Clears `AppState::loading` on drop if it still holds `gen`.
+struct LoadInFlight<'a> {
+    slot: &'a AtomicU64,
+    gen: u64,
+}
+
+impl<'a> LoadInFlight<'a> {
+    fn new(slot: &'a AtomicU64, gen: u64) -> Self {
+        slot.store(gen, Ordering::SeqCst);
+        Self { slot, gen }
+    }
+}
+
+impl Drop for LoadInFlight<'_> {
+    fn drop(&mut self) {
+        let _ = self.slot.compare_exchange(self.gen, 0, Ordering::SeqCst, Ordering::SeqCst);
+    }
 }
 
 /// Repeat mode for the queue. Serialized lowercase for the UI + `queue_json`.
@@ -439,6 +460,7 @@ impl AppState {
             last_queue_fingerprint: AtomicU64::new(0),
             last_persisted_fingerprint: AtomicU64::new(0),
             auth: tokio::sync::Mutex::default(),
+            loading: AtomicU64::new(0),
         }
     }
 
@@ -1266,7 +1288,7 @@ impl AppState {
                     .zip(c.ping_client)
                     .map(|(url, client)| PlaybackPing { url, client }),
                 title: None,
-                artists: None,
+                artists: c.artists,
                 duration: None,
                 thumbnail: None,
                 // Cached alongside the URL: a hit skips `/player`, so without it a replay inside
@@ -1313,6 +1335,7 @@ impl AppState {
                     is_video: data.is_video,
                     ping_url: data.playback_ping.as_ref().map(|p| p.url.clone()),
                     ping_client: data.playback_ping.as_ref().map(|p| p.client.clone()),
+                    artists: data.artists.clone(),
                 },
                 now,
             );
@@ -1493,6 +1516,7 @@ impl AppState {
                     is_video: data.is_video,
                     ping_url: data.playback_ping.as_ref().map(|p| p.url.clone()),
                     ping_client: data.playback_ping.as_ref().map(|p| p.client.clone()),
+                    artists: data.artists.clone(),
                 },
                 now,
             );
@@ -1978,6 +2002,10 @@ impl AppState {
         }
         let (has_next, primed) = {
             let mut q = self.queue.lock().await;
+            if self.current_loading() {
+                tracing::info!("track ended while the next one loads, waiting for it");
+                return;
+            }
             match next_index(q.items.len(), q.current, q.repeat) {
                 Some(next) => {
                     let primed = q.lookahead_loaded == Some(next);
@@ -2095,6 +2123,10 @@ impl AppState {
     /// PoToken-enforced/niche videos playable — before giving up and advancing the queue.
     /// Returns true when the track was retried (so the caller can skip the error toast).
     pub async fn on_track_failed(self: &std::sync::Arc<Self>) -> bool {
+        if self.current_loading() {
+            tracing::info!("track failed while the next one loads, ignored");
+            return true;
+        }
         let (video_id, client, already_retried) = {
             let q = self.queue.lock().await;
             let vid = q.items.get(q.current).map(|i| i.video_id.clone());
@@ -2128,9 +2160,24 @@ impl AppState {
         false
     }
 
+    fn current_loading(&self) -> bool {
+        let loading = self.loading.load(Ordering::SeqCst);
+        loading != 0 && loading == self.generation.load(Ordering::SeqCst)
+    }
+
     /// Resolve + load the current track into mpv (replace). Returns false if resolve failed or the
     /// request was superseded.
     async fn start_current(self: &std::sync::Arc<Self>, gen: u64) -> bool {
+        if self.generation.load(Ordering::SeqCst) != gen {
+            return false;
+        }
+        let _loading = LoadInFlight::new(&self.loading, gen);
+        // Drop the old track's primed next immediately so EOF during resolve won't play it.
+        let _ = self.player.clear_playlist();
+        {
+            let mut q = self.queue.lock().await;
+            q.lookahead_loaded = None;
+        }
         // Resolve the current track, auto-skipping any that no client can play (dead / region-locked
         // videos — context/06 "no client could resolve") instead of stalling the queue on them.
         // Bounded: each failure advances current by one, so the loop terminates at the queue tail.
@@ -2881,7 +2928,10 @@ impl AppState {
             m.set_playback(playing, self.current_position());
         }
         #[cfg(target_os = "windows")]
-        crate::taskbar::set_playing(&self.app, playing);
+        {
+            crate::taskbar::set_playing(&self.app, playing);
+            crate::inhibit_windows::set_playing(playing);
+        }
         if let Some(d) = &self.discord {
             d.set_playing(playing);
         }
@@ -3640,16 +3690,16 @@ impl AppState {
                     self.lt_apply_change_track(track, position_ms, playing, queue).await;
                 }
             }
-            SyncCommand::Play { position_ms } => {
-                self.lt_apply_play(position_ms, 0).await
-            }
+            SyncCommand::Play { position_ms } => self.lt_apply_play(position_ms, 0).await,
             SyncCommand::Pause { position_ms } => self.lt_apply_pause(position_ms).await,
             SyncCommand::Seek { position_ms } => {
                 let _ = self.player.seek(position_ms as f64 / 1000.0);
             }
             SyncCommand::SyncQueue { queue } => self.lt_mirror_queue(queue).await,
             SyncCommand::Modes { repeat, .. } => {
-                if let Ok(mode) = serde_json::from_value::<RepeatMode>(serde_json::Value::String(repeat)) {
+                if let Ok(mode) =
+                    serde_json::from_value::<RepeatMode>(serde_json::Value::String(repeat))
+                {
                     let mut q = self.queue.lock().await;
                     q.repeat = mode;
                     let _ = self.player.set_loop_file(q.repeat == RepeatMode::One);
@@ -3908,7 +3958,8 @@ impl AppState {
     }
 
     fn link_publish_volume(&self) {
-        let vol = self.db.get_setting("volume").and_then(|s| s.parse::<f64>().ok()).unwrap_or(100.0);
+        let vol =
+            self.db.get_setting("volume").and_then(|s| s.parse::<f64>().ok()).unwrap_or(100.0);
         let mut p = Playback::new(PlaybackKind::SetVolume);
         p.volume = (vol / 100.0).clamp(0.0, 1.0);
         self.link.publish(p);
@@ -3960,7 +4011,9 @@ impl AppState {
                         .filter(|t| crate::listentogether::shareable(t))
                         .map(track_to_song)
                         .collect();
-                    if let Some(first) = items.get(start.unwrap_or(0)).cloned().or_else(|| items.first().cloned()) {
+                    if let Some(first) =
+                        items.get(start.unwrap_or(0)).cloned().or_else(|| items.first().cloned())
+                    {
                         self.play_song(first).await;
                     }
                 }
@@ -3999,7 +4052,9 @@ impl AppState {
                     }
                 }
                 RemoteAction::SetRepeat { mode } => {
-                    if let Ok(mode) = serde_json::from_value::<RepeatMode>(serde_json::Value::String(mode)) {
+                    if let Ok(mode) =
+                        serde_json::from_value::<RepeatMode>(serde_json::Value::String(mode))
+                    {
                         self.set_repeat(mode).await;
                     }
                 }
@@ -4041,8 +4096,10 @@ impl AppState {
                 let paused = snap["paused"].as_bool().unwrap_or(true);
                 let _ = self.app.emit("now-playing", &snap["now"]);
                 let _ = self.app.emit("playback-state", if paused { "paused" } else { "playing" });
-                let _ = self.app.emit("position", serde_json::json!({ "position": snap["position"] }));
-                let _ = self.app.emit("duration", serde_json::json!({ "duration": snap["duration"] }));
+                let _ =
+                    self.app.emit("position", serde_json::json!({ "position": snap["position"] }));
+                let _ =
+                    self.app.emit("duration", serde_json::json!({ "duration": snap["duration"] }));
                 self.last_queue_fingerprint.store(0, Ordering::Relaxed);
                 self.emit_queue().await;
             }
@@ -4051,8 +4108,13 @@ impl AppState {
         let song = track_to_song(&v.track);
         let _ = self.app.emit("now-playing", &song);
         let _ = self.app.emit("playback-state", if v.playing { "playing" } else { "paused" });
-        let _ = self.app.emit("position", serde_json::json!({ "position": v.position_ms as f64 / 1000.0 }));
-        let _ = self.app.emit("duration", serde_json::json!({ "duration": v.track.duration_ms as f64 / 1000.0 }));
+        let _ = self
+            .app
+            .emit("position", serde_json::json!({ "position": v.position_ms as f64 / 1000.0 }));
+        let _ = self.app.emit(
+            "duration",
+            serde_json::json!({ "duration": v.track.duration_ms as f64 / 1000.0 }),
+        );
     }
 
     pub async fn link_play_on(self: &std::sync::Arc<Self>, device_id: String) {
@@ -4092,7 +4154,9 @@ impl AppState {
 
     /// User seek from the UI. Blocked when guest controls are off; broadcast when permitted.
     pub async fn user_seek(&self, position: f64) -> Result<(), String> {
-        if self.link_route(|_| Some(RemoteAction::Seek { position_ms: (position.max(0.0) * 1000.0) as i64 })) {
+        if self.link_route(|_| {
+            Some(RemoteAction::Seek { position_ms: (position.max(0.0) * 1000.0) as i64 })
+        }) {
             return Ok(());
         }
         if self.lt.is_playback_locked().await {

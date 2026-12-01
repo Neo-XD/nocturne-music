@@ -925,6 +925,27 @@ impl InnerTube {
 
     // --- comments ----------------------------------------------------------------------------
 
+    /// Resolve a region-locked videoId to its playable twin upload via `navigation/resolve_url`.
+    pub async fn watch_redirect(
+        &self,
+        client: &YouTubeClient,
+        video_id: &str,
+    ) -> Result<Option<String>, Error> {
+        #[derive(Serialize)]
+        struct Body {
+            context: Context,
+            url: String,
+        }
+        let body = Body {
+            context: self.context_for(client),
+            url: format!("https://music.youtube.com/watch?v={video_id}"),
+        };
+        let value = self.post("navigation/resolve_url", client, &body, false).await?;
+        let id =
+            value.pointer("/endpoint/watchEndpoint/videoId").and_then(serde_json::Value::as_str);
+        Ok(id.filter(|&target| target != video_id).map(str::to_owned))
+    }
+
     /// Fetch a page of comments for a video, either the initial page or via continuation.
     pub async fn comments(
         &self,

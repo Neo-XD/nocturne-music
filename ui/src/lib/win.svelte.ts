@@ -1,6 +1,8 @@
 // Shared window state, one listener, initialized once by the root layout.
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
+import { view } from './video.svelte';
 
 export const win = $state({ maximized: false, fullscreen: false });
 
@@ -99,9 +101,18 @@ export function initWin(): () => void {
 				.catch(() => {});
 		};
 		sync();
-		const un = w.onResized(sync);
+		const un = w.onResized(() => {
+			sync();
+			w.isMinimized()
+				.then((min) => (view.visible = !min))
+				.catch(() => {});
+		});
+		const unVis = listen<boolean>('ui-visible', (e) => {
+			view.visible = e.payload;
+		});
 		return () => {
 			un.then((u) => u()).catch(() => {});
+			unVis.then((u) => u()).catch(() => {});
 		};
 	} catch {
 		return () => {};

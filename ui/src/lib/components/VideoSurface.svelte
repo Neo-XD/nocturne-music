@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { forgetVideoUrl, playback, videoUrlFor } from '$lib/player.svelte';
-	import { canVideo, hasVideo, registerVideo, showVideo, video } from '$lib/video.svelte';
+	import { canVideo, hasVideo, registerVideo, showVideo, video, view } from '$lib/video.svelte';
 
 	// --- Music videos (plan 031) -------------------------------------------------------------
 	// When the track *is* a music video, the player view draws the video instead of the artwork.
@@ -248,10 +248,11 @@
 	// here touches mpv, so the audio carries on either way. The tray and the mini player both arrive
 	// here: mini.rs hides the main window rather than doing anything the webview could tell apart.
 	$effect(() => {
+		const isHidden = !view.visible;
 		const onVisibility = () => {
 			if (!el) return;
 			clearTimeout(hiddenTimer);
-			if (document.hidden) {
+			if (document.hidden || isHidden) {
 				// Not on the spot: see HIDDEN_GRACE.
 				hiddenTimer = setTimeout(() => {
 					dormant = true;
@@ -259,22 +260,16 @@
 				}, HIDDEN_GRACE);
 				return;
 			}
-			// Back inside the grace, so the picture never stopped and never lost step. That is the
-			// whole point of the grace: there is nothing to do.
 			if (!dormant) return;
-			// It sat out the grace and stopped, so it is seconds out by definition: the picture stood
-			// still while the music carried on. Run the whole converge phase again rather than
-			// sitting out the cooldown and then trimming, and keep the picture still until it lands.
 			dormant = false;
 			synced = false;
 			syncSeeks = 0;
 			syncStart = 0;
 			lastSeek = 0;
 			el.pause();
-			// The picture restarts from inside resumeVideo, which is also where the "only if mpv is
-			// still going" check now lives.
 			syncVideo();
 		};
+		onVisibility();
 		document.addEventListener('visibilitychange', onVisibility);
 		return () => document.removeEventListener('visibilitychange', onVisibility);
 	});

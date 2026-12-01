@@ -13,6 +13,8 @@ mod discord;
 pub mod download;
 pub mod hotkeys;
 mod http;
+#[cfg(target_os = "windows")]
+mod inhibit_windows;
 mod lastfm;
 mod listentogether;
 mod local;
@@ -748,6 +750,7 @@ pub fn run() {
                         if hide {
                             api.prevent_close();
                             let _ = window.hide();
+                            let _ = window.app_handle().emit("ui-visible", false);
                             #[cfg(target_os = "windows")]
                             {
                                 extern "system" {

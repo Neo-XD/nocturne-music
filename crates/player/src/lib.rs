@@ -378,6 +378,16 @@ impl Player {
 
         let master = perceptual_to_mpv(self.volume.load(Ordering::SeqCst));
         let active = self.active_deck();
+        // Wait for a paused file to unload before replacing so play() doesn't blip the old track.
+        if active.mpv.get_property::<bool>("pause").unwrap_or(false) {
+            let _ = active.mpv.command("stop", &[]);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+            while active.mpv.get_property::<String>("path").is_ok()
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
         let _ = active.mpv.set_property("volume", master);
         active.apply_headers(headers)?;
         {
@@ -498,8 +508,8 @@ impl Player {
             .name("crossfade-ramp".into())
             .spawn(move || {
                 use std::f64::consts::FRAC_PI_2;
-                let step_secs = 0.025f64;
                 let mut elapsed = 0.0f64;
+                let mut last_tick = std::time::Instant::now();
 
                 while elapsed < xf_secs {
                     std::thread::sleep(std::time::Duration::from_millis(25));
@@ -509,12 +519,17 @@ impl Player {
                         return;
                     }
 
+                    let now = std::time::Instant::now();
+                    let dt = now.duration_since(last_tick).as_secs_f64();
+                    last_tick = now;
+
                     let is_paused = outgoing.mpv.get_property::<bool>("pause").unwrap_or(false);
                     if is_paused {
                         continue;
                     }
 
-                    elapsed += step_secs;
+                    // Measure wall-clock elapsed time so volume-write stalls don't stretch the fade.
+                    elapsed += dt;
                     let progress = (elapsed / xf_secs).min(1.0);
 
                     let master = perceptual_to_mpv(vol_ref.load(Ordering::SeqCst));

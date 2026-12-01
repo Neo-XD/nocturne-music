@@ -356,6 +356,20 @@ impl Orchestrator {
         custom_priority: Option<&[String]>,
         auto_rank: bool,
     ) -> Result<PlaybackData, ResolveError> {
+        self.resolve_as(video_id, is_upload, quality, disabled, custom_priority, auto_rank, true)
+            .await
+    }
+
+    async fn resolve_as(
+        &self,
+        video_id: &str,
+        is_upload: bool,
+        quality: AudioQuality,
+        disabled: &HashSet<String>,
+        custom_priority: Option<&[String]>,
+        auto_rank: bool,
+        follow_redirect: bool,
+    ) -> Result<PlaybackData, ResolveError> {
         let prefer_high =
             matches!(quality, AudioQuality::VeryHigh | AudioQuality::High | AudioQuality::Auto);
         let logged_in = self.it.is_logged_in();
@@ -657,6 +671,28 @@ impl Orchestrator {
             }
             Err(e) => {
                 tracing::error!(video_id, error = %e, "rustypipe fallback failed");
+                // Region-locked tracks may alias to a playable twin upload via resolve_url.
+                if follow_redirect {
+                    if let Some(meta) = self.clients.get(innertube::METADATA_CLIENT) {
+                        if let Ok(Some(twin)) = self.it.watch_redirect(meta, video_id).await {
+                            tracing::info!(video_id, twin = %twin, "following YouTube watch redirect");
+                            if let Ok(mut data) = Box::pin(self.resolve_as(
+                                &twin,
+                                false,
+                                quality,
+                                disabled,
+                                custom_priority,
+                                auto_rank,
+                                false,
+                            ))
+                            .await
+                            {
+                                data.video_id = video_id.to_owned();
+                                return Ok(data);
+                            }
+                        }
+                    }
+                }
                 let reached = reached || e.answered();
                 Err(nothing_played(video_id, logged_in, login_wanted, reached))
             }

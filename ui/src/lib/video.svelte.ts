@@ -15,6 +15,8 @@ export const video = $state({
 	url: null as string | null
 });
 
+export const view = $state({ visible: true });
+
 export const canVideo = () => prefs.musicVideos && !!playback.now?.isVideo;
 export const hasVideo = () => canVideo() && !!video.url;
 export const showVideo = () => hasVideo() && video.want;
