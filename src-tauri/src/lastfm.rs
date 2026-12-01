@@ -260,9 +260,10 @@ impl LastfmHandle {
 /// Spawn the scrobbler task.
 pub fn spawn(db: &crate::db::Db) -> LastfmHandle {
     let session_key = db.get_setting("lastfm_session_key").filter(|s| !s.is_empty());
-    let lb_token = db.get_setting("listenbrainz_token").filter(|s| !s.is_empty()).map(|t| {
-        (db.get_setting("listenbrainz_url").unwrap_or_default(), t)
-    });
+    let lb_token = db
+        .get_setting("listenbrainz_token")
+        .filter(|s| !s.is_empty())
+        .map(|t| (db.get_setting("listenbrainz_url").unwrap_or_default(), t));
     let cfg = ScrobbleConfig::load(db);
     let api_key = resolve_api_key(db);
     let api_secret = resolve_api_secret(db);
@@ -366,7 +367,9 @@ impl Scrobbler {
                 if !r.album.is_empty() {
                     params.push(("album".to_string(), r.album.clone()));
                 }
-                match call("track.updateNowPlaying", params, true, &self.api_key, &self.api_secret).await {
+                match call("track.updateNowPlaying", params, true, &self.api_key, &self.api_secret)
+                    .await
+                {
                     Ok(_) => tracing::debug!(track = %r.title, "last.fm now playing sent"),
                     Err(e) => tracing::debug!(error = %e.message, "last.fm now playing failed"),
                 }
