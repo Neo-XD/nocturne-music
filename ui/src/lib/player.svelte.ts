@@ -13,7 +13,7 @@ import type {
 	SongItem
 } from './api';
 import { applyLtState, lt } from './lt.svelte';
-import { applyLinkState } from './link.svelte';
+import { applyLinkState, link } from './link.svelte';
 import { clearCached } from './pagecache';
 import * as pl from './personal';
 import type { Personal } from './personal';
@@ -2176,7 +2176,17 @@ export function initApp(mini = false): () => void {
 	// Seed the Listen Together and Device Link state.
 	api.ltGetState().then(applyLtState).catch(() => {});
 	api.linkState().then(applyLinkState).catch(() => {});
+	// While controlling a remote linked device, mpv is paused so local position events don't fire;
+	// advance the seekbar smoothly in between relay updates.
+	const remotePosTimer = setInterval(() => {
+		if (link.remote && !playback.paused && playback.duration > 0) {
+			playback.position = Math.min(playback.duration, playback.position + 0.25);
+		}
+	}, 250);
 	void refreshSpotify();
 	startSpotifyPlaybackSync();
-	return teardown;
+	return () => {
+		clearInterval(remotePosTimer);
+		teardown();
+	};
 }

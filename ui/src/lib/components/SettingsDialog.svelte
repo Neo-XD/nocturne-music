@@ -45,6 +45,7 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import * as Select from '$lib/components/ui/select';
 	import * as api from '$lib/api';
+	import QRCode from 'qrcode';
 	import { link, applyLinkState } from '$lib/link.svelte';
 	import {
 		prefs,
@@ -1379,6 +1380,23 @@
 		settings.track_notifications = on ? 'true' : 'false';
 		await api.setSetting('track_notifications', settings.track_notifications);
 	}
+
+	let pairQrDataUrl = $state<string | null>(null);
+
+	$effect(() => {
+		const code = link.pairing?.code;
+		if (!code) {
+			pairQrDataUrl = null;
+			return;
+		}
+		void QRCode.toDataURL(`nocturne://link?code=${code}`, { margin: 1, width: 140 })
+			.then((url) => {
+				if (link.pairing?.code === code) pairQrDataUrl = url;
+			})
+			.catch(() => {
+				pairQrDataUrl = null;
+			});
+	});
 
 	async function startDeviceLinkPairing() {
 		try {
@@ -3870,12 +3888,21 @@
 		</div>
 
 		{#if link.pairing}
-			<div class="flex items-center justify-between rounded-lg border border-primary/40 bg-primary/10 px-3.5 py-2.5">
-				<div>
-					<div class="font-mono text-lg font-bold tracking-[0.2em] text-foreground">
-						{link.pairing.code.slice(0, 3)} {link.pairing.code.slice(3)}
+			<div class="flex items-center justify-between gap-3 rounded-lg border border-primary/40 bg-primary/10 px-3.5 py-2.5">
+				<div class="flex items-center gap-3">
+					{#if pairQrDataUrl}
+						<img
+							src={pairQrDataUrl}
+							alt="Scan with phone camera to link"
+							class="h-24 w-24 rounded-md bg-white p-1 shrink-0"
+						/>
+					{/if}
+					<div>
+						<div class="font-mono text-lg font-bold tracking-[0.2em] text-foreground">
+							{link.pairing.code.slice(0, 3)} {link.pairing.code.slice(3)}
+						</div>
+						<div class="text-[11px] text-muted-foreground">Scan QR with your phone camera or enter code in Linked devices</div>
 					</div>
-					<div class="text-[11px] text-muted-foreground">Enter this code on your phone</div>
 				</div>
 				<div class="flex items-center gap-1.5">
 					<Button size="sm" variant="ghost" onclick={() => link.pairing && copyPairCode(link.pairing.code)} class="cursor-pointer">
