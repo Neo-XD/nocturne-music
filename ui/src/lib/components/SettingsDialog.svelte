@@ -3007,7 +3007,7 @@
 							<div class="mb-3 px-1">
 								<h3 class={LABEL}>Lyrics Animation Style</h3>
 								<span class="text-xs text-muted-foreground">
-									Current style: <strong>{LYRICS_ANIMATION_OPTIONS.find((o) => o.id === (prefs.lyricsAnimationStyle || 'wave'))?.label}</strong>
+									Current style: <strong>{LYRICS_ANIMATION_OPTIONS.find((o) => o.id === (prefs.lyricsAnimationStyle || 'am_lyrics'))?.label}</strong>
 								</span>
 							</div>
 
@@ -3032,7 +3032,7 @@
 														<span class="rounded bg-muted px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">
 															Classic
 														</span>
-													{:else if opt.id === 'wave'}
+													{:else if opt.id === 'am_lyrics'}
 														<span class="rounded bg-primary/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-primary">
 															Default
 														</span>

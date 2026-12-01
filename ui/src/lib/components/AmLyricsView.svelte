@@ -1,0 +1,185 @@
+<script lang="ts">
+	import { browser } from '$app/environment';
+	import * as api from '$lib/api';
+	import { LyricClock } from '$lib/lyric-clock';
+	import { lyricsSync, playback } from '$lib/player.svelte';
+
+	interface AmLyricsElement extends HTMLElement {
+		currentTime: number;
+		ttml?: string;
+		interpolate: boolean;
+		autoScroll: boolean;
+		noAutoAlternates: boolean;
+		lineMotion: 'staggered' | 'uniform' | 'instant';
+		highlightColor: string;
+		fontFamily?: string;
+		updateComplete?: Promise<unknown>;
+	}
+
+	let {
+		ttml,
+		expanded = false,
+		compact = false
+	}: {
+		ttml: string;
+		expanded?: boolean;
+		compact?: boolean;
+	} = $props();
+
+	let host: HTMLDivElement | undefined = $state();
+	let amElement = $state.raw<AmLyricsElement | null>(null);
+
+	// Hide am-lyrics' built-in header toolbar and keep footer in layout so scroll range stays intact.
+	const HIDE_CHROME =
+		'.lyrics-header { display: none !important; }' +
+		'.lyrics-container { padding-top: 20px !important; }' +
+		'.lyrics-footer { visibility: hidden !important; pointer-events: none !important; }';
+
+	const FAR_LINES =
+		'.lyrics-line:not(.active):not(.pre-active):not(.lyrics-activest):not(.post-active-line):not(.next-active-line)' +
+		':not(.prev-2):not(.prev-3):not(.next-2):not(.next-3):not(.lyrics-gap) { opacity: 0.46; }';
+
+	const SIZING =
+		':host([data-full]) .lyrics-container { --lyplus-font-size-base: clamp(26px, 2.4vw, 40px); --am-lyrics-line-height: 1.22; --am-lyrics-line-spacing: 0.7em; --lyrics-scroll-padding-top: 30%; --am-lyrics-inline-padding: 28px; }' +
+		':host([data-compact]) .lyrics-container { --lyplus-font-size-base: 14px; --am-lyrics-line-height: 1.3; --am-lyrics-line-spacing: 0.55em; --lyrics-scroll-padding-top: 28%; --am-lyrics-inline-padding: 8px; scrollbar-width: none; }' +
+		':host([data-compact]) .lyrics-container::-webkit-scrollbar { display: none; }' +
+		':host(:not([data-full]):not([data-compact])) .lyrics-container { --lyplus-font-size-base: 21px; --am-lyrics-line-height: 1.25; --am-lyrics-line-spacing: 0.65em; --lyrics-scroll-padding-top: 28%; --am-lyrics-inline-padding: 16px; }';
+
+	// Timestamped player reading shared with the RAF loop without triggering Svelte reactivity per frame.
+	let latestPosMs = 0;
+	let latestSampledAt = Number.NaN;
+	let lastRawPosSecs = 0;
+	let lastOffsetMs = 0;
+	let discontinuity = 0;
+
+	$effect(() => {
+		const posSecs = playback.position;
+		const offsetMs = lyricsSync.currentOffsetMs;
+		const now = performance.now();
+		if (
+			offsetMs !== lastOffsetMs ||
+			posSecs < lastRawPosSecs - 0.35 ||
+			posSecs > lastRawPosSecs + 1.5
+		) {
+			discontinuity++;
+		}
+		lastRawPosSecs = posSecs;
+		lastOffsetMs = offsetMs;
+		latestPosMs = Math.max(0, posSecs * 1000 + offsetMs);
+		latestSampledAt = now;
+		if (playback.paused && amElement) {
+			amElement.currentTime = latestPosMs;
+		}
+	});
+
+	$effect(() => {
+		if (!browser || !host) return;
+		const container = host;
+		let cancelled = false;
+		let el: AmLyricsElement | null = null;
+		const unmounted = new AbortController();
+
+		const onLineClick = (event: Event) => {
+			const timestamp = (event as CustomEvent<{ timestamp: number }>).detail?.timestamp;
+			if (typeof timestamp !== 'number') return;
+			const targetSecs = Math.max(0, (timestamp - lyricsSync.currentOffsetMs) / 1000);
+			discontinuity++;
+			playback.position = targetSecs;
+			api.seek(targetSecs);
+		};
+
+		void import('@uimaxbai/am-lyrics/am-lyrics.js').then(() => {
+			if (cancelled) return;
+			el = document.createElement('am-lyrics') as AmLyricsElement;
+			el.ttml = ttml;
+			el.interpolate = true;
+			el.autoScroll = true;
+			el.noAutoAlternates = true;
+			el.lineMotion = 'staggered';
+			el.highlightColor = '#ffffff';
+			el.fontFamily =
+				"var(--font-lyrics, var(--font-heading, 'DM Sans', system-ui, sans-serif))";
+			el.className = 'block h-full w-full min-h-0 flex-1 overflow-hidden';
+			el.toggleAttribute('data-full', expanded);
+			el.toggleAttribute('data-compact', compact);
+			el.currentTime = latestPosMs;
+			el.addEventListener('line-click', onLineClick);
+			container.append(el);
+			amElement = el;
+
+			void Promise.resolve(el.updateComplete).then(() => {
+				if (cancelled || !el?.shadowRoot) return;
+				const sheet = new CSSStyleSheet();
+				sheet.replaceSync(HIDE_CHROME + FAR_LINES + SIZING);
+				el.shadowRoot.adoptedStyleSheets = [...el.shadowRoot.adoptedStyleSheets, sheet];
+
+				const scroller = el.shadowRoot.querySelector('.lyrics-container');
+				if (scroller) {
+					const updateFade = () =>
+						container.style.setProperty(
+							'--lyrics-top-fade',
+							`${Math.min(scroller.scrollTop, 72)}px`
+						);
+					updateFade();
+					scroller.addEventListener('scroll', updateFade, {
+						passive: true,
+						signal: unmounted.signal
+					});
+				}
+			});
+		});
+
+		return () => {
+			cancelled = true;
+			unmounted.abort();
+			if (el) {
+				el.removeEventListener('line-click', onLineClick);
+				el.remove();
+			}
+			amElement = null;
+		};
+	});
+
+	$effect(() => {
+		if (!amElement) return;
+		amElement.toggleAttribute('data-full', expanded);
+		amElement.toggleAttribute('data-compact', compact);
+	});
+
+	$effect(() => {
+		if (amElement && amElement.ttml !== ttml) {
+			discontinuity++;
+			amElement.ttml = ttml;
+		}
+	});
+
+	$effect(() => {
+		const el = amElement;
+		const paused = playback.paused;
+		const trackId = playback.now?.videoId;
+		if (!el) return;
+
+		void trackId;
+		const clock = new LyricClock(latestPosMs);
+		if (paused) {
+			clock.hold(latestPosMs, performance.now());
+			el.currentTime = latestPosMs;
+			return;
+		}
+
+		let frameId = 0;
+		const tick = () => {
+			const now = performance.now();
+			el.currentTime = clock.frame(now, latestPosMs, latestSampledAt, discontinuity);
+			frameId = requestAnimationFrame(tick);
+		};
+		frameId = requestAnimationFrame(tick);
+		return () => cancelAnimationFrame(frameId);
+	});
+</script>
+
+<div
+	bind:this={host}
+	class="flex min-h-0 flex-1 overflow-hidden"
+	style="mask-image: linear-gradient(180deg, transparent, #000 var(--lyrics-top-fade, 0px), #000 88%, transparent); -webkit-mask-image: linear-gradient(180deg, transparent, #000 var(--lyrics-top-fade, 0px), #000 88%, transparent);"
+></div>

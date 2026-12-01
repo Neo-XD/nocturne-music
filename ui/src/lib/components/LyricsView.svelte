@@ -7,11 +7,9 @@
 		type LyricsAnimationStyle
 	} from '$lib/player.svelte';
 	import LyricsSyncDock from '$lib/components/LyricsSyncDock.svelte';
+	import AmLyricsView from '$lib/components/AmLyricsView.svelte';
 	import { openLyricSelector } from '$lib/lyric-selector.svelte';
-	import {
-		appleV2GraphemeProgress,
-		buildAppleV2LineTiming
-	} from '$lib/lyrics-animation';
+	import { lyricsToTtml } from '$lib/lyrics-ttml';
 
 	// `expanded` only sizes the type and centres the column. The owner of the extra room (the side
 	// panel, or the now-playing view) decides how much there is. Toggling it must not remount this
@@ -123,12 +121,18 @@
 	// mpv's position arrives ~4x a second. Run a local clock forward from each one so the karaoke
 	// sweep moves every frame instead of stepping four times a second.
 	let interpolatedPosSecs = $state(playback.position);
-	const currentAnimStyle = $derived(prefs.lyricsAnimationStyle || 'wave');
+	const currentAnimStyle = $derived(prefs.lyricsAnimationStyle || 'am_lyrics');
+
+	const amLyricsTtml = $derived(
+		currentAnimStyle === 'am_lyrics' && lyrics && lyrics.lines.length > 0
+			? lyricsToTtml(lyrics)
+			: null
+	);
 
 	const needsFrameClock = $derived(
+		currentAnimStyle !== 'am_lyrics' &&
 		!!lyrics?.synced &&
 		(currentAnimStyle === 'spicy' ||
-			currentAnimStyle === 'apple_v2' ||
 			lyrics.lines.some((l) => (l.words?.length ?? 0) > 0))
 	);
 
@@ -178,27 +182,7 @@
 		});
 	});
 
-	// Apple V2 timing is presentation-only and depends only on the loaded lyrics. It is derived
-	// once when lyrics/style change; animation frames only read the precomputed grapheme ranges.
-	const appleV2LineTimings = $derived.by(() => {
-		const loadedLyrics = lyrics;
-		if (currentAnimStyle !== 'apple_v2' || !loadedLyrics?.synced) return [];
-		return loadedLyrics.lines.map((_, index) =>
-			buildAppleV2LineTiming(loadedLyrics.lines, index, true)
-		);
-	});
-
-	// Linger duration based on chosen animation style
-	const lingerMs = $derived.by(() => {
-		const s = currentAnimStyle;
-		if (s === 'spicy') return 140;
-		if (s === 'wave') return 180;
-		if (s === 'apple' || s === 'apple_v2') return 120;
-		if (s === 'glow') return 200;
-		if (s === 'fade') return 180;
-		if (s === 'slide') return 140;
-		return 0; // og, karaoke, none
-	});
+	const lingerMs = $derived(currentAnimStyle === 'spicy' ? 140 : 0);
 
 	// Active singing lines (supports simultaneous lyrics!)
 	const activeIndices = $derived.by(() => {
@@ -418,26 +402,12 @@
 		return c * c * c * (c * (c * 6 - 15) + 10);
 	}
 
-	function getAppleV2GraphemeBackground(progress: number): string {
-		if (progress <= 0) {
-			return 'linear-gradient(90deg, color-mix(in srgb, var(--foreground) 35%, transparent) 0%, color-mix(in srgb, var(--foreground) 35%, transparent) 100%)';
-		}
-		if (progress >= 1) {
-			return 'linear-gradient(90deg, var(--foreground) 0%, var(--foreground) 100%)';
-		}
-		const smooth = easeSwipe(progress);
-		const pct = Math.min(100, Math.max(0, Math.round(smooth * 100)));
-		const tail = Math.min(100, pct + 4);
-		return `linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${pct}%, color-mix(in srgb, var(--foreground) 35%, transparent) ${tail}%, color-mix(in srgb, var(--foreground) 35%, transparent) 100%)`;
-	}
-
 	function getWordRenderInfo(word: api.LyricWord, currentMs: number, style: LyricsAnimationStyle) {
 		const rawProgress = getWordProgress(word, currentMs);
 		const isCurrent = rawProgress > 0 && rawProgress < 1;
 		const isFinished = rawProgress >= 1;
 		const progress = easeSwipe(rawProgress);
 		const pct = Math.min(100, Math.max(0, Math.round(progress * 100)));
-		const tail = Math.min(100, pct + 4);
 
 		if (style === 'spicy') {
 			const dim = 'color-mix(in srgb, var(--foreground) 34%, transparent)';
@@ -468,48 +438,6 @@
 				bg: `linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${lead}%, ${dim} ${feather}%, ${dim} 100%)`,
 				cls: '',
 				style: `transform: translate3d(0, ${liftPx.toFixed(2)}px, 0) scale(${scale.toFixed(4)}); filter: drop-shadow(0 0 ${glowPx}px rgba(255,255,255,${glowAlpha})); will-change: transform;`
-			};
-		}
-		if (style === 'wave') {
-			return {
-				bg: `linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${pct}%, color-mix(in srgb, var(--foreground) 75%, transparent) ${Math.min(100, pct + 2)}%, var(--muted-foreground) ${tail}%, var(--muted-foreground) 100%)`,
-				cls: isCurrent ? 'scale-[1.025] drop-shadow-[0_0_12px_rgba(255,255,255,0.4)]' : '',
-				style: ''
-			};
-		}
-		if (style === 'apple') {
-			return {
-				bg: `linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${pct}%, color-mix(in srgb, var(--foreground) 38%, transparent) ${tail}%, color-mix(in srgb, var(--foreground) 38%, transparent) 100%)`,
-				cls: isCurrent ? 'scale-[1.02] drop-shadow-[0_0_12px_rgba(255,255,255,0.5)]' : '',
-				style: ''
-			};
-		}
-		if (style === 'karaoke') {
-			return {
-				bg: `linear-gradient(90deg, var(--primary) 0%, var(--primary) ${pct}%, var(--muted-foreground) ${Math.min(100, pct + 1)}%, var(--muted-foreground) 100%)`,
-				cls: isCurrent ? 'scale-[1.01] drop-shadow-[0_0_10px_rgba(var(--primary-rgb,255,255,255),0.5)]' : '',
-				style: ''
-			};
-		}
-		if (style === 'glow') {
-			return {
-				bg: `linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${pct}%, color-mix(in srgb, var(--foreground) 50%, var(--muted-foreground)) ${Math.min(100, pct + 6)}%, var(--muted-foreground) ${Math.min(100, pct + 12)}%, var(--muted-foreground) 100%)`,
-				cls: isCurrent ? 'drop-shadow-[0_0_16px_rgba(var(--primary-rgb,255,255,255),0.75)]' : '',
-				style: ''
-			};
-		}
-		if (style === 'slide') {
-			return {
-				bg: `linear-gradient(90deg, var(--primary) 0%, var(--primary) ${pct}%, var(--muted-foreground) ${Math.min(100, pct + 1)}%, var(--muted-foreground) 100%)`,
-				cls: '',
-				style: ''
-			};
-		}
-		if (style === 'fade') {
-			return {
-				bg: `linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${pct}%, color-mix(in srgb, var(--foreground) 50%, var(--muted-foreground)) ${Math.min(100, pct + 6)}%, var(--muted-foreground) ${Math.min(100, pct + 12)}%, var(--muted-foreground) 100%)`,
-				cls: '',
-				style: ''
 			};
 		}
 		if (style === 'og') {
@@ -548,12 +476,6 @@
 	function getLineFallbackClass(isHighlight: boolean, style: LyricsAnimationStyle): string {
 		if (!isHighlight) return '';
 		if (style === 'spicy') return 'bg-clip-text text-transparent [-webkit-text-fill-color:transparent] font-bold drop-shadow-[0_0_14px_rgba(255,255,255,0.45)]';
-		if (style === 'wave') return 'text-foreground font-bold';
-		if (style === 'apple' || style === 'apple_v2') return 'text-foreground drop-shadow-[0_0_16px_rgba(255,255,255,0.35)]';
-		if (style === 'karaoke') return 'text-primary font-bold';
-		if (style === 'glow') return 'text-foreground drop-shadow-[0_0_20px_rgba(255,255,255,0.5)]';
-		if (style === 'slide') return 'text-foreground font-bold';
-		if (style === 'fade') return 'text-foreground drop-shadow-[0_0_8px_rgba(255,255,255,0.2)]';
 		if (style === 'og') return 'text-foreground font-bold drop-shadow-[0_0_10px_rgba(255,255,255,0.25)]';
 		return 'text-foreground font-bold';
 	}
@@ -561,12 +483,6 @@
 	function getLineClasses(isHighlight: boolean, isPast: boolean, dist: number, style: LyricsAnimationStyle): string {
 		if (isHighlight) {
 			if (style === 'spicy') return 'scale-[1.03] -translate-y-0.5 text-foreground font-bold opacity-100 blur-0 drop-shadow-[0_0_18px_rgba(255,255,255,0.28)]';
-			if (style === 'wave') return 'scale-[1.03] -translate-y-0.5 text-foreground font-bold opacity-100 blur-0 drop-shadow-[0_0_16px_rgba(255,255,255,0.35)]';
-			if (style === 'apple' || style === 'apple_v2') return 'scale-[1.025] -translate-y-0.5 text-foreground font-bold opacity-100 blur-0 drop-shadow-[0_0_18px_rgba(255,255,255,0.35)]';
-			if (style === 'karaoke') return 'scale-100 translate-y-0 text-foreground font-bold opacity-100 blur-0 drop-shadow-[0_0_12px_rgba(var(--primary-rgb,255,255,255),0.4)]';
-			if (style === 'glow') return 'scale-[1.03] -translate-y-0.5 text-foreground font-bold opacity-100 blur-0 drop-shadow-[0_0_24px_rgba(var(--primary-rgb,255,255,255),0.6)]';
-			if (style === 'slide') return 'scale-100 translate-x-3 text-foreground font-bold opacity-100 blur-0 drop-shadow-[0_0_14px_rgba(255,255,255,0.35)]';
-			if (style === 'fade') return 'scale-100 translate-y-0 text-foreground font-bold opacity-100 blur-0 drop-shadow-[0_0_8px_rgba(255,255,255,0.2)]';
 			if (style === 'og') return 'scale-[1.03] translate-y-0 text-foreground font-bold opacity-100 blur-0 drop-shadow-[0_0_10px_rgba(255,255,255,0.25)]';
 			return 'scale-100 translate-y-0 text-foreground font-bold opacity-100 blur-0';
 		}
@@ -577,67 +493,16 @@
 				if (dist === 2) return 'scale-100 translate-y-0 font-medium text-muted-foreground/55 opacity-45 blur-[0.9px] hover:blur-none hover:opacity-90';
 				return 'scale-100 translate-y-0 font-medium text-muted-foreground/45 opacity-30 blur-[1.6px] hover:blur-none hover:opacity-85';
 			}
-			if (style === 'wave') {
-				if (dist === 1) return 'scale-100 translate-y-0 font-semibold text-muted-foreground/80 opacity-75 blur-0 hover:blur-none hover:opacity-100';
-				if (dist === 2) return 'scale-100 translate-y-0 font-medium text-muted-foreground/60 opacity-50 blur-[0.6px] hover:blur-none hover:opacity-90';
-				if (dist === 3) return 'scale-100 translate-y-0 font-semibold text-muted-foreground/60 opacity-50 blur-[1.2px] hover:blur-none hover:opacity-85';
-				return 'scale-100 translate-y-0 font-medium text-muted-foreground/50 opacity-40 blur-[1.8px] hover:blur-none hover:opacity-80';
-			}
-			if (style === 'apple' || style === 'apple_v2') {
-				if (dist === 1) return 'scale-100 translate-y-0 font-semibold text-muted-foreground/75 opacity-70 blur-0 hover:opacity-95';
-				if (dist === 2) return 'scale-100 translate-y-0 font-medium text-muted-foreground/50 opacity-45 blur-[0.4px] hover:blur-none hover:opacity-90';
-				return 'scale-100 translate-y-0 font-normal text-muted-foreground/50 opacity-45 blur-[0.8px] hover:blur-none hover:opacity-85';
-			}
-			if (style === 'karaoke') {
-				return 'scale-100 translate-y-0 font-medium text-muted-foreground/45 opacity-45 blur-0 hover:opacity-85';
-			}
-			if (style === 'glow') {
-				if (dist === 1) return 'scale-100 translate-y-0 font-bold text-muted-foreground/70 opacity-65 blur-0 hover:opacity-90';
-				return 'scale-100 translate-y-0 font-medium text-muted-foreground/40 opacity-30 blur-[1px] hover:blur-none hover:opacity-80';
-			}
-			if (style === 'slide') {
-				return 'translate-x-0 font-medium text-muted-foreground/50 opacity-40 blur-0 hover:opacity-85';
-			}
-			if (style === 'fade') {
-				if (dist === 1) return 'scale-100 translate-y-0 font-semibold text-muted-foreground/75 opacity-65 blur-0 hover:opacity-90';
-				return 'scale-100 translate-y-0 font-medium text-muted-foreground/40 opacity-35 blur-0 hover:opacity-80';
-			}
 			if (style === 'og') {
 				return 'scale-100 translate-y-0 font-semibold text-muted-foreground/60 opacity-60 blur-0 hover:opacity-90';
 			}
 			return 'scale-100 translate-y-0 font-normal text-muted-foreground/40 opacity-40 blur-0 hover:opacity-80';
 		}
 
-		// Upcoming lines
 		if (style === 'spicy') {
 			if (dist === 1) return 'scale-100 translate-y-0 font-semibold text-muted-foreground/80 opacity-65 blur-[0.35px] hover:blur-none hover:opacity-95';
 			if (dist === 2) return 'scale-100 translate-y-0 font-medium text-muted-foreground/60 opacity-45 blur-[0.9px] hover:blur-none hover:opacity-90';
 			return 'scale-100 translate-y-0 font-medium text-muted-foreground/50 opacity-30 blur-[1.6px] hover:blur-none hover:opacity-85';
-		}
-		if (style === 'wave') {
-			if (dist === 1) return 'scale-100 translate-y-0 font-semibold text-muted-foreground/80 opacity-75 blur-0 hover:blur-none hover:opacity-100';
-			if (dist === 2) return 'scale-100 translate-y-0 font-medium text-muted-foreground/60 opacity-50 blur-[0.6px] hover:blur-none hover:opacity-90';
-			if (dist === 3) return 'scale-100 translate-y-0 font-semibold text-muted-foreground/60 opacity-50 blur-[1.2px] hover:blur-none hover:opacity-85';
-			return 'scale-100 translate-y-0 font-medium text-muted-foreground/50 opacity-40 blur-[1.8px] hover:blur-none hover:opacity-80';
-		}
-		if (style === 'apple' || style === 'apple_v2') {
-			if (dist === 1) return 'scale-100 translate-y-0 font-semibold text-muted-foreground/80 opacity-75 blur-0 hover:opacity-100';
-			if (dist === 2) return 'scale-100 translate-y-0 font-medium text-muted-foreground/55 opacity-50 blur-[0.4px] hover:blur-none hover:opacity-90';
-			return 'scale-100 translate-y-0 font-normal text-muted-foreground/55 opacity-45 blur-[0.8px] hover:blur-none hover:opacity-85';
-		}
-		if (style === 'karaoke') {
-			return 'scale-100 translate-y-0 font-medium text-muted-foreground/65 opacity-65 blur-0 hover:opacity-90';
-		}
-		if (style === 'glow') {
-			if (dist === 1) return 'scale-100 translate-y-0 font-bold text-muted-foreground/75 opacity-70 blur-0 hover:opacity-95';
-			return 'scale-100 translate-y-0 font-medium text-muted-foreground/45 opacity-35 blur-[1px] hover:blur-none hover:opacity-85';
-		}
-		if (style === 'slide') {
-			return 'translate-x-0 font-medium text-muted-foreground/60 opacity-55 blur-0 hover:opacity-90';
-		}
-		if (style === 'fade') {
-			if (dist === 1) return 'scale-100 translate-y-0 font-semibold text-muted-foreground/80 opacity-70 blur-0 hover:opacity-95';
-			return 'scale-100 translate-y-0 font-medium text-muted-foreground/45 opacity-40 blur-0 hover:opacity-85';
 		}
 		if (style === 'og') {
 			return 'scale-100 translate-y-0 font-semibold text-muted-foreground/75 opacity-75 blur-0 hover:opacity-100';
@@ -667,8 +532,9 @@
 </script>
 
 <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-
-
+	{#if !loading && amLyricsTtml}
+		<AmLyricsView ttml={amLyricsTtml} {expanded} {compact} />
+	{:else}
 	<!-- svelte-ignore a11y_no_static_element_interactions -- handlers only detect scroll intent -->
 	<div
 		bind:this={scroller}
@@ -693,7 +559,6 @@
 			<div class="{compact ? 'py-4' : expanded ? 'py-[25vh] mx-auto max-w-3xl' : 'py-8'}">
 				{#each lyrics.lines as line, i (i)}
 					{@const timing = lineTimings[i]}
-					{@const appleV2Timing = appleV2LineTimings[i]}
 					{@const isActive = activeIndices.includes(i)}
 					{@const isLingered = lingeredIndices.includes(i)}
 					{@const isHighlight = isActive || isLingered}
@@ -713,27 +578,7 @@
 							{expanded ? 'py-3.5 text-3xl sm:text-4xl' : compact ? 'py-1 text-sm' : 'py-2.5 text-xl'}
 							{getLineClasses(isHighlight, isPast, dist, currentAnimStyle)}"
 					>
-						{#if currentAnimStyle === 'apple_v2' && appleV2Timing}
-							{#if isHighlight}
-								<span class="whitespace-pre-wrap">
-									{#each appleV2Timing.graphemes as grapheme, glyphIndex (glyphIndex)}
-										{@const progress = appleV2GraphemeProgress(grapheme, posMs)}
-										<span
-											class="bg-clip-text text-transparent [-webkit-text-fill-color:transparent] {progress > 0 && progress < 1
-												? 'drop-shadow-[0_0_9px_rgba(255,255,255,0.55)]'
-												: ''}"
-											style="background-image: {getAppleV2GraphemeBackground(progress)}"
-										>
-											{grapheme.text}
-										</span>
-									{/each}
-								</span>
-							{:else}
-								<span class="whitespace-pre-wrap {isPast ? 'text-muted-foreground/40' : 'text-muted-foreground/70'}">
-									{appleV2Timing.text}
-								</span>
-							{/if}
-						{:else if line.words && line.words.length > 0}
+						{#if line.words && line.words.length > 0}
 							<!-- Word-by-Word Animation Sweep with selectable styles -->
 							<span class="inline-flex flex-wrap items-baseline">
 								{#each line.words as word, wIdx (wIdx)}
@@ -826,6 +671,7 @@
 			</div>
 		{/if}
 	</div>
+	{/if}
 
 	<!-- Bottom Dock / Toolbar -->
 	{#if lyrics && !loading && (!compact || lyrics.source === 'Unison' || lyrics.source === 'Karaoke Mugen / kara.moe')}

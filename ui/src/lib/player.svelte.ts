@@ -134,17 +134,7 @@ function getInitialFloatingMode(): FloatingSidebarMode {
 	return 'both';
 }
 
-export type LyricsAnimationStyle =
-	| 'spicy'
-	| 'wave'
-	| 'apple'
-	| 'apple_v2'
-	| 'karaoke'
-	| 'glow'
-	| 'slide'
-	| 'fade'
-	| 'og'
-	| 'none';
+export type LyricsAnimationStyle = 'am_lyrics' | 'spicy' | 'og' | 'none';
 
 export interface LyricsAnimationOption {
 	id: LyricsAnimationStyle;
@@ -154,44 +144,14 @@ export interface LyricsAnimationOption {
 
 export const LYRICS_ANIMATION_OPTIONS: LyricsAnimationOption[] = [
 	{
+		id: 'am_lyrics',
+		label: 'Nocturne Mobile (am-lyrics)',
+		description: 'Apple Music engine with steered LyricClock, staggered spring scroll, syllable sweep, and held-note bloom'
+	},
+	{
 		id: 'spicy',
 		label: 'Spicy Lyrics (Spicetify)',
 		description: 'Smooth syllable gradient sweep, soft luminous glow, gentle word float, and spring auto-scroll'
-	},
-	{
-		id: 'wave',
-		label: 'Fluid Wave',
-		description: 'Nocturne signature: distance blur, soft linger, scale lift, and feathered wave sweep'
-	},
-	{
-		id: 'apple',
-		label: 'Apple Music',
-		description: 'Smooth cubic word fill, warm white illumination, and subtle letter pop'
-	},
-	{
-		id: 'apple_v2',
-		label: 'Apple Music V2 (Letter by Letter)',
-		description: 'Grapheme-level illumination using real word timing or visual-only line estimates'
-	},
-	{
-		id: 'karaoke',
-		label: 'Karaoke',
-		description: 'High-contrast wipe in theme accent with sharp leading edge and no blur'
-	},
-	{
-		id: 'glow',
-		label: 'Luminous Glow',
-		description: 'Pulsating text glow aura blooming across active syllables and phrases'
-	},
-	{
-		id: 'slide',
-		label: 'Kinetic Slide',
-		description: 'Dynamic horizontal slide wipe with kinetic line translation'
-	},
-	{
-		id: 'fade',
-		label: 'Smooth Fade',
-		description: 'Gentle cubic alpha crossfade between words with pure calm typography'
 	},
 	{
 		id: 'og',
@@ -219,7 +179,14 @@ export const prefs = $state({
 		return saved === 'spotify' ? 'spotify' : 'nocturne';
 	})(),
 	customizationMode: (browser ? (localStorage.getItem('customization_mode') as 'basic' | 'extreme') : null) || 'basic',
-	lyricsAnimationStyle: (browser ? (localStorage.getItem('lyrics_animation_style') as LyricsAnimationStyle) : null) || 'spicy',
+	lyricsAnimationStyle: ((): LyricsAnimationStyle => {
+		if (!browser) return 'am_lyrics';
+		const saved = localStorage.getItem('lyrics_animation_style');
+		if (saved === 'am_lyrics' || saved === 'spicy' || saved === 'og' || saved === 'none') {
+			return saved;
+		}
+		return 'am_lyrics';
+	})(),
 	musicVideos: false,
 	filterExplicit: false,
 	animatedArtwork: true,
