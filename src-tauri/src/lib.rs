@@ -16,6 +16,7 @@ mod http;
 #[cfg(target_os = "windows")]
 mod inhibit_windows;
 mod lastfm;
+mod listenbrainz;
 mod listentogether;
 mod local;
 mod lyrics;
@@ -341,7 +342,7 @@ pub fn run() {
                 discord_cfg,
             );
 
-            // Last.fm scrobbler — parks until a session key exists (titlebar connect flow).
+            // Last.fm + ListenBrainz multi-scrobbler — parks until a session key or token exists.
             let lastfm = lastfm::spawn(&db);
             let spotify_connect = spotify_connect::spawn(&db, handle.clone());
 
@@ -663,6 +664,14 @@ pub fn run() {
             commands::lastfm_connect,
             commands::lastfm_disconnect,
             commands::lastfm_status,
+            commands::listenbrainz_connect,
+            commands::listenbrainz_disconnect,
+            commands::listenbrainz_status,
+            commands::listenbrainz_profile,
+            commands::spotify_create_playlist,
+            commands::spotify_reorder_playlist,
+            commands::spotify_set_match_override,
+            commands::spotify_get_match_overrides,
             commands::lastfm_profile,
             commands::lastfm_preview,
             commands::release_notes,

@@ -178,6 +178,7 @@ enum Msg {
     Duration(f64),
     Position(f64),
     Session(Option<String>),
+    ListenBrainz(Option<(String, String)>),
     Config(Box<ScrobbleConfig>),
     Keys { key: String, secret: String },
 }
@@ -235,6 +236,10 @@ impl LastfmHandle {
         let _ = self.tx.send(Msg::Session(key));
     }
 
+    pub fn set_token(&self, token: Option<(String, String)>) {
+        let _ = self.tx.send(Msg::ListenBrainz(token));
+    }
+
     pub fn set_config(&self, cfg: ScrobbleConfig) {
         let _ = self.tx.send(Msg::Config(Box::new(cfg)));
     }
@@ -255,12 +260,15 @@ impl LastfmHandle {
 /// Spawn the scrobbler task.
 pub fn spawn(db: &crate::db::Db) -> LastfmHandle {
     let session_key = db.get_setting("lastfm_session_key").filter(|s| !s.is_empty());
+    let lb_token = db.get_setting("listenbrainz_token").filter(|s| !s.is_empty()).map(|t| {
+        (db.get_setting("listenbrainz_url").unwrap_or_default(), t)
+    });
     let cfg = ScrobbleConfig::load(db);
     let api_key = resolve_api_key(db);
     let api_secret = resolve_api_secret(db);
     let (tx, mut rx) = unbounded_channel::<Msg>();
     tauri::async_runtime::spawn(async move {
-        let mut s = Scrobbler::new(session_key, cfg, api_key, api_secret);
+        let mut s = Scrobbler::new(session_key, lb_token, cfg, api_key, api_secret);
         while let Some(msg) = rx.recv().await {
             s.apply(msg).await;
         }
@@ -270,6 +278,7 @@ pub fn spawn(db: &crate::db::Db) -> LastfmHandle {
 
 struct Scrobbler {
     session: Option<String>,
+    lb_token: Option<(String, String)>,
     cfg: ScrobbleConfig,
     api_key: String,
     api_secret: String,
@@ -282,12 +291,14 @@ struct Scrobbler {
 impl Scrobbler {
     fn new(
         session: Option<String>,
+        lb_token: Option<(String, String)>,
         cfg: ScrobbleConfig,
         api_key: String,
         api_secret: String,
     ) -> Self {
         Scrobbler {
             session,
+            lb_token,
             cfg,
             api_key,
             api_secret,
@@ -322,6 +333,7 @@ impl Scrobbler {
                 }
             }
             Msg::Session(key) => self.session = key,
+            Msg::ListenBrainz(token) => self.lb_token = token,
             Msg::Config(cfg) => self.cfg = *cfg,
             Msg::Keys { key, secret } => {
                 self.api_key = key;
@@ -330,51 +342,78 @@ impl Scrobbler {
         }
     }
 
-    fn outgoing(&self) -> Option<(&str, Resolved)> {
-        let (Some(sk), Some(t)) = (&self.session, &self.track) else { return None };
-        if !self.cfg.enabled || self.api_key.is_empty() || self.api_secret.is_empty() {
+    fn resolved_track(&self) -> Option<(&Track, Resolved)> {
+        if !self.cfg.enabled {
             return None;
         }
+        let t = self.track.as_ref()?;
         let r = resolve(t, &self.cfg);
-        r.skip.is_none().then_some((sk.as_str(), r))
+        r.skip.is_none().then_some((t, r))
     }
 
     async fn now_playing(&self) {
         if !self.cfg.now_playing {
             return;
         }
-        let Some((sk, r)) = self.outgoing() else { return };
-        let mut params = vec![
-            ("artist".to_string(), r.artist),
-            ("track".to_string(), r.title.clone()),
-            ("sk".to_string(), sk.to_string()),
-        ];
-        if !r.album.is_empty() {
-            params.push(("album".to_string(), r.album));
+        let Some((t, r)) = self.resolved_track() else { return };
+        if let Some(sk) = &self.session {
+            if !self.api_key.is_empty() && !self.api_secret.is_empty() {
+                let mut params = vec![
+                    ("artist".to_string(), r.artist.clone()),
+                    ("track".to_string(), r.title.clone()),
+                    ("sk".to_string(), sk.clone()),
+                ];
+                if !r.album.is_empty() {
+                    params.push(("album".to_string(), r.album.clone()));
+                }
+                match call("track.updateNowPlaying", params, true, &self.api_key, &self.api_secret).await {
+                    Ok(_) => tracing::debug!(track = %r.title, "last.fm now playing sent"),
+                    Err(e) => tracing::debug!(error = %e.message, "last.fm now playing failed"),
+                }
+            }
         }
-        match call("track.updateNowPlaying", params, true, &self.api_key, &self.api_secret).await {
-            Ok(_) => tracing::debug!(track = %r.title, "last.fm now playing sent"),
-            Err(e) => tracing::debug!(error = %e.message, "last.fm now playing failed"),
+        if let Some((root, token)) = &self.lb_token {
+            let payload = serde_json::json!({
+                "track_metadata": crate::listenbrainz::track_metadata(&r, &t.video_id, self.duration),
+            });
+            match crate::listenbrainz::submit(root, token, "playing_now", payload).await {
+                Ok(_) => tracing::debug!(track = %r.title, "listenbrainz now playing sent"),
+                Err(e) => tracing::debug!(error = %e, "listenbrainz now playing failed"),
+            }
         }
     }
 
     async fn scrobble(&self) {
-        let Some((sk, r)) = self.outgoing() else { return };
-        let mut params = vec![
-            ("artist".to_string(), r.artist),
-            ("track".to_string(), r.title.clone()),
-            ("timestamp".to_string(), self.started_at.to_string()),
-            ("sk".to_string(), sk.to_string()),
-        ];
-        if !r.album.is_empty() {
-            params.push(("album".to_string(), r.album));
+        let Some((t, r)) = self.resolved_track() else { return };
+        if let Some(sk) = &self.session {
+            if !self.api_key.is_empty() && !self.api_secret.is_empty() {
+                let mut params = vec![
+                    ("artist".to_string(), r.artist.clone()),
+                    ("track".to_string(), r.title.clone()),
+                    ("timestamp".to_string(), self.started_at.to_string()),
+                    ("sk".to_string(), sk.clone()),
+                ];
+                if !r.album.is_empty() {
+                    params.push(("album".to_string(), r.album.clone()));
+                }
+                if self.duration > 0.0 {
+                    params.push(("duration".to_string(), (self.duration as i64).to_string()));
+                }
+                match call("track.scrobble", params, true, &self.api_key, &self.api_secret).await {
+                    Ok(_) => tracing::info!(track = %r.title, "scrobbled to last.fm"),
+                    Err(e) => tracing::warn!(error = %e.message, "last.fm scrobble failed"),
+                }
+            }
         }
-        if self.duration > 0.0 {
-            params.push(("duration".to_string(), (self.duration as i64).to_string()));
-        }
-        match call("track.scrobble", params, true, &self.api_key, &self.api_secret).await {
-            Ok(_) => tracing::info!(track = %r.title, "scrobbled to last.fm"),
-            Err(e) => tracing::warn!(error = %e.message, "last.fm scrobble failed"),
+        if let Some((root, token)) = &self.lb_token {
+            let payload = serde_json::json!({
+                "listened_at": self.started_at,
+                "track_metadata": crate::listenbrainz::track_metadata(&r, &t.video_id, self.duration),
+            });
+            match crate::listenbrainz::submit(root, token, "single", payload).await {
+                Ok(_) => tracing::info!(track = %r.title, "submitted listen to listenbrainz"),
+                Err(e) => tracing::warn!(error = %e, "listenbrainz listen failed"),
+            }
         }
     }
 }

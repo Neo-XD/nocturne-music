@@ -39,6 +39,36 @@
 
 	let { settings }: { settings: Record<string, string> } = $props();
 
+	let lbState = $state<api.ListenBrainzState>({ connected: false, username: null, url: '', problem: null });
+	let lbToken = $state('');
+	let lbBusy = $state(false);
+
+	$effect(() => {
+		void api.listenbrainzStatus().then((s) => (lbState = s)).catch(() => {});
+	});
+
+	async function connectListenBrainz() {
+		const trimmed = lbToken.trim();
+		if (!trimmed || lbBusy) return;
+		lbBusy = true;
+		try {
+			await api.listenbrainzConnect(trimmed);
+			lbToken = '';
+			lbState = await api.listenbrainzStatus();
+			toast.success('ListenBrainz connected');
+		} catch (e) {
+			toast.error(String(e));
+		} finally {
+			lbBusy = false;
+		}
+	}
+
+	async function disconnectListenBrainz() {
+		await api.listenbrainzDisconnect();
+		lbState = await api.listenbrainzStatus();
+		toast('ListenBrainz disconnected');
+	}
+
 	const GROUP = 'mb-7 last:mb-1';
 	const LABEL =
 		'mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground';
@@ -369,6 +399,51 @@
 					desc: t('settings.scrobbling.now_playing_hint'),
 					control: nowPlayingSwitch
 				})}
+			</div>
+		</section>
+
+		<section class={GROUP}>
+			<h3 class={LABEL}>ListenBrainz</h3>
+			<div class="{CARD} p-3.5 space-y-2.5">
+				<div class="flex items-center justify-between gap-2">
+					<div>
+						<p class="text-sm font-semibold text-white">
+							{lbState.connected ? (lbState.username || 'ListenBrainz') : 'ListenBrainz'}
+						</p>
+						<p class="text-xs text-muted-foreground">
+							{lbState.connected
+								? 'Scrobbling alongside Last.fm and YouTube Music history.'
+								: 'Paste your ListenBrainz User Token to scrobble every play alongside Last.fm.'}
+						</p>
+					</div>
+					{#if lbState.connected}
+						<Button size="sm" variant="ghost" onclick={disconnectListenBrainz} class="cursor-pointer">
+							Disconnect
+						</Button>
+					{/if}
+				</div>
+				{#if !lbState.connected}
+					<div class="flex items-center gap-2">
+						<Input
+							type="password"
+							bind:value={lbToken}
+							placeholder="ListenBrainz User Token"
+							class="h-8 text-xs"
+						/>
+						<Button
+							size="sm"
+							variant="secondary"
+							disabled={lbBusy || !lbToken.trim()}
+							onclick={connectListenBrainz}
+							class="cursor-pointer shrink-0"
+						>
+							{lbBusy ? 'Connecting…' : 'Connect'}
+						</Button>
+					</div>
+				{/if}
+				<p class="text-[11px] text-muted-foreground">
+					Plays scrobble to Last.fm, ListenBrainz, and YouTube Music history from whichever device is playing. Spotify does not offer an API to write listening history.
+				</p>
 			</div>
 		</section>
 

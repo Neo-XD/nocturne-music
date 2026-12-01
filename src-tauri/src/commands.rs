@@ -2344,6 +2344,123 @@ pub async fn lastfm_status(state: St<'_>) -> Result<serde_json::Value, String> {
     Ok(crate::lastfm::status(&state))
 }
 
+#[tauri::command]
+pub async fn listenbrainz_connect(
+    state: St<'_>,
+    token: String,
+    url: Option<String>,
+) -> Result<(), String> {
+    crate::listenbrainz::connect(state.inner().clone(), token, url.unwrap_or_default()).await
+}
+
+#[tauri::command]
+pub async fn listenbrainz_disconnect(state: St<'_>) -> Result<(), String> {
+    crate::listenbrainz::disconnect(&state);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn listenbrainz_status(state: St<'_>) -> Result<serde_json::Value, String> {
+    Ok(crate::listenbrainz::status(&state))
+}
+
+#[tauri::command]
+pub async fn listenbrainz_profile(
+    state: St<'_>,
+) -> Result<Option<crate::listenbrainz::Profile>, String> {
+    Ok(crate::listenbrainz::profile(&state).await)
+}
+
+#[tauri::command]
+pub async fn spotify_create_playlist(
+    state: St<'_>,
+    name: String,
+    description: Option<String>,
+    is_public: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let token = get_spotify_token(&state).await?;
+    let body = serde_json::json!({
+        "name": name.trim(),
+        "description": description.unwrap_or_default(),
+        "public": is_public.unwrap_or(false),
+    });
+    let res = crate::http::client()
+        .post("https://api.spotify.com/v1/me/playlists")
+        .header("Authorization", format!("Bearer {token}"))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Spotify create playlist error: {e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("Spotify create playlist failed: HTTP {}", res.status()));
+    }
+    res.json::<serde_json::Value>()
+        .await
+        .map_err(|e| format!("Spotify create playlist parse error: {e}"))
+}
+
+#[tauri::command]
+pub async fn spotify_reorder_playlist(
+    state: St<'_>,
+    playlist_id: String,
+    range_start: usize,
+    insert_before: usize,
+) -> Result<(), String> {
+    let token = get_spotify_token(&state).await?;
+    let body = serde_json::json!({
+        "range_start": range_start,
+        "insert_before": insert_before,
+        "range_length": 1,
+    });
+    let url = format!("https://api.spotify.com/v1/playlists/{playlist_id}/tracks");
+    let res = crate::http::client()
+        .put(&url)
+        .header("Authorization", format!("Bearer {token}"))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Spotify reorder error: {e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("Spotify reorder failed: HTTP {}", res.status()));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn spotify_set_match_override(
+    state: St<'_>,
+    spotify_track_id: String,
+    yt_video_id: Option<String>,
+) -> Result<(), String> {
+    let mut map: std::collections::HashMap<String, String> = state
+        .db
+        .get_setting("spotify_match_overrides")
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    match yt_video_id.filter(|v| !v.trim().is_empty()) {
+        Some(v) => {
+            map.insert(spotify_track_id, v);
+        }
+        None => {
+            map.remove(&spotify_track_id);
+        }
+    }
+    let json = serde_json::to_string(&map).map_err(|e| e.to_string())?;
+    state.db.set_setting("spotify_match_overrides", &json);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn spotify_get_match_overrides(
+    state: St<'_>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    Ok(state
+        .db
+        .get_setting("spotify_match_overrides")
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default())
+}
+
 /// Avatar and counts for the Scrobbling tab's account card. One Last.fm call per tab open.
 #[tauri::command]
 pub async fn lastfm_profile(state: St<'_>) -> Result<Option<crate::lastfm::Profile>, String> {

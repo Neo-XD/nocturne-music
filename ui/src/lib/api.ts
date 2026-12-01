@@ -777,6 +777,29 @@ export interface LastfmState {
 	error?: string | null;
 }
 export const lastfmStatus = () => invoke<LastfmState>('lastfm_status');
+
+export interface ListenBrainzState {
+	connected: boolean;
+	username: string | null;
+	url: string;
+	problem: string | null;
+}
+
+export const listenbrainzConnect = (token: string, url?: string) =>
+	invoke<void>('listenbrainz_connect', { token, url });
+export const listenbrainzDisconnect = () => invoke<void>('listenbrainz_disconnect');
+export const listenbrainzStatus = () => invoke<ListenBrainzState>('listenbrainz_status');
+export const spotifyCreatePlaylist = (name: string, description?: string, isPublic?: boolean) =>
+	invoke<unknown>('spotify_create_playlist', { name, description, isPublic });
+export const spotifyReorderPlaylist = (
+	playlistId: string,
+	rangeStart: number,
+	insertBefore: number
+) => invoke<void>('spotify_reorder_playlist', { playlistId, rangeStart, insertBefore });
+export const spotifySetMatchOverride = (spotifyTrackId: string, ytVideoId: string | null) =>
+	invoke<void>('spotify_set_match_override', { spotifyTrackId, ytVideoId });
+export const spotifyGetMatchOverrides = () =>
+	invoke<Record<string, string>>('spotify_get_match_overrides');
 /** Opens the browser auth flow; the outcome arrives via onLastfmState, not this promise. */
 export const lastfmConnect = () => invoke<void>('lastfm_connect');
 /** Also cancels an in-flight connect (the auth poll checks and bails). */
