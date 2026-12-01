@@ -19,17 +19,50 @@
 	import { ui, toast } from '$lib/player.svelte';
 	import { lt, applyLtState } from '$lib/lt.svelte';
 
+	const NOCTURNE_RELAY = 'wss://nocturne-relay.onrender.com/ws';
+	const LIMUSIC_RELAY = 'wss://sync.limusic.app/ws';
+
 	let mode = $state<'join' | 'host'>('join');
 	let name = $state('');
-	let serverUrl = $state('');
+	let serverPreset = $state<'nocturne' | 'limusic' | 'custom'>('nocturne');
+	let customServerUrl = $state('');
 	let inviteInput = $state('');
 	let busy = $state(false);
+	let copiedKind = $state<'code' | 'invite' | null>(null);
+	let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 
-	// Seed inputs when the modal opens: remembered name + the persisted server URL (host mode).
+	function normalizeServerUrl(raw: string): string {
+		let s = raw.trim();
+		if (!s) return '';
+		if (s.startsWith('https://')) s = 'wss://' + s.slice(8);
+		else if (s.startsWith('http://')) s = 'ws://' + s.slice(7);
+		else if (!/^wss?:\/\//.test(s)) s = 'wss://' + s;
+		s = s.replace(/\/+$/, '');
+		if (!s.replace(/^wss?:\/\//, '').includes('/')) s += '/ws';
+		return s;
+	}
+
+	const activeServerUrl = $derived(
+		serverPreset === 'nocturne'
+			? NOCTURNE_RELAY
+			: serverPreset === 'limusic'
+				? LIMUSIC_RELAY
+				: normalizeServerUrl(customServerUrl)
+	);
+
+	// Seed inputs when the modal opens: remembered name + the persisted server URL.
 	$effect(() => {
 		if (ui.ltOpen) {
 			name = localStorage.getItem('lt_name') ?? '';
-			serverUrl = lt.serverUrl;
+			const cur = normalizeServerUrl(lt.serverUrl || NOCTURNE_RELAY);
+			if (!cur || cur === NOCTURNE_RELAY) {
+				serverPreset = 'nocturne';
+			} else if (cur === LIMUSIC_RELAY) {
+				serverPreset = 'limusic';
+			} else {
+				serverPreset = 'custom';
+				customServerUrl = lt.serverUrl;
+			}
 		}
 	});
 
@@ -52,6 +85,18 @@
 	}
 	function parseInvite(raw: string): { server: string; code: string } | null {
 		const s = raw.trim();
+		if (!s) return null;
+		// Deep link format: nocturne://join?code=ABCDEF&server=... or limusic://...
+		if (/^(nocturne|limusic|https?):\/\//i.test(s)) {
+			try {
+				const u = new URL(s);
+				const code = (u.searchParams.get('code') ?? u.pathname.replace(/^\/+/, '')).trim();
+				const server = (u.searchParams.get('server') ?? '').trim();
+				if (code) return { server, code: code.replace(/[\s-]+/g, '').toUpperCase() };
+			} catch {
+				// Fall through to plain invite parsing.
+			}
+		}
 		// Invites minted before 0.6.5: `LMSC~<base64(server|code)>`.
 		if (s.startsWith('LMSC~')) {
 			try {
@@ -63,17 +108,47 @@
 		}
 		const at = s.lastIndexOf('@');
 		// A bare room code: reuse whatever server we last connected to.
-		if (at < 0) return { server: '', code: s.toUpperCase() };
-		let server = s.slice(at + 1);
+		if (at < 0) return { server: '', code: s.replace(/[\s-]+/g, '').toUpperCase() };
+		let server = s.slice(at + 1).trim();
 		if (!/^wss?:\/\//.test(server)) server = 'wss://' + server;
 		if (!server.replace(/^wss?:\/\//, '').includes('/')) server += '/ws';
-		return { server, code: s.slice(0, at).toUpperCase() };
+		return { server, code: s.slice(0, at).replace(/[\s-]+/g, '').toUpperCase() };
+	}
+
+	async function pasteInvite() {
+		try {
+			const text = (await navigator.clipboard.readText()).trim();
+			if (!text) return toast.info('Clipboard is empty');
+			inviteInput = text;
+		} catch {
+			toast.error('Could not read clipboard');
+		}
+	}
+
+	function markCopied(kind: 'code' | 'invite') {
+		copiedKind = kind;
+		if (copiedTimer) clearTimeout(copiedTimer);
+		copiedTimer = setTimeout(() => {
+			copiedKind = null;
+		}, 2000);
+	}
+
+	function copyCodeOnly() {
+		const code = lt.roomCode ?? '';
+		if (!code) return;
+		copyText(code).then(
+			() => {
+				markCopied('code');
+				toast.success('Room code copied');
+			},
+			() => toast.error('Could not copy room code')
+		);
 	}
 
 	async function host() {
 		if (!name.trim()) return toast.error('Enter a name first');
-		const u = serverUrl.trim();
-		if (!u) return toast.error('Enter your sync server URL');
+		const u = activeServerUrl;
+		if (!u) return toast.error('Enter your custom sync server URL');
 		busy = true;
 		try {
 			if (u !== lt.serverUrl) await api.ltSetServerUrl(u);
@@ -88,9 +163,9 @@
 		e?.preventDefault();
 		if (!name.trim()) return toast.error('Enter a name first');
 		const parsed = parseInvite(inviteInput);
-		if (!parsed || !parsed.code) return toast.error('Paste the invite code your friend sent');
-		const server = parsed.server || lt.serverUrl;
-		if (!server) return toast.error('Paste the full invite from the host, it carries the server address');
+		if (!parsed || !parsed.code) return toast.error('Enter a room code or paste an invite');
+		const server = parsed.server || activeServerUrl;
+		if (!server) return toast.error('Enter a custom sync server URL or paste a full invite');
 		busy = true;
 		try {
 			if (server !== lt.serverUrl) await api.ltSetServerUrl(server);
@@ -130,7 +205,10 @@
 
 	function copyInvite() {
 		copyText(invite).then(
-			() => toast.success('Invite copied, send it to a friend'),
+			() => {
+				markCopied('invite');
+				toast.success('Invite copied, send it to a friend');
+			},
 			() => toast.error('Could not copy the invite')
 		);
 	}
@@ -177,11 +255,57 @@
 				{#if mode === 'join'}
 					<form class="flex flex-col gap-4" onsubmit={join}>
 						<div>
-							<div class="mb-1 text-sm font-medium">Invite code</div>
-							<Input bind:value={inviteInput} placeholder="Paste the invite your friend sent" />
+							<div class="mb-1 text-sm font-medium">Room code or invite</div>
+							<div class="flex items-center gap-2">
+								<Input
+									bind:value={inviteInput}
+									placeholder="e.g. ABC123 or paste invite"
+									class="font-mono tracking-wider"
+									autocomplete="off"
+									spellcheck={false}
+								/>
+								<Button type="button" variant="outline" size="sm" onclick={pasteInvite} class="shrink-0">
+									Paste
+								</Button>
+							</div>
 							<p class="mt-1 text-xs text-muted-foreground">
-								The invite carries the server address, nothing else to set up.
+								Enter a room code directly or paste a full invite from a friend.
 							</p>
+						</div>
+						<div>
+							<div class="mb-1 text-sm font-medium">Server</div>
+							<div class="flex rounded-lg bg-muted p-1 text-xs">
+								<button
+									type="button"
+									class="flex-1 cursor-pointer rounded-md py-1.5 font-medium transition-colors {serverPreset === 'nocturne'
+										? 'bg-background text-foreground shadow-sm'
+										: 'text-muted-foreground hover:text-foreground'}"
+									onclick={() => (serverPreset = 'nocturne')}>Nocturne</button
+								>
+								<button
+									type="button"
+									class="flex-1 cursor-pointer rounded-md py-1.5 font-medium transition-colors {serverPreset === 'limusic'
+										? 'bg-background text-foreground shadow-sm'
+										: 'text-muted-foreground hover:text-foreground'}"
+									onclick={() => (serverPreset = 'limusic')}>Limusic</button
+								>
+								<button
+									type="button"
+									class="flex-1 cursor-pointer rounded-md py-1.5 font-medium transition-colors {serverPreset === 'custom'
+										? 'bg-background text-foreground shadow-sm'
+										: 'text-muted-foreground hover:text-foreground'}"
+									onclick={() => (serverPreset = 'custom')}>Custom</button
+								>
+							</div>
+							{#if serverPreset === 'custom'}
+								<Input
+									bind:value={customServerUrl}
+									placeholder="wss://your-server.example.com/ws"
+									class="mt-2 font-mono text-xs"
+									autocomplete="off"
+									spellcheck={false}
+								/>
+							{/if}
 						</div>
 						<div>
 							<div class="mb-1 text-sm font-medium">Your name</div>
@@ -192,15 +316,43 @@
 				{:else}
 					<div class="flex flex-col gap-4">
 						<div>
-							<div class="mb-1 text-sm font-medium">Sync server</div>
-							<Input bind:value={serverUrl} placeholder="wss://your-machine.ts.net/ws" />
-							<p class="mt-1 text-xs text-muted-foreground">
-								Your self-hosted server (e.g. the Tailscale Funnel URL). Saved for next time.
-							</p>
-						</div>
-						<div>
 							<div class="mb-1 text-sm font-medium">Your name</div>
 							<Input bind:value={name} placeholder="Your name" />
+						</div>
+						<div>
+							<div class="mb-1 text-sm font-medium">Server</div>
+							<div class="flex rounded-lg bg-muted p-1 text-xs">
+								<button
+									type="button"
+									class="flex-1 cursor-pointer rounded-md py-1.5 font-medium transition-colors {serverPreset === 'nocturne'
+										? 'bg-background text-foreground shadow-sm'
+										: 'text-muted-foreground hover:text-foreground'}"
+									onclick={() => (serverPreset = 'nocturne')}>Nocturne</button
+								>
+								<button
+									type="button"
+									class="flex-1 cursor-pointer rounded-md py-1.5 font-medium transition-colors {serverPreset === 'limusic'
+										? 'bg-background text-foreground shadow-sm'
+										: 'text-muted-foreground hover:text-foreground'}"
+									onclick={() => (serverPreset = 'limusic')}>Limusic</button
+								>
+								<button
+									type="button"
+									class="flex-1 cursor-pointer rounded-md py-1.5 font-medium transition-colors {serverPreset === 'custom'
+										? 'bg-background text-foreground shadow-sm'
+										: 'text-muted-foreground hover:text-foreground'}"
+									onclick={() => (serverPreset = 'custom')}>Custom</button
+								>
+							</div>
+							{#if serverPreset === 'custom'}
+								<Input
+									bind:value={customServerUrl}
+									placeholder="wss://your-server.example.com/ws"
+									class="mt-2 font-mono text-xs"
+									autocomplete="off"
+									spellcheck={false}
+								/>
+							{/if}
 						</div>
 						<Button onclick={host} disabled={busy}>Start a session</Button>
 					</div>
@@ -209,20 +361,31 @@
 		{:else}
 			<!-- In a room. -->
 			<div class="flex flex-col gap-4 pt-1">
-				<!-- Role + invite -->
+				<!-- Role + room code & invite -->
 				<div class="rounded-lg border bg-muted/40 p-4 text-center">
 					<div class="text-xs font-medium uppercase tracking-wide text-muted-foreground">
 						{isHost ? 'Hosting' : 'Listening'} · {lt.status}
 					</div>
-					<div
-						class="mt-2 select-all break-all rounded-md bg-background px-2 py-1.5 text-left font-mono text-[11px] leading-snug"
-					>
-						{invite}
+					{#if lt.roomCode}
+						<button
+							type="button"
+							onclick={copyCodeOnly}
+							title="Click to copy room code"
+							class="mt-2 inline-flex cursor-pointer items-center justify-center rounded-lg border border-border/60 bg-background px-4 py-2 font-mono text-2xl font-bold tracking-[0.22em] text-foreground transition-colors hover:border-primary/60 hover:bg-primary/5"
+						>
+							{lt.roomCode}
+						</button>
+					{/if}
+					<div class="mt-3 grid grid-cols-2 gap-2">
+						<Button variant="secondary" size="sm" onclick={copyCodeOnly} class="cursor-pointer">
+							<HugeiconsIcon icon={copiedKind === 'code' ? Tick02Icon : Copy01Icon} class="h-4 w-4" />
+							{copiedKind === 'code' ? 'Copied!' : 'Copy code'}
+						</Button>
+						<Button variant="outline" size="sm" onclick={copyInvite} class="cursor-pointer">
+							<HugeiconsIcon icon={copiedKind === 'invite' ? Tick02Icon : Copy01Icon} class="h-4 w-4" />
+							{copiedKind === 'invite' ? 'Copied!' : 'Copy invite'}
+						</Button>
 					</div>
-					<Button variant="outline" size="sm" class="mt-3 w-full" onclick={copyInvite}>
-						<HugeiconsIcon icon={Copy01Icon} class="h-4 w-4" />
-						Copy invite
-					</Button>
 				</div>
 
 				<!-- Shared playback & queue controls -->

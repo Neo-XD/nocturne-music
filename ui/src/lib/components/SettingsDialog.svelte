@@ -1382,6 +1382,8 @@
 	}
 
 	let pairQrDataUrl = $state<string | null>(null);
+	let pairCodeCopied = $state(false);
+	let pairCodeCopiedTimer: ReturnType<typeof setTimeout> | null = null;
 
 	$effect(() => {
 		const code = link.pairing?.code;
@@ -1409,6 +1411,11 @@
 	async function copyPairCode(code: string) {
 		try {
 			await navigator.clipboard.writeText(code);
+			pairCodeCopied = true;
+			if (pairCodeCopiedTimer) clearTimeout(pairCodeCopiedTimer);
+			pairCodeCopiedTimer = setTimeout(() => {
+				pairCodeCopied = false;
+			}, 2000);
 			toast.success('Pairing code copied');
 		} catch {
 			toast.info(code);
@@ -3888,8 +3895,8 @@
 		</div>
 
 		{#if link.pairing}
-			<div class="flex items-center justify-between gap-3 rounded-lg border border-primary/40 bg-primary/10 px-3.5 py-2.5">
-				<div class="flex items-center gap-3">
+			<div class="flex items-center justify-between gap-3 rounded-lg border border-primary/40 bg-primary/10 px-3.5 py-3">
+				<div class="flex items-center gap-3.5">
 					{#if pairQrDataUrl}
 						<img
 							src={pairQrDataUrl}
@@ -3897,18 +3904,28 @@
 							class="h-24 w-24 rounded-md bg-white p-1 shrink-0"
 						/>
 					{/if}
-					<div>
-						<div class="font-mono text-lg font-bold tracking-[0.2em] text-foreground">
+					<div class="space-y-1">
+						<button
+							type="button"
+							onclick={() => link.pairing && copyPairCode(link.pairing.code)}
+							title="Click to copy pairing code"
+							class="inline-flex cursor-pointer items-center gap-2 rounded-md border border-primary/30 bg-background/80 px-2.5 py-1 font-mono text-xl font-bold tracking-[0.22em] text-foreground transition-colors hover:border-primary/70 hover:bg-background"
+						>
 							{link.pairing.code.slice(0, 3)} {link.pairing.code.slice(3)}
-						</div>
-						<div class="text-[11px] text-muted-foreground">Scan QR with your phone camera or enter code in Linked devices</div>
+						</button>
+						<div class="text-[11px] text-muted-foreground">Scan QR with your phone camera, or click the code to copy and enter it in Linked devices</div>
 					</div>
 				</div>
-				<div class="flex items-center gap-1.5">
-					<Button size="sm" variant="ghost" onclick={() => link.pairing && copyPairCode(link.pairing.code)} class="cursor-pointer">
-						Copy
+				<div class="flex flex-col items-end gap-1.5 shrink-0">
+					<Button size="sm" variant="secondary" onclick={() => link.pairing && copyPairCode(link.pairing.code)} class="cursor-pointer gap-1.5">
+						{#if pairCodeCopied}
+							<HugeiconsIcon icon={Tick02Icon} class="h-3.5 w-3.5" />
+							Copied!
+						{:else}
+							Copy code
+						{/if}
 					</Button>
-					<Button size="sm" variant="ghost" onclick={() => api.linkCancelPairing()} class="cursor-pointer">
+					<Button size="sm" variant="ghost" onclick={() => api.linkCancelPairing()} class="cursor-pointer text-xs text-muted-foreground">
 						Cancel
 					</Button>
 				</div>
