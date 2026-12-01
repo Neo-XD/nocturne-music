@@ -45,6 +45,7 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import * as Select from '$lib/components/ui/select';
 	import * as api from '$lib/api';
+	import { link, applyLinkState } from '$lib/link.svelte';
 	import {
 		prefs,
 		ui,
@@ -539,7 +540,7 @@
 
 	onMount(() => {
 		// Without this syncInfo stays null and the pairing PIN row cannot show the server's PIN.
-		void fetchSyncStatus();
+		void api.linkState().then(applyLinkState).catch(() => {});
 		void loadSpotify();
 		const sub = api.onLastfmState((s) => {
 			lastfmConnecting = false;
@@ -610,7 +611,6 @@
 			}
 			clientStats = smap;
 			proxyInput = s.proxy ?? '';
-			remoteSyncPort = s.remote_sync_port ?? '8080';
 			initLyricsProviders(s.lyrics_providers ?? s.lyrics_priority);
 			eqEnabled = s.equalizer_enabled === 'true';
 			eqPreamp = parseFloat(s.equalizer_preamp || '0') || 0;
@@ -1329,94 +1329,36 @@
 		await api.setSetting('track_notifications', settings.track_notifications);
 	}
 
-	const remoteSyncOn = $derived(settings.remote_sync_enabled === 'true');
-	let remoteSyncPort = $state('8080');
-	let syncInfo = $state<api.RemoteSyncInfo | null>(null);
-	// The server is the only source for this; empty means it holds no PIN a phone could use.
-	const pairingPin = $derived(syncInfo?.pairing_pin ?? '');
-	let showHostIp = $state(false);
-
-	function maskIp(ip: string) {
-		if (!ip) return '•••.•••.•••.•••';
-		const parts = ip.split('.');
-		if (parts.length === 4) {
-			return `${parts[0]}.${parts[1]}.•••.•••`;
-		}
-		return '••••••••••••';
-	}
-
-	async function fetchSyncStatus() {
+	async function startDeviceLinkPairing() {
 		try {
-			syncInfo = await api.getRemoteSyncStatus();
-		} catch (e) {
-			console.error('Failed to get remote sync status', e);
-		}
-	}
-
-	async function setRemoteSync(on: boolean) {
-		settings.remote_sync_enabled = on ? 'true' : 'false';
-		await api.setSetting('remote_sync_enabled', settings.remote_sync_enabled);
-		// Enabling generates a PIN on the Rust side, so the panel must re-read it rather than show the old value.
-		await fetchSyncStatus();
-		if (on) toast.success(`Remote Sync Server listening on port ${remoteSyncPort || '8080'}`);
-		else toast('Remote Sync Server stopped');
-	}
-
-	async function updateRemoteSyncPort(val: string) {
-		remoteSyncPort = val;
-		settings.remote_sync_port = val;
-		await api.setSetting('remote_sync_port', val);
-	}
-
-	let showPairingPin = $state(false);
-
-	// Minted in Rust from a CSPRNG; Math.random is not suitable for a pairing credential.
-	async function regenerateRemoteSyncPin() {
-		try {
-			await api.regenerateRemoteSyncPin();
-		} catch (e) {
-			console.error('Failed to regenerate pairing PIN', e);
-		}
-		await fetchSyncStatus();
-	}
-
-	let editingDeviceId = $state<string | null>(null);
-	let editingDeviceName = $state('');
-
-	function startRename(device: api.PairedDevice) {
-		editingDeviceId = device.id;
-		editingDeviceName = device.name;
-	}
-
-	async function saveRename(id: string) {
-		const trimmed = editingDeviceName.trim();
-		if (!trimmed) return;
-		try {
-			await api.renameRemoteSyncDevice(id, trimmed);
-			toast.success('Device renamed');
-			await fetchSyncStatus();
-		} catch (e) {
-			toast.error(String(e));
-		} finally {
-			editingDeviceId = null;
-		}
-	}
-
-	async function toggleFavorite(device: api.PairedDevice) {
-		try {
-			await api.setRemoteSyncDeviceFavorite(device.id, !device.is_favorite);
-			toast.success(!device.is_favorite ? 'Device added to trusted favorites (bypasses PIN)' : 'Device removed from favorites');
-			await fetchSyncStatus();
+			await api.linkStartPairing();
 		} catch (e) {
 			toast.error(String(e));
 		}
 	}
 
-	async function removeDevice(id: string) {
+	async function copyPairCode(code: string) {
 		try {
-			await api.removeRemoteSyncDevice(id);
-			toast.success('Device unpaired');
-			await fetchSyncStatus();
+			await navigator.clipboard.writeText(code);
+			toast.success('Pairing code copied');
+		} catch {
+			toast.info(code);
+		}
+	}
+
+	async function unlinkPeer(id: string) {
+		try {
+			await api.linkUnlink(id);
+			toast.success('Device unlinked');
+		} catch (e) {
+			toast.error(String(e));
+		}
+	}
+
+	async function forgetDeviceLink() {
+		try {
+			await api.linkForget();
+			toast('Unlinked this desktop');
 		} catch (e) {
 			toast.error(String(e));
 		}
@@ -2899,14 +2841,13 @@
 						<ScrobbleSettings {settings} />
 					{:else if tab === 'sync'}
 						<section class={GROUP}>
-							<h3 class={LABEL}>Nocturne Sync (Tailscale / Local Wi-Fi)</h3>
+							<h3 class={LABEL}>Play Anywhere (Linked Devices)</h3>
 
 							<div class={CARD}>
 								{@render row({
-									title: 'Mobile Sync Server',
-									desc: 'Allow Nocturne Mobile to connect directly over Tailscale or Local Wi-Fi to sync and control playback.',
-									control: remoteSyncSwitch,
-									below: remoteSyncConfig
+									title: 'Linked Devices',
+									desc: 'Link your phone over the Nocturne relay to control playback and hand off music between devices.',
+									below: deviceLinkPanel
 								})}
 							</div>
 						</section>
@@ -3812,191 +3753,95 @@
 		</div>
 	</div>
 {/snippet}
-{#snippet remoteSyncSwitch()}<Switch checked={remoteSyncOn} onCheckedChange={setRemoteSync} />{/snippet}
-{#snippet remoteSyncConfig()}
+{#snippet deviceLinkPanel()}
 	<div class="mt-2.5 space-y-3 rounded-xl border border-border/60 bg-muted/35 dark:bg-muted/20 p-3.5 backdrop-blur-md">
 		<div class="flex items-center justify-between gap-2">
 			<div>
-				<span class="text-xs font-semibold text-foreground">Host Connection Info</span>
+				<span class="text-xs font-semibold text-foreground">{link.selfName || 'Nocturne Desktop'}</span>
 				<p class="text-[11px] text-muted-foreground">
-					Nocturne Mobile auto-discovers this PC over Wi-Fi. For manual connection, use the IP below.
+					{#if link.status === 'connected'}
+						Connected to relay • Ready for Play Anywhere
+					{:else if link.status === 'connecting'}
+						Connecting to relay…
+					{:else if link.status === 'unreachable'}
+						Could not reach the relay server
+					{:else if link.status === 'unsupported'}
+						This relay server does not support device linking
+					{:else}
+						Generate a 6-character code and enter it in Nocturne Mobile → Settings → Linked devices.
+					{/if}
 				</p>
 			</div>
-			{#if syncInfo?.is_running}
-				<span class="flex items-center gap-1 text-[11px] font-medium text-emerald-500">
-					<HugeiconsIcon icon={Wifi01Icon} class="h-3.5 w-3.5" />
-					LAN Sync Ready
-				</span>
-			{:else}
-				<span class="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-					<HugeiconsIcon icon={Wifi01Icon} class="h-3.5 w-3.5" />
-					Sync Server Stopped
-				</span>
-			{/if}
+			<Button size="sm" variant="secondary" onclick={startDeviceLinkPairing} class="cursor-pointer shrink-0">
+				{link.pairing ? 'New code' : 'Link a phone'}
+			</Button>
 		</div>
 
-		<div class="space-y-2 rounded-lg border border-border/60 bg-card/75 dark:bg-card/60 backdrop-blur-sm p-3 text-xs">
-			<div class="flex items-center justify-between">
-				<span class="text-muted-foreground">Device Name:</span>
-				<span class="font-medium text-foreground">{syncInfo?.device_name || 'Nocturne PC'}</span>
-			</div>
-
-			<div class="flex items-center justify-between">
-				<span class="text-muted-foreground">Local IP Address:</span>
-				<div class="flex items-center gap-2 font-mono text-foreground">
-					<span>{showHostIp ? (syncInfo?.local_ip || '127.0.0.1') : maskIp(syncInfo?.local_ip || '')}</span>
-					<button
-						type="button"
-						class="cursor-pointer text-muted-foreground hover:text-foreground transition-colors"
-						onclick={() => (showHostIp = !showHostIp)}
-						title={showHostIp ? 'Hide IP' : 'Reveal IP'}
-					>
-						<HugeiconsIcon icon={showHostIp ? ViewOffSlashIcon : ViewIcon} class="h-3.5 w-3.5" />
-					</button>
+		{#if link.pairing}
+			<div class="flex items-center justify-between rounded-lg border border-primary/40 bg-primary/10 px-3.5 py-2.5">
+				<div>
+					<div class="font-mono text-lg font-bold tracking-[0.2em] text-foreground">
+						{link.pairing.code.slice(0, 3)} {link.pairing.code.slice(3)}
+					</div>
+					<div class="text-[11px] text-muted-foreground">Enter this code on your phone</div>
+				</div>
+				<div class="flex items-center gap-1.5">
+					<Button size="sm" variant="ghost" onclick={() => link.pairing && copyPairCode(link.pairing.code)} class="cursor-pointer">
+						Copy
+					</Button>
+					<Button size="sm" variant="ghost" onclick={() => api.linkCancelPairing()} class="cursor-pointer">
+						Cancel
+					</Button>
 				</div>
 			</div>
+		{/if}
 
-			<div class="flex items-center justify-between">
-				<span class="text-muted-foreground">Pairing PIN:</span>
-				<div class="flex items-center gap-2 font-mono text-foreground">
-					{#if pairingPin}
-						<span>{showPairingPin ? pairingPin : '•'.repeat(pairingPin.length)}</span>
-						<button
-							type="button"
-							class="cursor-pointer text-muted-foreground hover:text-foreground transition-colors"
-							onclick={() => (showPairingPin = !showPairingPin)}
-							title={showPairingPin ? 'Hide PIN' : 'Reveal PIN'}
-						>
-							<HugeiconsIcon icon={showPairingPin ? ViewOffSlashIcon : ViewIcon} class="h-3.5 w-3.5" />
-						</button>
-					{:else}
-						<span class="font-sans text-muted-foreground">Not configured yet</span>
-					{/if}
-					<button
-						type="button"
-						class="cursor-pointer text-muted-foreground hover:text-foreground transition-colors"
-						onclick={regenerateRemoteSyncPin}
-						title="Generate a new PIN"
-					>
-						<HugeiconsIcon icon={Refresh01Icon} class="h-3.5 w-3.5" />
-					</button>
-				</div>
-			</div>
+		{#if link.error}
+			<p class="text-xs text-destructive">{link.error}</p>
+		{/if}
 
-			<div class="flex items-center justify-between">
-				<span class="text-muted-foreground">WebSocket Port:</span>
-				<span class="font-mono text-foreground">{syncInfo?.port || 8080}</span>
-			</div>
-
-			<div class="flex items-center justify-between">
-				<span class="text-muted-foreground">UDP Discovery Port:</span>
-				<span class="font-mono text-foreground">8081</span>
-			</div>
-		</div>
-
-		{#if syncInfo && syncInfo.connected_clients.length > 0}
+		{#if link.devices.length > 0}
 			<div class="space-y-1.5 pt-1">
-				<span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Connected Devices</span>
-				{#each syncInfo.connected_clients as client (client.id)}
+				<span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Linked Devices</span>
+				{#each link.devices as dev (dev.id)}
 					<div class="flex items-center justify-between rounded-lg border border-border/60 bg-muted/40 dark:bg-muted/20 px-3 py-2 text-xs">
-						<div class="flex items-center gap-2">
-							<HugeiconsIcon icon={SmartPhone01Icon} class="h-3.5 w-3.5 text-primary" />
-							<span class="font-medium text-foreground">{client.name}</span>
-							<span class="text-muted-foreground">({client.ip})</span>
+						<div class="flex items-center gap-2 min-w-0">
+							<HugeiconsIcon icon={SmartPhone01Icon} class="h-3.5 w-3.5 text-primary shrink-0" />
+							<span class="font-medium text-foreground truncate">{dev.name}</span>
+							<span class="text-[10px] {dev.online ? 'text-emerald-500' : 'text-muted-foreground'}">
+								{dev.playing ? 'Playing' : dev.online ? 'Online' : 'Offline'}
+							</span>
 						</div>
-						<span class="text-[10px] font-semibold text-emerald-500">Connected</span>
+						<div class="flex items-center gap-1.5 shrink-0">
+							{#if dev.online || dev.playing}
+								<Button
+									size="sm"
+									variant="ghost"
+									onclick={() => (dev.playing ? api.linkContinueHere() : api.linkPlayOn(dev.id))}
+									class="h-6 px-2 text-[11px] cursor-pointer"
+								>
+									{dev.playing ? 'Continue here' : 'Play on'}
+								</Button>
+							{/if}
+							<button
+								type="button"
+								class="cursor-pointer text-muted-foreground hover:text-destructive p-1 transition-colors"
+								onclick={() => unlinkPeer(dev.id)}
+								title="Unlink device"
+							>
+								<HugeiconsIcon icon={Delete02Icon} class="h-3.5 w-3.5" />
+							</button>
+						</div>
 					</div>
 				{/each}
 			</div>
 		{/if}
 
-		{#if syncInfo && syncInfo.paired_devices && syncInfo.paired_devices.length > 0}
-			<div class="space-y-1.5 pt-2">
-				<div class="flex items-center justify-between">
-					<span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Paired & Trusted Devices</span>
-					<span class="text-[10px] text-muted-foreground">Favorites bypass PIN auto-trust</span>
-				</div>
-				{#each syncInfo.paired_devices as device (device.id)}
-					<div class="flex items-center justify-between rounded-lg border border-border/60 bg-muted/30 dark:bg-muted/15 px-3 py-2 text-xs transition-colors hover:border-border">
-						<div class="flex items-center gap-2 min-w-0 flex-1 mr-2">
-							<button
-								type="button"
-								class="cursor-pointer transition-transform hover:scale-110 shrink-0"
-								onclick={() => toggleFavorite(device)}
-								title={device.is_favorite ? "Trusted Favorite (Click to unstar)" : "Star as Trusted Favorite (Bypasses PIN)"}
-							>
-								<HugeiconsIcon
-									icon={FavouriteIcon}
-									class="h-3.5 w-3.5 {device.is_favorite ? 'text-amber-500 fill-amber-500' : 'text-muted-foreground/60 hover:text-foreground'}"
-								/>
-							</button>
-
-							{#if editingDeviceId === device.id}
-								<form
-									class="flex items-center gap-1.5 flex-1 min-w-0"
-									onsubmit={(e) => { e.preventDefault(); saveRename(device.id); }}
-								>
-									<!-- svelte-ignore a11y_autofocus -->
-									<input
-										type="text"
-										bind:value={editingDeviceName}
-										class="h-6 w-full rounded border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-										placeholder="Device name"
-										autofocus
-									/>
-									<button
-										type="submit"
-										class="cursor-pointer text-emerald-500 hover:text-emerald-400 p-1"
-										title="Save"
-									>
-										<HugeiconsIcon icon={Tick02Icon} class="h-3.5 w-3.5" />
-									</button>
-									<button
-										type="button"
-										class="cursor-pointer text-muted-foreground hover:text-foreground p-1"
-										onclick={() => { editingDeviceId = null; }}
-										title="Cancel"
-									>
-										<HugeiconsIcon icon={Cancel01Icon} class="h-3.5 w-3.5" />
-									</button>
-								</form>
-							{:else}
-								<div class="flex flex-col min-w-0">
-									<div class="flex items-center gap-1.5">
-										<span class="font-medium text-foreground truncate">{device.name}</span>
-										{#if device.is_favorite}
-											<span class="rounded bg-amber-500/15 px-1.5 py-0.2 text-[9px] font-semibold text-amber-500">Favorite</span>
-										{/if}
-									</div>
-									{#if device.name !== device.original_name}
-										<span class="text-[10px] text-muted-foreground truncate">{device.original_name}</span>
-									{/if}
-								</div>
-							{/if}
-						</div>
-
-						<div class="flex items-center gap-1.5 shrink-0">
-							{#if editingDeviceId !== device.id}
-								<button
-									type="button"
-									class="cursor-pointer text-muted-foreground hover:text-foreground p-1 transition-colors"
-									onclick={() => startRename(device)}
-									title="Rename device"
-								>
-									<HugeiconsIcon icon={Edit02Icon} class="h-3.5 w-3.5" />
-								</button>
-								<button
-									type="button"
-									class="cursor-pointer text-muted-foreground hover:text-destructive p-1 transition-colors"
-									onclick={() => removeDevice(device.id)}
-									title="Unpair device"
-								>
-									<HugeiconsIcon icon={Delete02Icon} class="h-3.5 w-3.5" />
-								</button>
-							{/if}
-						</div>
-					</div>
-				{/each}
+		{#if link.status !== 'off'}
+			<div class="flex justify-end pt-1">
+				<Button size="sm" variant="ghost" onclick={forgetDeviceLink} class="text-xs text-muted-foreground hover:text-destructive cursor-pointer">
+					Unlink this desktop
+				</Button>
 			</div>
 		{/if}
 	</div>

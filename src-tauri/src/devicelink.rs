@@ -177,14 +177,18 @@ impl LinkSession {
             .get_setting(SETTING)
             .and_then(|s| serde_json::from_str::<LinkConfig>(&s).ok())
             .map(|c| LinkConfig { server: stored_url(c.server), ..c });
-        let name = gethostname::gethostname().to_string_lossy().trim().to_string();
+        let name = std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         let s = Arc::new(LinkSession {
             app,
             db,
             inner: Mutex::new(Inner { config, ..Inner::default() }),
             cmd_tx,
             gen: AtomicU64::new(0),
-            name: if name.is_empty() { "Limusic desktop".into() } else { name },
+            name: if name.is_empty() { "Nocturne Desktop".into() } else { name },
         });
         if s.linked() {
             s.connect();

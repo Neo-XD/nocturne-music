@@ -13,6 +13,7 @@ import type {
 	SongItem
 } from './api';
 import { applyLtState, lt } from './lt.svelte';
+import { applyLinkState } from './link.svelte';
 import { clearCached } from './pagecache';
 import * as pl from './personal';
 import type { Personal } from './personal';
@@ -2082,6 +2083,7 @@ export function initApp(mini = false): () => void {
 			applyLtState(s);
 		}),
 		api.onLtNotice((msg) => toast(msg)),
+		api.onLinkState((s) => applyLinkState(s)),
 		api.onSpotifyConnectState((event) => {
 			if (event.active && event.title) {
 				if (playback.now?.streamClient !== 'Spotify' && !event.is_playing) {
@@ -2171,8 +2173,9 @@ export function initApp(mini = false): () => void {
 	scanLocal();
 	void loadDownloadedSongs();
 	void refreshOfflineMode();
-	// Seed the Listen Together state (server URL, any active room after a UI reload).
+	// Seed the Listen Together and Device Link state.
 	api.ltGetState().then(applyLtState).catch(() => {});
+	api.linkState().then(applyLinkState).catch(() => {});
 	void refreshSpotify();
 	startSpotifyPlaybackSync();
 	return teardown;

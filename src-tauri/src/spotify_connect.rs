@@ -511,45 +511,6 @@ async fn run_connect_session(
                         state.media_set_playing(true);
                     }
                     crate::tray::set_playing(&app_clone, true);
-
-                    if let Some(rs) = app_clone
-                        .try_state::<std::sync::Arc<crate::remotesync::RemoteSyncController>>()
-                    {
-                        if rs.is_running() {
-                            rs.broadcast_action(listen_protocol::handshake::RemotePlaybackAction {
-                                kind: "play".into(),
-                                position_ms: position_ms as i64,
-                                playing: true,
-                                track: None,
-                                queue: None,
-                                volume: 0.0,
-                            });
-                            let st = listen_protocol::RoomState {
-                                room_code: "DIRECT".into(),
-                                host_id: "desktop".into(),
-                                users: vec![],
-                                current_track: Some(listen_protocol::Track {
-                                    id: sp_id,
-                                    title: title.unwrap_or_default(),
-                                    artist: artist.unwrap_or_default(),
-                                    thumbnail: cover_url,
-                                    duration_ms: duration_ms as i64,
-                                    queued_by: None,
-                                }),
-                                is_playing: true,
-                                position_ms: position_ms as i64,
-                                last_update_ms: std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .unwrap_or_default()
-                                    .as_millis()
-                                    as i64,
-                                volume: 1.0,
-                                queue: vec![],
-                                guest_controls_enabled: false,
-                            };
-                            rs.broadcast_state(st);
-                        }
-                    }
                 }
                 PlayerEvent::Paused { position_ms, .. } => {
                     let ev = SpotifyConnectStateEvent {
@@ -573,20 +534,6 @@ async fn run_connect_session(
                         state.media_set_playing(false);
                     }
                     crate::tray::set_playing(&app_clone, false);
-                    if let Some(rs) = app_clone
-                        .try_state::<std::sync::Arc<crate::remotesync::RemoteSyncController>>()
-                    {
-                        if rs.is_running() {
-                            rs.broadcast_action(listen_protocol::handshake::RemotePlaybackAction {
-                                kind: "pause".into(),
-                                position_ms: position_ms as i64,
-                                playing: false,
-                                track: None,
-                                queue: None,
-                                volume: 0.0,
-                            });
-                        }
-                    }
                 }
                 PlayerEvent::Stopped { .. } => {
                     let ev = SpotifyConnectStateEvent {
@@ -610,21 +557,6 @@ async fn run_connect_session(
                         state.media_set_playing(false);
                     }
                     crate::tray::set_playing(&app_clone, false);
-                    if let Some(rs) = app_clone
-                        .try_state::<std::sync::Arc<crate::remotesync::RemoteSyncController>>()
-                    {
-                        if rs.is_running() {
-                            rs.broadcast_action(listen_protocol::handshake::RemotePlaybackAction {
-                                kind: "pause".into(),
-                                position_ms: 0,
-                                playing: false,
-                                track: None,
-                                queue: None,
-                                volume: 0.0,
-                            });
-                        }
-                    }
-                    let _ = app_clone.emit("playback-state", "paused");
                 }
                 _ => {}
             }

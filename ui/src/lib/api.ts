@@ -636,26 +636,35 @@ export interface PairedDevice {
 	last_seen: number;
 }
 
-export interface RemoteSyncInfo {
-	is_running: boolean;
-	pairing_pin: string;
-	port: number;
-	local_ip: string;
-	device_name: string;
-	connected_clients: ConnectedClient[];
-	paired_devices: PairedDevice[];
+export interface LinkDevice {
+	id: string;
+	name: string;
+	online: boolean;
+	playing: boolean;
 }
 
-export const getRemoteSyncStatus = () => invoke<RemoteSyncInfo>('get_remote_sync_status');
-export const regenerateRemoteSyncPin = () => invoke<string>('regenerate_remote_sync_pin');
-export const getRemoteSyncPairedDevices = () =>
-	invoke<PairedDevice[]>('get_remote_sync_paired_devices');
-export const renameRemoteSyncDevice = (id: string, name: string) =>
-	invoke<void>('rename_remote_sync_device', { id, name });
-export const setRemoteSyncDeviceFavorite = (id: string, isFavorite: boolean) =>
-	invoke<void>('set_remote_sync_device_favorite', { id, isFavorite });
-export const removeRemoteSyncDevice = (id: string) =>
-	invoke<void>('remove_remote_sync_device', { id });
+export interface LinkState {
+	status: 'off' | 'connecting' | 'connected' | 'unsupported' | 'unreachable';
+	error: string | null;
+	server: string;
+	selfName: string;
+	pairing: { code: string; expiresAt: number } | null;
+	devices: LinkDevice[];
+	player: { id: string; name: string; online: boolean } | null;
+	track: LtTrack | null;
+	isPlaying: boolean;
+	remote: boolean;
+}
+
+export const linkState = () => invoke<LinkState>('link_state');
+export const linkStartPairing = () => invoke<void>('link_start_pairing');
+export const linkCancelPairing = () => invoke<void>('link_cancel_pairing');
+export const linkUnlink = (deviceId: string) => invoke<void>('link_unlink', { deviceId });
+export const linkForget = () => invoke<void>('link_forget');
+export const linkContinueHere = () => invoke<void>('link_continue_here');
+export const linkPlayOn = (deviceId: string) => invoke<void>('link_play_on', { deviceId });
+export const onLinkState = (cb: (s: LinkState) => void): Promise<UnlistenFn> =>
+	listen<LinkState>('link-state', (e) => cb(e.payload));
 
 // --- events (context/11). Each returns an unlisten fn; call it on component teardown. --------
 export const onNowPlaying = (cb: (n: NowPlaying) => void): Promise<UnlistenFn> =>

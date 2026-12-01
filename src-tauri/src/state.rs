@@ -10,12 +10,13 @@ use std::sync::Arc;
 use innertube::{
     AccountIdentity, AccountInfo, AudioQuality, Clients, InnerTube, SongItem, MAIN_CLIENT,
 };
-use listen_protocol::{Playback, PlaybackKind, Track};
+use listen_protocol::{LinkItem, LinkStatus, Playback, PlaybackKind, RemoteAction, Track};
 use player::Player;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
 
 use crate::db::{now_secs, Db};
+use crate::devicelink::{LinkCommand, LinkSession, Publish, RemoteView};
 use crate::discord::DiscordHandle;
 use crate::listentogether::{LtSession, SyncCommand};
 use crate::media::MediaHandle;
@@ -46,6 +47,9 @@ pub struct AppState {
     pub orchestrator: Arc<Orchestrator>,
     /// Listen Together session (context/19). Drives host broadcasts + guest gating.
     pub lt: Arc<LtSession>,
+    /// Play Anywhere device link session (`crate::devicelink`).
+    pub link: Arc<LinkSession>,
+    showing_remote: AtomicBool,
     lt_suppress_until_ms: AtomicU64,
     /// mpv's on-disk audio cache dir (context/14) — wiped by the settings "Clear caches" action.
     cache_dir: std::path::PathBuf,
@@ -396,6 +400,7 @@ impl AppState {
         app: AppHandle,
         orchestrator: Arc<Orchestrator>,
         lt: Arc<LtSession>,
+        link: Arc<LinkSession>,
         cache_dir: std::path::PathBuf,
         media: Option<MediaHandle>,
         discord: Option<DiscordHandle>,
@@ -410,6 +415,8 @@ impl AppState {
             app,
             orchestrator,
             lt,
+            link,
+            showing_remote: AtomicBool::new(false),
             lt_suppress_until_ms: AtomicU64::new(0),
             cache_dir,
             media,
@@ -2757,22 +2764,6 @@ impl AppState {
         self.is_playing.load(Ordering::Relaxed)
     }
 
-    pub async fn broadcast_remote_state(&self) {
-        if let Some(rs) = self.app.try_state::<Arc<crate::remotesync::RemoteSyncController>>() {
-            if rs.has_connected_clients() {
-                let snapshot = self.playback_snapshot().await;
-                let st = crate::remotesync::room_state_from_snapshot(&snapshot);
-                rs.broadcast_state(st);
-            }
-        }
-    }
-
-    pub fn broadcast_remote_action(&self, action: crate::remotesync::RemotePlaybackAction) {
-        if let Some(rs) = self.app.try_state::<Arc<crate::remotesync::RemoteSyncController>>() {
-            rs.broadcast_action(action);
-        }
-    }
-
     /// Ask YouTube what the current track's rating actually is, and tell every window if it
     /// differs from the snapshot they were just handed. Issue #93.
     ///
@@ -2874,43 +2865,6 @@ impl AppState {
             let _ = self.app.emit("duration", serde_json::json!({ "duration": dur_secs }));
         }
         let _ = self.app.emit("position", serde_json::json!({ "position": 0.0 }));
-
-        if let Some(rs) =
-            self.app.try_state::<std::sync::Arc<crate::remotesync::RemoteSyncController>>()
-        {
-            if rs.is_running() {
-                let q_items = self
-                    .queue
-                    .try_lock()
-                    .map(|q| {
-                        q.items
-                            .iter()
-                            .map(|t| {
-                                serde_json::json!({
-                                    "id": t.video_id,
-                                    "title": t.title,
-                                    "artist": t.artists,
-                                    "thumbnail": t.thumbnail,
-                                    "duration_ms": parse_duration_ms(t.duration.as_deref()),
-                                })
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-
-                let snapshot = serde_json::json!({
-                    "now": Self::now_playing_json(item, stream_client, audio_quality),
-                    "paused": false,
-                    "position": 0.0,
-                    "duration": dur_secs,
-                    "duration_ms": dur_ms,
-                    "volume": saved_volume(&self.db),
-                    "queue": q_items,
-                });
-                let st = crate::remotesync::room_state_from_snapshot(&snapshot);
-                rs.broadcast_state(st);
-            }
-        }
     }
 
     /// Push play/pause state + the current position to the OS media controls (context/16) and
@@ -3034,6 +2988,9 @@ impl AppState {
     /// Advance/rewind the queue (OS "next"/"previous" keys + the UI's skip buttons). `play_index`
     /// itself no-ops for guests.
     pub async fn next_in_queue(self: &std::sync::Arc<Self>) {
+        if self.link_route(|_| Some(RemoteAction::Next)) {
+            return;
+        }
         let i = {
             let q = self.queue.lock().await;
             // Manual next escapes a repeat-one loop (the next track then loops too), so treat One
@@ -3062,6 +3019,9 @@ impl AppState {
     /// earlier track means pressing it again from the top. Guests fall through to `play_index`,
     /// which is where they get the host-only hint.
     pub async fn prev_in_queue(self: &std::sync::Arc<Self>) {
+        if self.link_route(|_| Some(RemoteAction::Previous)) {
+            return;
+        }
         if self.current_position() > PREV_REWIND_SECS && !self.lt.is_playback_locked().await {
             let _ = self.user_seek(0.0).await;
             return;
@@ -3676,17 +3636,28 @@ impl AppState {
             SyncCommand::Release => {} // role already flipped; nothing to undo
             SyncCommand::ApplyState(state) => self.lt_apply_state(state).await,
             SyncCommand::ChangeTrack { track, position_ms, playing, queue } => {
-                self.lt_apply_change_track(track, position_ms, playing, queue).await
+                if let Some(track) = track {
+                    self.lt_apply_change_track(track, position_ms, playing, queue).await;
+                }
             }
-            SyncCommand::Play { position_ms, server_time_ms } => {
-                self.lt_apply_play(position_ms, server_time_ms).await
+            SyncCommand::Play { position_ms } => {
+                self.lt_apply_play(position_ms, 0).await
             }
             SyncCommand::Pause { position_ms } => self.lt_apply_pause(position_ms).await,
             SyncCommand::Seek { position_ms } => {
                 let _ = self.player.seek(position_ms as f64 / 1000.0);
             }
             SyncCommand::SyncQueue { queue } => self.lt_mirror_queue(queue).await,
+            SyncCommand::Modes { repeat, .. } => {
+                if let Ok(mode) = serde_json::from_value::<RepeatMode>(serde_json::Value::String(repeat)) {
+                    let mut q = self.queue.lock().await;
+                    q.repeat = mode;
+                    let _ = self.player.set_loop_file(q.repeat == RepeatMode::One);
+                }
+                self.emit_queue().await;
+            }
             SyncCommand::GuestAdd { track } => self.lt_enqueue_track(track).await,
+            SyncCommand::GuestControl(action) => self.apply_link(LinkCommand::Remote(action)).await,
         }
     }
 
@@ -3827,12 +3798,19 @@ impl AppState {
 
     /// Broadcast the current track + upcoming queue as a ChangeTrack when permitted.
     async fn lt_broadcast_current_track(&self, position_ms: i64, playing: bool) {
-        if !self.lt.can_control_playback().await {
-            return;
+        let Some(p) = self.current_change_track(position_ms, playing).await else { return };
+        if self.lt.can_control_playback().await {
+            self.lt.broadcast_playback(p.clone()).await;
         }
+        if !self.lt.in_room().await {
+            self.link_publish(p).await;
+        }
+    }
+
+    async fn current_change_track(&self, position_ms: i64, playing: bool) -> Option<Playback> {
         let (track, queue) = {
             let q = self.queue.lock().await;
-            let Some(cur) = q.items.get(q.current) else { return };
+            let cur = q.items.get(q.current)?;
             let track = song_to_track(cur);
             let queue: Vec<Track> =
                 q.items.iter().skip(q.current + 1).take(50).map(song_to_track).collect();
@@ -3843,7 +3821,7 @@ impl AppState {
         p.position_ms = position_ms;
         p.playing = playing;
         p.queue = Some(queue);
-        self.lt.broadcast_playback(p).await;
+        Some(p)
     }
 
     /// Host: seed a freshly-created room with whatever we're currently playing.
@@ -3857,9 +3835,6 @@ impl AppState {
 
     /// Broadcast play/pause with the live position when permitted (suppressing remote sync echoes).
     pub async fn lt_on_play_state(&self, playing: bool) {
-        if !self.lt.can_control_playback().await {
-            return;
-        }
         if (now_ms() as u64) < self.lt_suppress_until_ms.load(Ordering::Relaxed) {
             return;
         }
@@ -3871,11 +3846,255 @@ impl AppState {
         } else {
             Playback::at(PlaybackKind::Pause, pos_ms)
         };
-        self.lt.broadcast_playback(p).await;
+        if self.lt.can_control_playback().await {
+            self.lt.broadcast_playback(p.clone()).await;
+        }
+        if !self.lt.in_room().await {
+            self.link_publish(p).await;
+        }
+    }
+
+    // --- Device link (crate::devicelink) ------------------------------------------------------
+
+    async fn link_publish(&self, p: Playback) {
+        match self.link.publish(p) {
+            Publish::Sent => {
+                self.link_publish_volume();
+                self.link_publish_status().await;
+            }
+            Publish::Takeover => {
+                let pos_ms = (self.current_position() * 1000.0) as i64;
+                if let Some(ct) = self.current_change_track(pos_ms, true).await {
+                    self.link.publish(ct);
+                    self.link_publish_volume();
+                    self.link_publish_status().await;
+                }
+            }
+            Publish::Dropped => {}
+        }
+    }
+
+    async fn link_publish_status(&self) {
+        let q = self.queue.lock().await;
+        let items: Vec<LinkItem> = q
+            .items
+            .iter()
+            .take(50)
+            .map(|s| LinkItem {
+                track: song_to_track(s),
+                queued: false,
+                queued_end: false,
+                queued_from: None,
+                autoplay: false,
+                suggested: false,
+            })
+            .collect();
+        let current = q.current.min(items.len().saturating_sub(1));
+        let repeat = match q.repeat {
+            RepeatMode::Off => "off",
+            RepeatMode::All => "all",
+            RepeatMode::One => "one",
+        };
+        self.link.publish_status(LinkStatus {
+            items,
+            offset: 0,
+            current,
+            source: q.source_name.clone(),
+            shuffle: q.shuffle_orig.is_some(),
+            dynamic: false,
+            repeat: repeat.into(),
+            autoplay: Some(self.autoplay_enabled()),
+        });
+    }
+
+    fn link_publish_volume(&self) {
+        let vol = self.db.get_setting("volume").and_then(|s| s.parse::<f64>().ok()).unwrap_or(100.0);
+        let mut p = Playback::new(PlaybackKind::SetVolume);
+        p.volume = (vol / 100.0).clamp(0.0, 1.0);
+        self.link.publish(p);
+    }
+
+    fn showing_remote(&self) -> bool {
+        self.showing_remote.load(Ordering::Relaxed)
+    }
+
+    fn link_route(&self, action: impl FnOnce(&RemoteView) -> Option<RemoteAction>) -> bool {
+        if !self.showing_remote() {
+            return false;
+        }
+        let Some(v) = self.link.remote_view() else { return false };
+        if let Some(a) = action(&v) {
+            self.link.remote(a, None);
+        }
+        true
+    }
+
+    pub async fn apply_link(self: &std::sync::Arc<Self>, cmd: LinkCommand) {
+        match cmd {
+            LinkCommand::Remote(action) => match action {
+                RemoteAction::Play => {
+                    if !self.is_playing.load(Ordering::Relaxed) {
+                        let _ = self.player.play();
+                    }
+                }
+                RemoteAction::Pause => {
+                    let _ = self.player.pause();
+                }
+                RemoteAction::Next => self.next_in_queue().await,
+                RemoteAction::Previous => self.prev_in_queue().await,
+                RemoteAction::Seek { position_ms } => {
+                    let _ = self.user_seek(position_ms.max(0) as f64 / 1000.0).await;
+                }
+                RemoteAction::SetVolume { volume } => {
+                    let v = (volume.clamp(0.0, 1.0) * 100.0).round() as i64;
+                    crate::hotkeys::change_volume(self, &self.app, |_| v);
+                }
+                RemoteAction::PlayTrack { track } => {
+                    if crate::listentogether::shareable(&track) {
+                        self.play_song(track_to_song(&track)).await;
+                    }
+                }
+                RemoteAction::PlayTracks { tracks, start, .. } => {
+                    let items: Vec<SongItem> = tracks
+                        .iter()
+                        .filter(|t| crate::listentogether::shareable(t))
+                        .map(track_to_song)
+                        .collect();
+                    if let Some(first) = items.get(start.unwrap_or(0)).cloned().or_else(|| items.first().cloned()) {
+                        self.play_song(first).await;
+                    }
+                }
+                RemoteAction::PlayIndex { index, .. } => {
+                    self.play_index(index).await;
+                }
+                RemoteAction::Remove { index, .. } => {
+                    self.remove_from_queue(index).await;
+                }
+                RemoteAction::Move { from, to } => {
+                    self.move_in_queue(from, to).await;
+                }
+                RemoteAction::PlayNext { tracks, from } => {
+                    let items: Vec<SongItem> = tracks
+                        .iter()
+                        .filter(|t| crate::listentogether::shareable(t))
+                        .map(track_to_song)
+                        .collect();
+                    self.play_next(items, from).await;
+                }
+                RemoteAction::AddToQueue { tracks, from } => {
+                    let items: Vec<SongItem> = tracks
+                        .iter()
+                        .filter(|t| crate::listentogether::shareable(t))
+                        .map(track_to_song)
+                        .collect();
+                    self.add_to_queue(items, from, None).await;
+                }
+                RemoteAction::ClearQueued => {
+                    self.clear_queued().await;
+                }
+                RemoteAction::SetShuffle { on } => {
+                    let cur_on = self.queue.lock().await.shuffle_orig.is_some();
+                    if cur_on != on {
+                        self.toggle_shuffle().await;
+                    }
+                }
+                RemoteAction::SetRepeat { mode } => {
+                    if let Ok(mode) = serde_json::from_value::<RepeatMode>(serde_json::Value::String(mode)) {
+                        self.set_repeat(mode).await;
+                    }
+                }
+                RemoteAction::SetAutoplay { on } => {
+                    self.db.set_setting("autoplay", if on { "true" } else { "false" });
+                }
+                RemoteAction::TakeOver => {}
+            },
+            LinkCommand::TakeOver => self.link_continue_here().await,
+            LinkCommand::Changed => self.link_remote_refresh().await,
+            LinkCommand::HostLost => {
+                if self.is_playing.load(Ordering::Relaxed) {
+                    let _ = self.player.pause();
+                }
+            }
+            LinkCommand::Republish => {
+                if self.is_playing.load(Ordering::Relaxed) {
+                    let pos_ms = (self.current_position() * 1000.0) as i64;
+                    if let Some(p) = self.current_change_track(pos_ms, true).await {
+                        self.link.publish(p);
+                        self.link_publish_volume();
+                        self.link_publish_status().await;
+                    }
+                }
+            }
+        }
+    }
+
+    pub async fn link_remote_refresh(self: &std::sync::Arc<Self>) {
+        if self.lt.in_room().await {
+            self.showing_remote.store(false, Ordering::Relaxed);
+            return;
+        }
+        let view = self.link.remote_view();
+        let was_remote = self.showing_remote.swap(view.is_some(), Ordering::Relaxed);
+        let Some(v) = view else {
+            if was_remote {
+                let snap = self.playback_snapshot().await;
+                let paused = snap["paused"].as_bool().unwrap_or(true);
+                let _ = self.app.emit("now-playing", &snap["now"]);
+                let _ = self.app.emit("playback-state", if paused { "paused" } else { "playing" });
+                let _ = self.app.emit("position", serde_json::json!({ "position": snap["position"] }));
+                let _ = self.app.emit("duration", serde_json::json!({ "duration": snap["duration"] }));
+                self.last_queue_fingerprint.store(0, Ordering::Relaxed);
+                self.emit_queue().await;
+            }
+            return;
+        };
+        let song = track_to_song(&v.track);
+        let _ = self.app.emit("now-playing", &song);
+        let _ = self.app.emit("playback-state", if v.playing { "playing" } else { "paused" });
+        let _ = self.app.emit("position", serde_json::json!({ "position": v.position_ms as f64 / 1000.0 }));
+        let _ = self.app.emit("duration", serde_json::json!({ "duration": v.track.duration_ms as f64 / 1000.0 }));
+    }
+
+    pub async fn link_play_on(self: &std::sync::Arc<Self>, device_id: String) {
+        if device_id.is_empty() {
+            self.link_continue_here().await;
+        } else if self.link.player_id().as_deref() == Some(device_id.as_str()) {
+            self.link.remote(RemoteAction::Play, None);
+        } else {
+            self.link.remote(RemoteAction::TakeOver, Some(device_id));
+        }
+    }
+
+    pub async fn link_continue_here(self: &std::sync::Arc<Self>) {
+        if self.lt.is_guest().await {
+            self.emit_guest_hint();
+            return;
+        }
+        let Some((track, upcoming, position_ms)) = self.link.handoff() else { return };
+        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        {
+            let mut q = self.queue.lock().await;
+            q.items = std::iter::once(&track).chain(&upcoming).map(track_to_song).collect();
+            q.current = 0;
+            q.played_from = 0;
+            q.lookahead_loaded = None;
+            q.radio_seed = None;
+            q.source_name = None;
+            q.radio = false;
+            q.hydrating = None;
+            q.shuffle_orig = None;
+        }
+        *self.pending_seek.lock().unwrap() = Some((track.id.clone(), position_ms as f64 / 1000.0));
+        if self.start_current(gen).await {
+            self.prime_lookahead(gen).await;
+        }
     }
 
     /// User seek from the UI. Blocked when guest controls are off; broadcast when permitted.
     pub async fn user_seek(&self, position: f64) -> Result<(), String> {
+        if self.link_route(|_| Some(RemoteAction::Seek { position_ms: (position.max(0.0) * 1000.0) as i64 })) {
+            return Ok(());
+        }
         if self.lt.is_playback_locked().await {
             return Ok(());
         }
@@ -3897,15 +4116,9 @@ impl AppState {
                 .broadcast_playback(Playback::at(PlaybackKind::Seek, (position * 1000.0) as i64))
                 .await;
         }
-        self.broadcast_remote_action(crate::remotesync::RemotePlaybackAction {
-            kind: "seek".to_string(),
-            playing: self.is_playing(),
-            position_ms: (position * 1000.0) as i64,
-            track: None,
-            queue: None,
-            volume: 0.0,
-        });
-        self.broadcast_remote_state().await;
+        if !self.lt.in_room().await {
+            self.link_publish(Playback::at(PlaybackKind::Seek, (position * 1000.0) as i64)).await;
+        }
         Ok(())
     }
 
@@ -3959,7 +4172,9 @@ impl AppState {
         // actually near.
         self.extend_queue_radio(gen).await;
         self.lt_broadcast_queue().await;
-        self.broadcast_remote_state().await;
+        if !self.lt.in_room().await {
+            self.link_publish_status().await;
+        }
     }
 
     /// Set the repeat mode. Repeat-one is enforced by mpv's `loop-file` (seamless, no end-file
@@ -3998,7 +4213,9 @@ impl AppState {
         self.persist_queue().await;
         // Repeat-all newly on while playing the last track: the wrap target needs priming.
         self.prime_lookahead(self.generation.load(Ordering::SeqCst)).await;
-        self.broadcast_remote_state().await;
+        if !self.lt.in_room().await {
+            self.link_publish_status().await;
+        }
     }
 
     /// "Play next" from a ⋯ menu: the tracks land at the "up next" boundary — right after the

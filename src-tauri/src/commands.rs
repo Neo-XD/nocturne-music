@@ -10,7 +10,7 @@ use innertube::{
     AlbumPage, ArtistPage, BrowseItem, CommentItem, CommentRepliesResult, CommentsPage, HomePage,
     PlaylistContinuation, PlaylistPage, PlaylistSort, Rating, SearchResults, SongItem,
 };
-use tauri::{Emitter, Manager, State};
+use tauri::{Emitter, State};
 
 use crate::state::{AppState, ON_REPEAT_ID, ON_REPEAT_LIMIT, ON_REPEAT_WINDOW_SECS};
 
@@ -191,17 +191,6 @@ pub async fn set_volume(state: St<'_>, volume: i64) -> Result<(), String> {
     if state.spotify_connect.is_active() {
         let _ = spotify_set_volume_impl(&state, volume.clamp(0, 100) as u8).await;
     }
-    if let Some(rs) = state.app.try_state::<Arc<crate::remotesync::RemoteSyncController>>() {
-        rs.broadcast_action(crate::remotesync::RemotePlaybackAction {
-            kind: "set_volume".to_string(),
-            position_ms: 0,
-            track: None,
-            queue: None,
-            playing: state.is_playing(),
-            volume: volume as f64 / 100.0,
-        });
-        state.broadcast_remote_state().await;
-    }
     Ok(())
 }
 
@@ -312,9 +301,6 @@ const UI_SETTINGS: &[&str] = &[
     "custom_keybindings",
     "filter_explicit",
     "animated_artwork",
-    "remote_sync_enabled",
-    "remote_sync_port",
-    "remote_sync_pin",
     "hardware_acceleration",
     "audio_device",
     "crossfade_seconds",
@@ -467,106 +453,7 @@ pub async fn set_setting(
         };
         res.map_err(|e| format!("autostart: {e}"))?;
     }
-    if key == "remote_sync_enabled" || key == "remote_sync_port" || key == "remote_sync_pin" {
-        use tauri::Manager;
-        if let Some(rs) = app.try_state::<std::sync::Arc<crate::remotesync::RemoteSyncController>>()
-        {
-            let enabled = state.db.get_setting("remote_sync_enabled").as_deref() != Some("false");
-            let port = state
-                .db
-                .get_setting("remote_sync_port")
-                .and_then(|p| p.parse::<u16>().ok())
-                .unwrap_or(8080);
-            let rs = rs.inner().clone();
-            rs.set_pairing_pin(crate::remotesync::ensure_pairing_pin(&state.db)).await;
-            // A PIN edit takes effect on the next handshake; restarting here would drop a paired phone to change a value it already sent.
-            if key != "remote_sync_pin" {
-                if enabled {
-                    let _ = rs.start(port).await;
-                } else {
-                    rs.stop().await;
-                }
-            }
-        }
-    }
     Ok(())
-}
-
-#[tauri::command]
-pub async fn regenerate_remote_sync_pin(
-    app: tauri::AppHandle,
-    state: St<'_>,
-) -> Result<String, String> {
-    use tauri::Manager;
-    // Minted here rather than in the webview, so the pairing PIN always comes from a CSPRNG.
-    let pin = format!("{:06}", rand::random::<u32>() % 1_000_000);
-    state.db.set_setting("remote_sync_pin", &pin);
-    if let Some(rs) = app.try_state::<std::sync::Arc<crate::remotesync::RemoteSyncController>>() {
-        rs.inner().clone().set_pairing_pin(pin.clone()).await;
-    }
-    Ok(pin)
-}
-
-#[tauri::command]
-pub async fn get_remote_sync_status(
-    app: tauri::AppHandle,
-) -> Result<crate::remotesync::RemoteSyncInfo, String> {
-    use tauri::Manager;
-    if let Some(rs) = app.try_state::<std::sync::Arc<crate::remotesync::RemoteSyncController>>() {
-        Ok(rs.get_info().await)
-    } else {
-        Err("Remote sync controller unavailable".into())
-    }
-}
-
-#[tauri::command]
-pub async fn get_remote_sync_paired_devices(
-    app: tauri::AppHandle,
-) -> Result<Vec<crate::remotesync::PairedDevice>, String> {
-    use tauri::Manager;
-    if let Some(rs) = app.try_state::<std::sync::Arc<crate::remotesync::RemoteSyncController>>() {
-        Ok(rs.get_paired_devices().await)
-    } else {
-        Err("Remote sync controller unavailable".into())
-    }
-}
-
-#[tauri::command]
-pub async fn rename_remote_sync_device(
-    app: tauri::AppHandle,
-    id: String,
-    name: String,
-) -> Result<(), String> {
-    use tauri::Manager;
-    if let Some(rs) = app.try_state::<std::sync::Arc<crate::remotesync::RemoteSyncController>>() {
-        rs.rename_device(&id, &name).await
-    } else {
-        Err("Remote sync controller unavailable".into())
-    }
-}
-
-#[tauri::command]
-pub async fn set_remote_sync_device_favorite(
-    app: tauri::AppHandle,
-    id: String,
-    is_favorite: bool,
-) -> Result<(), String> {
-    use tauri::Manager;
-    if let Some(rs) = app.try_state::<std::sync::Arc<crate::remotesync::RemoteSyncController>>() {
-        rs.set_device_favorite(&id, is_favorite).await
-    } else {
-        Err("Remote sync controller unavailable".into())
-    }
-}
-
-#[tauri::command]
-pub async fn remove_remote_sync_device(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    use tauri::Manager;
-    if let Some(rs) = app.try_state::<std::sync::Arc<crate::remotesync::RemoteSyncController>>() {
-        rs.remove_device(&id).await
-    } else {
-        Err("Remote sync controller unavailable".into())
-    }
 }
 
 /// The streamable client keys the orchestrator tries, for the "disabled clients" setting. Names
@@ -1737,6 +1624,51 @@ async fn scan_local(state: &Arc<AppState>) -> Result<crate::local::LocalLibrary,
     Ok(lib)
 }
 
+// --- Device link (crate::devicelink) -------------------------------------------------------
+
+#[tauri::command]
+pub async fn link_state(state: St<'_>) -> Result<serde_json::Value, String> {
+    Ok(state.link.snapshot())
+}
+
+/// "Link a phone" / "New code": make the link if there is none and ask the server for a code.
+#[tauri::command]
+pub async fn link_start_pairing(state: St<'_>) -> Result<(), String> {
+    state.link.start_pairing();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn link_cancel_pairing(state: St<'_>) -> Result<(), String> {
+    state.link.cancel_pairing();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn link_unlink(state: St<'_>, device_id: String) -> Result<(), String> {
+    state.link.unlink(&device_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn link_forget(state: St<'_>) -> Result<(), String> {
+    state.link.forget();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn link_continue_here(state: St<'_>) -> Result<(), String> {
+    state.inner().clone().link_continue_here().await;
+    Ok(())
+}
+
+/// The device picker: play on a linked device, or on this desktop when `device_id` is empty.
+#[tauri::command]
+pub async fn link_play_on(state: St<'_>, device_id: String) -> Result<(), String> {
+    state.inner().clone().link_play_on(device_id).await;
+    Ok(())
+}
+
 // --- Listen Together (context/19) ----------------------------------------------------------
 
 /// Current client-side LT state (status, role, room, participants, pending joins, suggestions).
@@ -1805,7 +1737,8 @@ pub async fn lt_transfer_host(state: St<'_>, user_id: String) -> Result<(), Stri
 
 #[tauri::command]
 pub async fn lt_set_guest_controls(state: St<'_>, enabled: bool) -> Result<(), String> {
-    state.lt.set_guest_controls(enabled).await;
+    state.db.set_setting("lt_allow_guests", if enabled { "true" } else { "false" });
+    state.lt.set_allow_guests(enabled).await;
     Ok(())
 }
 
@@ -4758,19 +4691,6 @@ pub async fn spotify_play_pause_impl(state: &AppState, play: bool) -> Result<(),
         state.media_set_playing(play);
         crate::tray::set_playing(&state.app, play);
         let _ = state.app.emit("playback-state", if play { "playing" } else { "paused" });
-        if let Some(rs) = state.app.try_state::<Arc<crate::remotesync::RemoteSyncController>>() {
-            rs.broadcast_action(crate::remotesync::RemotePlaybackAction {
-                kind: if play { "play".to_string() } else { "pause".to_string() },
-                playing: play,
-                position_ms: 0,
-                track: None,
-                queue: None,
-                volume: 0.0,
-            });
-            let snapshot = state.playback_snapshot().await;
-            let st = crate::remotesync::room_state_from_snapshot(&snapshot);
-            rs.broadcast_state(st);
-        }
         Ok(())
     } else {
         Err(format!("Spotify control error: status {}", res.status()))
@@ -4806,16 +4726,6 @@ pub async fn spotify_next_track_impl(state: &AppState) -> Result<(), String> {
     }
 
     if res.status().is_success() || res.status() == reqwest::StatusCode::NO_CONTENT {
-        if let Some(rs) = state.app.try_state::<Arc<crate::remotesync::RemoteSyncController>>() {
-            rs.broadcast_action(crate::remotesync::RemotePlaybackAction {
-                kind: "next".to_string(),
-                playing: true,
-                position_ms: 0,
-                track: None,
-                queue: None,
-                volume: 0.0,
-            });
-        }
         Ok(())
     } else {
         Err(format!("Spotify next error: status {}", res.status()))
@@ -4851,16 +4761,6 @@ pub async fn spotify_previous_track_impl(state: &AppState) -> Result<(), String>
     }
 
     if res.status().is_success() || res.status() == reqwest::StatusCode::NO_CONTENT {
-        if let Some(rs) = state.app.try_state::<Arc<crate::remotesync::RemoteSyncController>>() {
-            rs.broadcast_action(crate::remotesync::RemotePlaybackAction {
-                kind: "previous".to_string(),
-                playing: true,
-                position_ms: 0,
-                track: None,
-                queue: None,
-                volume: 0.0,
-            });
-        }
         Ok(())
     } else {
         Err(format!("Spotify previous error: status {}", res.status()))
@@ -4899,19 +4799,6 @@ pub async fn spotify_seek_impl(state: &AppState, position_ms: u64) -> Result<(),
         let _ = state
             .app
             .emit("position", serde_json::json!({ "position": position_ms as f64 / 1000.0 }));
-        if let Some(rs) = state.app.try_state::<Arc<crate::remotesync::RemoteSyncController>>() {
-            rs.broadcast_action(crate::remotesync::RemotePlaybackAction {
-                kind: "seek".to_string(),
-                playing: true,
-                position_ms: position_ms as i64,
-                track: None,
-                queue: None,
-                volume: 0.0,
-            });
-            let snapshot = state.playback_snapshot().await;
-            let st = crate::remotesync::room_state_from_snapshot(&snapshot);
-            rs.broadcast_state(st);
-        }
         Ok(())
     } else {
         Err(format!("Spotify seek error: status {}", res.status()))

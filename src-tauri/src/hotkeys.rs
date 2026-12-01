@@ -261,7 +261,7 @@ pub fn execute_action(app: &AppHandle, action: HotkeyAction) {
 
 /// Read, change, set, persist and echo the volume, the same as a slider commit. Serialized: each
 /// press is its own task, so a held key would otherwise lose steps and two mutes could both mute.
-fn change_volume(state: &AppState, app: &AppHandle, f: impl FnOnce(i64) -> i64) {
+pub(crate) fn change_volume(state: &AppState, app: &AppHandle, f: impl FnOnce(i64) -> i64) {
     static LOCK: Mutex<()> = Mutex::new(());
     let _guard = LOCK.lock().unwrap();
     let current_vol = crate::state::saved_volume(&state.db);
@@ -278,16 +278,6 @@ fn change_volume(state: &AppState, app: &AppHandle, f: impl FnOnce(i64) -> i64) 
                 if let Some(st) = app_clone.try_state::<Arc<AppState>>() {
                     let _ = crate::commands::spotify_set_volume_impl(&st, volume as u8).await;
                 }
-            });
-        }
-        if let Some(rs) = app.try_state::<Arc<crate::remotesync::RemoteSyncController>>() {
-            rs.broadcast_action(crate::remotesync::RemotePlaybackAction {
-                kind: "set_volume".to_string(),
-                position_ms: 0,
-                track: None,
-                queue: None,
-                playing: state.is_playing(),
-                volume: volume as f64 / 100.0,
             });
         }
     }

@@ -4090,11 +4090,8 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 name = "listen-protocol"
 version = "1.0.0-beta.3"
 dependencies = [
- "futures-util",
  "serde",
  "serde_json",
- "sha2",
- "tokio",
 ]
 
 [[package]]

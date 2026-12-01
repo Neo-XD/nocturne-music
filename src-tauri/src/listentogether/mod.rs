@@ -99,7 +99,7 @@ impl Status {
 /// bare room code, so nobody has to see (or retype) somebody else's hostname to listen together.
 /// An empty `server_url` means "this one", resolved at connect time in [`LtSession::run`], so
 /// clearing the field is how a self-hoster comes back to the default.
-pub(crate) const DEFAULT_SERVER: &str = "wss://sync.limusic.app/ws";
+pub(crate) const DEFAULT_SERVER: &str = "wss://nocturne-relay.onrender.com/ws";
 
 /// The previous default, a Tailscale Funnel address some ISP filters reset (#627). Builds that
 /// pre-filled the server field saved it into the setting and minted it into invites, so it still
@@ -351,6 +351,16 @@ impl LtSession {
 
     pub async fn is_host(&self) -> bool {
         self.inner.lock().await.role == Role::Host
+    }
+
+    pub async fn is_playback_locked(&self) -> bool {
+        let inner = self.inner.lock().await;
+        inner.role == Role::Guest && !inner.guest_control
+    }
+
+    pub async fn can_control_playback(&self) -> bool {
+        let inner = self.inner.lock().await;
+        inner.role == Role::Host || (inner.role == Role::Guest && inner.guest_control)
     }
 
     /// Our own display name in the room (None outside one) — stamps the host's queue adds.

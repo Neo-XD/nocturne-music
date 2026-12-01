@@ -8,6 +8,7 @@ pub mod cache;
 mod cipher;
 mod commands;
 mod db;
+mod devicelink;
 mod discord;
 pub mod download;
 pub mod hotkeys;
@@ -22,7 +23,6 @@ pub mod notify;
 mod orchestrator;
 mod potoken;
 pub mod recognition;
-pub mod remotesync;
 mod session;
 mod spotify_connect;
 mod state;
@@ -345,11 +345,14 @@ pub fn run() {
 
             // Listen Together session (context/19). Server URL is a DB setting so "home PC → VPS" is
             // config, not a rebuild. The sync channel feeds the guest-playback bridge below.
-            let lt_url = db
-                .get_setting("lt_server_url")
-                .filter(|u| !u.is_empty() && u != "wss://fedora-1.tail9c4985.ts.net/ws")
-                .unwrap_or_else(|| "wss://nocturne-relay.onrender.com/ws".into());
-            let (lt, lt_sync_rx) = listentogether::LtSession::new(handle.clone(), lt_url);
+            let lt_url = listentogether::stored_url(
+                db.get_setting("lt_server_url").unwrap_or_default(),
+            );
+            let lt_auto_admit = db.get_setting("lt_auto_admit").as_deref() == Some("true");
+            let lt_allow_guests = db.get_setting("lt_allow_guests").as_deref() == Some("true");
+            let (lt, lt_sync_rx) =
+                listentogether::LtSession::new(handle.clone(), lt_url, lt_auto_admit, lt_allow_guests);
+            let (link, link_rx) = devicelink::LinkSession::new(handle.clone(), db.clone());
 
             let app_state = Arc::new(AppState::new(
                 it,
@@ -359,6 +362,7 @@ pub fn run() {
                 handle.clone(),
                 orchestrator.clone(),
                 lt,
+                link,
                 cache_dir.clone(),
                 media,
                 discord,
@@ -371,33 +375,6 @@ pub fn run() {
             );
             autopause::spawn(app_state.clone());
             spawn_heap_trimmer(app_state.db.clone());
-
-            // Remote Device Playback Sync (Direct IP / Tailscale with PIN)
-            let remote_sync = Arc::new(remotesync::RemoteSyncController::new());
-            {
-                let rs = remote_sync.clone();
-                let st = app_state.clone();
-                tauri::async_runtime::spawn(async move {
-                    rs.set_app_state(st).await;
-                });
-            }
-            app.manage(remote_sync.clone());
-
-            {
-                let db_sync = app_state.db.clone();
-                let rs_ctrl = remote_sync.clone();
-                tauri::async_runtime::spawn(async move {
-                    // Set before the enabled check so settings can show the PIN the server will accept while it is stopped.
-                    rs_ctrl.set_pairing_pin(crate::remotesync::ensure_pairing_pin(&db_sync)).await;
-                    if db_sync.get_setting("remote_sync_enabled").as_deref() != Some("false") {
-                        let port = db_sync
-                            .get_setting("remote_sync_port")
-                            .and_then(|p| p.parse::<u16>().ok())
-                            .unwrap_or(8080);
-                        let _ = rs_ctrl.start(port).await;
-                    }
-                });
-            }
 
             // The player view's <video> pulls its bytes from Rust over loopback, so the webview
             // never sees a googlevideo URL (context/11). videoproxy.rs explains why a socket and
@@ -439,6 +416,18 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move {
                     while let Some(cmd) = rx.recv().await {
                         st.apply_sync(cmd).await;
+                    }
+                });
+            }
+
+            // Bridge: apply what the device link asks of the player (remote controls, pause on a
+            // takeover by another device).
+            {
+                let st = app_state.clone();
+                let mut rx = link_rx;
+                tauri::async_runtime::spawn(async move {
+                    while let Some(cmd) = rx.recv().await {
+                        st.apply_link(cmd).await;
                     }
                 });
             }
@@ -600,12 +589,13 @@ pub fn run() {
             commands::get_stream_clients,
             commands::get_client_latencies,
             commands::benchmark_stream_clients,
-            commands::get_remote_sync_status,
-            commands::get_remote_sync_paired_devices,
-            commands::rename_remote_sync_device,
-            commands::set_remote_sync_device_favorite,
-            commands::remove_remote_sync_device,
-            commands::regenerate_remote_sync_pin,
+            commands::link_state,
+            commands::link_start_pairing,
+            commands::link_cancel_pairing,
+            commands::link_unlink,
+            commands::link_forget,
+            commands::link_continue_here,
+            commands::link_play_on,
             commands::clear_caches,
             commands::get_account,
             commands::get_account_identities,
@@ -882,13 +872,6 @@ fn spawn_event_pump(
                 PlayerEvent::Duration(d) => {
                     let _ = app.emit("duration", serde_json::json!({ "duration": d }));
                     state.on_duration(d).await;
-                    if let Some(rs) = app.try_state::<Arc<remotesync::RemoteSyncController>>() {
-                        if rs.has_connected_clients() {
-                            let snapshot = state.playback_snapshot().await;
-                            let st = remotesync::room_state_from_snapshot(&snapshot);
-                            rs.broadcast_state(st);
-                        }
-                    }
                 }
                 PlayerEvent::Playing(playing) => {
                     let _ = app.emit("playback-state", if playing { "playing" } else { "paused" });
@@ -904,26 +887,6 @@ fn spawn_event_pump(
                     // MPRIS uses, so tray state can't drift from media-key state.
                     tray::set_playing(&app, playing);
                     state.lt_on_play_state(playing).await; // Listen Together host → broadcast
-
-                    if let Some(rs) = app.try_state::<Arc<remotesync::RemoteSyncController>>() {
-                        if rs.has_connected_clients() {
-                            rs.broadcast_action(remotesync::RemotePlaybackAction {
-                                kind: if playing {
-                                    "play".to_string()
-                                } else {
-                                    "pause".to_string()
-                                },
-                                playing,
-                                position_ms: (state.current_position() * 1000.0) as i64,
-                                track: None,
-                                queue: None,
-                                volume: 0.0,
-                            });
-                            let snapshot = state.playback_snapshot().await;
-                            let st = remotesync::room_state_from_snapshot(&snapshot);
-                            rs.broadcast_state(st);
-                        }
-                    }
                 }
                 PlayerEvent::TrackEnded => {
                     state.on_track_ended().await;

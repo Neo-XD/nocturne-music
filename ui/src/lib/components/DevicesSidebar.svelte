@@ -17,7 +17,8 @@
 	import SpotifyIcon from '$lib/components/icons/SpotifyIcon.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as api from '$lib/api';
-	import type { RemoteSyncInfo, AudioDeviceInfo, SpotifyDevice, SpotifyPlaybackState, SpotifyConnectStateEvent } from '$lib/api';
+	import type { AudioDeviceInfo, SpotifyDevice, SpotifyPlaybackState, SpotifyConnectStateEvent } from '$lib/api';
+	import { link, applyLinkState } from '$lib/link.svelte';
 	import { prefs, toast, spotify, ui, playSong } from '$lib/player.svelte';
 
 	let {
@@ -26,14 +27,12 @@
 		onClose: () => void;
 	} = $props();
 
-	let syncInfo = $state<RemoteSyncInfo | null>(null);
 	let audioInfo = $state<AudioDeviceInfo | null>(null);
 	let spotifyDevices = $state<SpotifyDevice[]>([]);
 	let spotifyPlayback = $state<SpotifyPlaybackState | null>(null);
 	let spotifyConnectActive = $state(false);
 	let spotifyConnectEvent = $state<SpotifyConnectStateEvent | null>(null);
 
-	let audioDestination = $state<'pc' | 'phone'>('pc');
 	let loadingAudio = $state(true);
 	let loadingSpotify = $state(false);
 	let pollTimer: any;
@@ -46,20 +45,12 @@
 			spotifyDevices.some((d) => d.is_active)
 	);
 
-	function setAudioDestination(dest: 'pc' | 'phone') {
-		audioDestination = dest;
-		if (dest === 'phone') {
-			toast.info('Audio playback routed to mobile device');
-		} else {
-			toast.info('Audio playback routed to this PC');
-		}
-	}
-
 	async function fetchStatus() {
 		try {
-			syncInfo = await api.getRemoteSyncStatus();
+			const s = await api.linkState();
+			applyLinkState(s);
 		} catch (e) {
-			console.error('Failed to get remote sync status', e);
+			console.error('Failed to get device link status', e);
 		}
 	}
 
@@ -468,43 +459,53 @@
 			<div>
 				<div class="mb-2 flex items-center justify-between">
 					<span class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-						Nocturne Remote Sync
+						Play Anywhere (Linked Devices)
 					</span>
-					<Button variant="ghost" size="icon-sm" onclick={fetchStatus} aria-label="Refresh mobile devices" class="h-6 w-6 cursor-pointer hover:bg-foreground/10">
+					<Button variant="ghost" size="icon-sm" onclick={fetchStatus} aria-label="Refresh linked devices" class="h-6 w-6 cursor-pointer hover:bg-foreground/10">
 						<HugeiconsIcon icon={RefreshIcon} class="h-3.5 w-3.5 text-muted-foreground" />
 					</Button>
 				</div>
 
-				{#if syncInfo && syncInfo.connected_clients.length > 0}
+				{#if link.devices.length > 0}
 					<div class="space-y-2">
-						{#each syncInfo.connected_clients as client (client.id)}
-							<div
-								class="flex items-center justify-between rounded-xl border border-border/60 bg-card/80 dark:bg-card/60 backdrop-blur-md p-3 transition-colors hover:bg-card/95 shadow-xs"
+						{#each link.devices as dev (dev.id)}
+							<button
+								type="button"
+								onclick={() => (dev.playing ? api.linkContinueHere() : api.linkPlayOn(dev.id))}
+								class="w-full flex items-center justify-between rounded-xl border border-border/60 bg-card/80 dark:bg-card/60 backdrop-blur-md p-3 transition-colors hover:bg-card/95 shadow-xs cursor-pointer text-left"
 							>
 								<div class="flex items-center gap-3">
 									<div class="flex h-8 w-8 items-center justify-center rounded-lg bg-secondary text-foreground shadow-xs">
 										<HugeiconsIcon icon={SmartPhone01Icon} class="h-4 w-4" />
 									</div>
 									<div>
-										<div class="text-xs font-semibold text-foreground">{client.name}</div>
-										<div class="text-[10px] text-muted-foreground">IP: {client.ip}</div>
+										<div class="text-xs font-semibold text-foreground">{dev.name}</div>
+										<div class="text-[10px] text-muted-foreground">
+											{dev.playing ? 'Playing • Click to continue here' : dev.online ? 'Online • Click to play here' : 'Offline'}
+										</div>
 									</div>
 								</div>
-								<span class="inline-flex items-center gap-1 rounded-full bg-primary/20 px-2 py-0.5 text-[10px] font-semibold text-primary">
-									<HugeiconsIcon icon={CheckmarkCircle02Icon} class="h-3 w-3" />
-									Connected
-								</span>
-							</div>
+								{#if dev.playing}
+									<span class="inline-flex items-center gap-1 rounded-full bg-primary/20 px-2 py-0.5 text-[10px] font-semibold text-primary">
+										<HugeiconsIcon icon={CheckmarkCircle02Icon} class="h-3 w-3" />
+										Playing
+									</span>
+								{:else if dev.online}
+									<span class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-500">
+										Online
+									</span>
+								{/if}
+							</button>
 						{/each}
 					</div>
 				{:else}
 					<div class="rounded-xl border border-dashed border-border/60 bg-muted/20 p-3 text-center text-xs text-muted-foreground">
-						No mobile devices connected via Nocturne Sync
+						No linked devices yet — link a phone in Settings → Sync
 					</div>
 				{/if}
 			</div>
 		{:else}
-			<!-- MAIN SECTION: Nocturne Sync (Output Device Picker as a LIST) -->
+			<!-- MAIN SECTION: Play Anywhere Output Device Picker -->
 			<div class="space-y-3.5">
 				<div class="flex items-center justify-between">
 					<span class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -526,25 +527,25 @@
 					<!-- This PC Device Option -->
 					<button
 						type="button"
-						onclick={() => setAudioDestination('pc')}
-						class="w-full flex items-center justify-between rounded-xl border p-3 text-left transition-all cursor-pointer {audioDestination === 'pc'
+						onclick={() => api.linkContinueHere()}
+						class="w-full flex items-center justify-between rounded-xl border p-3 text-left transition-all cursor-pointer {!link.remote
 							? 'border-primary/50 bg-primary/10 dark:bg-primary/15 shadow-xs ring-1 ring-primary/20'
 							: 'border-border/60 bg-card/60 dark:bg-card/40 hover:bg-card/90 hover:border-border'}"
 					>
 						<div class="flex items-center gap-3 min-w-0 pr-2">
-							<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg {audioDestination === 'pc' ? 'bg-primary text-primary-foreground' : 'bg-muted/80 text-foreground'}">
+							<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg {!link.remote ? 'bg-primary text-primary-foreground' : 'bg-muted/80 text-foreground'}">
 								<SpeakerIcon class="h-4.5 w-4.5" />
 							</div>
 							<div class="min-w-0 flex-1">
 								<div class="text-xs font-semibold text-foreground truncate">
-									{syncInfo?.device_name || 'This PC'}
+									{link.selfName || 'This PC'}
 								</div>
 								<div class="text-[10px] text-muted-foreground truncate">
 									Local playback engine & speakers
 								</div>
 							</div>
 						</div>
-						{#if audioDestination === 'pc'}
+						{#if !link.remote}
 							<span class="inline-flex items-center gap-1 rounded-full bg-primary/20 px-2 py-0.5 text-[10px] font-semibold text-primary shrink-0">
 								<HugeiconsIcon icon={CheckmarkCircle02Icon} class="h-3 w-3" />
 								Active
@@ -552,37 +553,38 @@
 						{/if}
 					</button>
 
-					<!-- Connected Mobile Devices -->
-					{#if syncInfo && syncInfo.connected_clients.length > 0}
-						{#each syncInfo.connected_clients as client (client.id)}
+					<!-- Linked Devices -->
+					{#if link.devices.length > 0}
+						{#each link.devices as dev (dev.id)}
 							<button
 								type="button"
-								onclick={() => setAudioDestination('phone')}
-								class="w-full flex items-center justify-between rounded-xl border p-3 text-left transition-all cursor-pointer {audioDestination === 'phone'
+								disabled={!dev.online && !dev.playing}
+								onclick={() => (dev.playing ? api.linkContinueHere() : api.linkPlayOn(dev.id))}
+								class="w-full flex items-center justify-between rounded-xl border p-3 text-left transition-all cursor-pointer disabled:opacity-50 {dev.playing
 									? 'border-primary/50 bg-primary/10 dark:bg-primary/15 shadow-xs ring-1 ring-primary/20'
 									: 'border-border/60 bg-card/60 dark:bg-card/40 hover:bg-card/90 hover:border-border'}"
 							>
 								<div class="flex items-center gap-3 min-w-0 pr-2">
-									<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg {audioDestination === 'phone' ? 'bg-primary text-primary-foreground' : 'bg-muted/80 text-foreground'}">
+									<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg {dev.playing ? 'bg-primary text-primary-foreground' : 'bg-muted/80 text-foreground'}">
 										<HugeiconsIcon icon={SmartPhone01Icon} class="h-4.5 w-4.5" />
 									</div>
 									<div class="min-w-0 flex-1">
 										<div class="text-xs font-semibold text-foreground truncate">
-											{client.name}
+											{dev.name}
 										</div>
 										<div class="text-[10px] text-muted-foreground truncate">
-											Connected mobile • {client.ip}
+											{dev.playing ? 'Playing • Tap to continue on PC' : dev.online ? 'Play Anywhere • Online' : 'Offline'}
 										</div>
 									</div>
 								</div>
-								{#if audioDestination === 'phone'}
+								{#if dev.playing}
 									<span class="inline-flex items-center gap-1 rounded-full bg-primary/20 px-2 py-0.5 text-[10px] font-semibold text-primary shrink-0">
 										<HugeiconsIcon icon={CheckmarkCircle02Icon} class="h-3 w-3" />
 										Active
 									</span>
-								{:else}
+								{:else if dev.online}
 									<span class="text-[10px] font-medium text-muted-foreground shrink-0">
-										Tap to route
+										Play here
 									</span>
 								{/if}
 							</button>
@@ -592,7 +594,7 @@
 							<div class="mx-auto mb-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-muted text-muted-foreground">
 								<HugeiconsIcon icon={SmartPhone01Icon} class="h-3.5 w-3.5" />
 							</div>
-							<div class="text-xs font-medium text-foreground">No mobile device connected</div>
+							<div class="text-xs font-medium text-foreground">No linked devices yet</div>
 							<div class="mt-0.5 text-[10px] text-muted-foreground">
 								Open Nocturne on your phone to connect over Wi-Fi
 							</div>
