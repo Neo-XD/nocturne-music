@@ -146,6 +146,57 @@
 		{ id: 'about', label: 'About', hint: 'Version, updates and what changed.', icon: InformationCircleIcon }
 	];
 
+	interface SettingSearchEntry {
+		tab: TabId;
+		title: string;
+		keywords: string;
+	}
+
+	const SETTINGS_INDEX: SettingSearchEntry[] = [
+		{ tab: 'general', title: 'Language & Region', keywords: 'locale translation country' },
+		{ tab: 'general', title: 'Launch on startup', keywords: 'autostart boot login windows' },
+		{ tab: 'general', title: 'Close to system tray', keywords: 'minimize background hide' },
+		{ tab: 'general', title: 'Update banner', keywords: 'updater notifications releases' },
+		{ tab: 'general', title: 'Desktop notifications', keywords: 'track change alerts toast' },
+		{ tab: 'themes', title: 'Theme & Accent Color', keywords: 'dark light glassy custom colors' },
+		{ tab: 'themes', title: 'App Layout', keywords: 'nocturne apple music floating sidebar' },
+		{ tab: 'themes', title: 'Fullscreen Player Layout', keywords: 'spotify nocturne fullscreen' },
+		{ tab: 'themes', title: 'Fonts & Typography', keywords: 'heading body lyrics font' },
+		{ tab: 'themes', title: 'Animated Album Art', keywords: 'canvas cover motion' },
+		{ tab: 'themes', title: 'Waveform Seekbar', keywords: 'progress bar scrubber' },
+		{ tab: 'playback', title: 'Audio Quality', keywords: 'high low lossless flac opus bitrate' },
+		{ tab: 'playback', title: 'Crossfade & Automix', keywords: 'gapless transition fade' },
+		{ tab: 'playback', title: 'Audio Normalization', keywords: 'loudness replaygain volume' },
+		{ tab: 'playback', title: 'Equalizer (EQ)', keywords: 'bass treble bands preamp' },
+		{ tab: 'playback', title: 'Auto-pause when other apps play audio', keywords: 'external media ducking' },
+		{ tab: 'playback', title: 'Resume playback on startup', keywords: 'remember position restore' },
+		{ tab: 'playback', title: 'Music Videos', keywords: 'video stream mv toggle' },
+		{ tab: 'playback', title: 'Filter Explicit Tracks', keywords: 'clean censor' },
+		{ tab: 'playback', title: 'Stream Clients & Priority', keywords: 'innertube android ios web' },
+		{ tab: 'addons', title: 'Streaming Addons', keywords: 'flac hi-res atmos plugins extensions' },
+		{ tab: 'discord', title: 'Discord Rich Presence', keywords: 'rpc activity status' },
+		{ tab: 'scrobbling', title: 'Last.fm & ListenBrainz Scrobbling', keywords: 'scrobble history account' },
+		{ tab: 'sync', title: 'Nocturne Sync & Device Link', keywords: 'phone remote pair listen together' },
+		{ tab: 'performance', title: 'Reduce Motion & Blur', keywords: 'gpu hardware acceleration lag fps' },
+		{ tab: 'lyrics', title: 'Lyrics Animation Style', keywords: 'am-lyrics mobile spicy og static' },
+		{ tab: 'lyrics', title: 'Lyrics Providers & Priority', keywords: 'lrclib musixmatch unison karaoke mugen' },
+		{ tab: 'lyrics', title: 'Hide Chinese Translations', keywords: 'english translation filter' },
+		{ tab: 'keybindings', title: 'Keyboard Shortcuts & Global Hotkeys', keywords: 'keys bind media controls' },
+		{ tab: 'data', title: 'Caches, Downloads & Storage', keywords: 'clear cache audio disk proxy' },
+		{ tab: 'about', title: 'Version & Check for Updates', keywords: 'changelog github release' }
+	];
+
+	let settingsSearch = $state('');
+	const settingsSearchMatches = $derived.by(() => {
+		const q = settingsSearch.trim().toLowerCase();
+		if (!q) return [];
+		const terms = q.split(/\s+/);
+		return SETTINGS_INDEX.filter((entry) => {
+			const hay = `${entry.title} ${entry.keywords} ${TABS.find((t) => t.id === entry.tab)?.label ?? ''}`.toLowerCase();
+			return terms.every((term) => hay.includes(term));
+		});
+	});
+
 	// Shared shapes for the settings rows. Kept as strings so the markup below stays readable and
 	// every group looks identical without a wrapper component per row.
 	const GROUP = 'mb-7 last:mb-1';
@@ -1614,9 +1665,49 @@
 		<div class="flex h-full min-h-0 overflow-hidden">
 			<!-- Tab rail -->
 			<nav class="settings-nav-rail flex w-60 shrink-0 flex-col border-r border-border/30 p-3.5 backdrop-blur-3xl min-h-0 overflow-y-auto">
-				<Dialog.Title class="px-3 pt-3 pb-4 font-heading text-base font-semibold text-foreground">
+				<Dialog.Title class="px-3 pt-3 pb-2 font-heading text-base font-semibold text-foreground">
 					Settings
 				</Dialog.Title>
+				<div class="px-1 pb-2.5">
+					<input
+						type="search"
+						bind:value={settingsSearch}
+						placeholder="Search settings…"
+						aria-label="Search settings"
+						onkeydown={(e) => {
+							if (e.key === 'Escape' && settingsSearch) {
+								e.stopPropagation();
+								settingsSearch = '';
+							} else if (e.key === 'Enter' && settingsSearchMatches.length > 0) {
+								tab = settingsSearchMatches[0].tab;
+								settingsSearch = '';
+							}
+						}}
+						class="w-full rounded-lg border border-border/50 bg-background/60 px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground/70 focus:border-primary/60 focus:outline-none"
+					/>
+				</div>
+				{#if settingsSearch.trim()}
+					<div class="flex flex-col gap-0.5">
+						{#if settingsSearchMatches.length === 0}
+							<p class="px-3 py-2 text-xs text-muted-foreground">No matching settings</p>
+						{:else}
+							{#each settingsSearchMatches as match (match.tab + match.title)}
+								<button
+									onclick={() => {
+										tab = match.tab;
+										settingsSearch = '';
+									}}
+									class="flex w-full cursor-pointer flex-col rounded-lg px-3 py-1.5 text-left transition-colors hover:bg-white/10"
+								>
+									<span class="truncate text-xs font-medium text-foreground">{match.title}</span>
+									<span class="truncate text-[10px] text-muted-foreground">
+										{TABS.find((t) => t.id === match.tab)?.label}
+									</span>
+								</button>
+							{/each}
+						{/if}
+					</div>
+				{:else}
 				<div class="flex flex-col gap-0.5">
 					{#each TABS as t (t.id)}
 						<button
@@ -1641,6 +1732,7 @@
 						</button>
 					{/each}
 				</div>
+				{/if}
 				{#if version}
 					<span class="mt-auto px-3 pb-1 text-[11px] text-muted-foreground">v{version}</span>
 				{/if}

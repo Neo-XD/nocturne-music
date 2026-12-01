@@ -380,6 +380,44 @@
 		}
 	});
 
+	function formatLrcTimestamp(ms: number): string {
+		const clamped = Math.max(0, Math.round(ms));
+		const mins = Math.floor(clamped / 60000);
+		const secs = Math.floor((clamped % 60000) / 1000);
+		const cs = Math.floor((clamped % 1000) / 10);
+		return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+	}
+
+	function exportLrc() {
+		if (!lyrics || !lyrics.lines.length) return;
+		const now = playback.now;
+		const header: string[] = [];
+		if (now?.title) header.push(`[ti:${now.title}]`);
+		if (now?.artists) header.push(`[ar:${now.artists}]`);
+		const body = lyrics.lines.map((line) => {
+			if (!lyrics?.synced || line.time_ms === undefined) return line.text;
+			const tag = `[${formatLrcTimestamp(line.time_ms)}]`;
+			if (line.words && line.words.length > 0) {
+				const enhanced = line.words
+					.map((w) => `<${formatLrcTimestamp(w.start_ms)}>${w.text}`)
+					.join('');
+				return `${tag}${enhanced}`;
+			}
+			return `${tag}${line.text}`;
+		});
+		const content = [...header, ...body].join('\n');
+		const base = `${now?.artists ? `${now.artists} - ` : ''}${now?.title || 'lyrics'}`
+			.replace(/[<>:"/\\|?*]+/g, '_')
+			.slice(0, 120);
+		const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+		const url = URL.createObjectURL(blob);
+		const a = document.createElement('a');
+		a.href = url;
+		a.download = `${base}.lrc`;
+		a.click();
+		URL.revokeObjectURL(url);
+	}
+
 	function seekTo(line: api.LyricLine) {
 		if (line.time_ms === undefined) return;
 		const secs = line.time_ms / 1000;
@@ -702,6 +740,13 @@
 							/>
 						</svg>
 						Change source
+					</button>
+					<button
+						onclick={exportLrc}
+						class="hover:text-foreground inline-flex items-center gap-1 transition-colors px-1.5 py-0.5 rounded hover:bg-foreground/5 text-[11px]"
+						title="Export lyrics as .lrc file"
+					>
+						Export LRC
 					</button>
 				{/if}
 			</div>

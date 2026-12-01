@@ -333,13 +333,22 @@ export function initShortcuts() {
 			return;
 		}
 
-		// ← / → seek 10 s (when not focused on form controls or sliders)
-		if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+		// ← / → seek 10 s, ↑ / ↓ step volume by 5 (when not focused on form controls or sliders)
+		if (
+			e.key === 'ArrowLeft' ||
+			e.key === 'ArrowRight' ||
+			e.key === 'ArrowUp' ||
+			e.key === 'ArrowDown'
+		) {
 			if (!playback.now || typingNow || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey) return;
 			const ARROW_OWNERS =
 				'input,textarea,select,[contenteditable],[role=slider],[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=tablist],[role=radiogroup]';
 			if (e.target instanceof HTMLElement && e.target.closest(ARROW_OWNERS)) return;
-			skipBy(e.key === 'ArrowLeft' ? -10 : 10);
+			if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+				skipBy(e.key === 'ArrowLeft' ? -10 : 10);
+			} else {
+				nudgeVolume(e.key === 'ArrowUp' ? 5 : -5);
+			}
 			e.preventDefault();
 			return;
 		}
