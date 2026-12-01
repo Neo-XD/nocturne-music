@@ -932,6 +932,7 @@ impl InnerTube {
         video_id: &str,
         continuation: Option<&str>,
     ) -> Result<CommentsPage, Error> {
+        let mut as_account = true;
         let token = match continuation {
             Some(c) => c.to_owned(),
             None => {
@@ -940,12 +941,27 @@ impl InnerTube {
                 struct VideoNextBody {
                     context: Context,
                     video_id: String,
+                    is_audio_only: bool,
                 }
                 let body = VideoNextBody {
                     context: self.context_for(client),
                     video_id: video_id.to_owned(),
+                    is_audio_only: true,
                 };
-                let root_resp = self.post("next", client, &body, true).await?;
+                let root_resp = match self.post("next", client, &body, true).await {
+                    Ok(v) => v,
+                    Err(Error::SessionExpired) => {
+                        as_account = false;
+                        self.post("next", client, &body, false).await?
+                    }
+                    Err(Error::Http(e))
+                        if e.status().is_some_and(|s| s.as_u16() == 401 || s.as_u16() == 403) =>
+                    {
+                        as_account = false;
+                        self.post("next", client, &body, false).await?
+                    }
+                    Err(e) => return Err(e),
+                };
                 match comments::extract_root_comments_token(&root_resp) {
                     Some(tok) => tok,
                     None => return Ok(CommentsPage::default()),
@@ -960,7 +976,19 @@ impl InnerTube {
             continuation: String,
         }
         let body = ContinuationBody { context: self.context_for(client), continuation: token };
-        let value = self.post("next", client, &body, true).await?;
+        let value = match self.post("next", client, &body, as_account).await {
+            Ok(v) => v,
+            Err(Error::SessionExpired) if as_account => {
+                self.post("next", client, &body, false).await?
+            }
+            Err(Error::Http(e))
+                if as_account
+                    && e.status().is_some_and(|s| s.as_u16() == 401 || s.as_u16() == 403) =>
+            {
+                self.post("next", client, &body, false).await?
+            }
+            Err(e) => return Err(e),
+        };
         Ok(comments::parse_comments_page(&value))
     }
 

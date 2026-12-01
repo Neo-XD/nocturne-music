@@ -11,6 +11,8 @@ import { friendlyNetError } from './neterr';
 
 const RELEASES_URL = 'https://github.com/Neo-XD/nocturne-music/releases/latest';
 
+export const QUIET_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
 export const updateState = $state({
 	available: null as { version: string } | null, // set when a newer version is waiting
 	canInstall: true, // false on packaged Linux builds; always resolved before `available` is set
@@ -22,12 +24,22 @@ export const updateState = $state({
 let pending: Update | null = null;
 
 function isNewer(latest: string, current: string): boolean {
-	const parse = (v: string) => v.replace(/^v/, '').split('.').map((p) => parseInt(p, 10) || 0);
-	const [lMaj = 0, lMin = 0, lPatch = 0] = parse(latest);
-	const [cMaj = 0, cMin = 0, cPatch = 0] = parse(current);
-	if (lMaj !== cMaj) return lMaj > cMaj;
-	if (lMin !== cMin) return lMin > cMin;
-	return lPatch > cPatch;
+	const split = (v: string) => {
+		const clean = v.replace(/^v/, '');
+		const [core, pre] = clean.split('-', 2);
+		const nums = core.split('.').map((p) => parseInt(p, 10) || 0);
+		return { nums, pre: pre ?? '' };
+	};
+	const l = split(latest);
+	const c = split(current);
+	for (let i = 0; i < 3; i++) {
+		const ln = l.nums[i] ?? 0;
+		const cn = c.nums[i] ?? 0;
+		if (ln !== cn) return ln > cn;
+	}
+	if (!l.pre && c.pre) return true;
+	if (l.pre && !c.pre) return false;
+	return l.pre.localeCompare(c.pre, undefined, { numeric: true }) > 0;
 }
 
 async function look(): Promise<boolean> {
@@ -71,6 +83,7 @@ async function look(): Promise<boolean> {
  *  updates as the only way to find one. */
 export async function checkForUpdatesQuiet() {
 	try {
+		if (updateState.available) return;
 		if ((await getSettings()).update_banner === 'false') return;
 		await look();
 	} catch (e) {
@@ -105,13 +118,19 @@ export async function installUpdate() {
 	if (!updateState.available) return;
 	updateState.installing = true;
 	try {
-		if (pending) {
-			await pending.downloadAndInstall();
-			await relaunch();
-		} else {
+		// Re-read the manifest so an installer replaced in place after the banner appeared passes verification.
+		if (!(await look())) {
+			updateState.available = null;
+			updateState.installing = false;
+			return;
+		}
+		if (!updateState.canInstall || !pending) {
 			openDownloadPage();
 			updateState.installing = false;
+			return;
 		}
+		await pending.downloadAndInstall();
+		await relaunch();
 	} catch (e) {
 		toast.error(`Update failed: ${e}`);
 		updateState.installing = false;

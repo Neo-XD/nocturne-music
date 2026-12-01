@@ -54,7 +54,8 @@
 		updateState,
 		installUpdate,
 		openDownloadPage,
-		checkForUpdatesQuiet
+		checkForUpdatesQuiet,
+		QUIET_INTERVAL_MS
 	} from '$lib/updater.svelte';
 	import { openExternal } from '$lib/api';
 
@@ -187,10 +188,12 @@
 		const teardownWin = initWin();
 		onFullscreenExit(() => (np.fullscreenOpen = false));
 		checkForUpdatesQuiet();
+		const updateTimer = setInterval(checkForUpdatesQuiet, QUIET_INTERVAL_MS);
 		const teardownApp = initApp();
 		const teardownZoom = initZoom();
 		const teardownShortcuts = initShortcuts();
 		return () => {
+			clearInterval(updateTimer);
 			teardownApp();
 			teardownWin();
 			teardownZoom();

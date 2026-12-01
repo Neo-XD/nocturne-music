@@ -69,7 +69,22 @@ pub struct CommentRepliesResult {
 
 /// Extract the root comments continuation token from a `/next` video response.
 pub fn extract_root_comments_token(root: &Value) -> Option<String> {
-    // 1. Look for itemSectionRenderer with comments sectionIdentifier / targetId
+    // 1. WEB_REMIX Comments tab reload continuation token.
+    for tab in find_all(root, "tabRenderer") {
+        if let Some(conts) =
+            tab.pointer("/content/sectionListRenderer/continuations").and_then(Value::as_array)
+        {
+            for c in conts {
+                if let Some(tok) =
+                    c.pointer("/reloadContinuationData/continuation").and_then(Value::as_str)
+                {
+                    return Some(tok.to_owned());
+                }
+            }
+        }
+    }
+
+    // 2. WEB itemSectionRenderer with comments sectionIdentifier / targetId.
     for section in find_all(root, "itemSectionRenderer") {
         let is_comments = section
             .get("targetId")
@@ -84,7 +99,7 @@ pub fn extract_root_comments_token(root: &Value) -> Option<String> {
         }
     }
 
-    // 2. Look for engagementPanelSectionListRenderer with comments target
+    // 3. WEB engagementPanelSectionListRenderer with comments target.
     for panel in find_all(root, "engagementPanelSectionListRenderer") {
         let is_comments = panel
             .get("targetId")
@@ -99,14 +114,36 @@ pub fn extract_root_comments_token(root: &Value) -> Option<String> {
         }
     }
 
-    // 3. Fallback: look for continuationCommand whose token has comment params
-    for cmd in find_all(root, "continuationCommand") {
-        if let Some(token) = cmd.get("token").and_then(Value::as_str) {
-            return Some(token.to_owned());
-        }
-    }
-
     None
+}
+
+struct CommentEntities<'a> {
+    comments: std::collections::HashMap<String, &'a Value>,
+    toolbar_states: std::collections::HashMap<String, &'a Value>,
+    surfaces: std::collections::HashMap<String, &'a Value>,
+}
+
+impl<'a> CommentEntities<'a> {
+    fn from_root(root: &'a Value) -> Self {
+        let mut comments = std::collections::HashMap::new();
+        let mut toolbar_states = std::collections::HashMap::new();
+        let mut surfaces = std::collections::HashMap::new();
+        for mutation in find_all(root, "mutations").into_iter().flat_map(|m| m.as_array()).flatten()
+        {
+            let Some(k) = mutation.get("entityKey").and_then(Value::as_str) else {
+                continue;
+            };
+            if let Some(p) = mutation.pointer("/payload/commentEntityPayload") {
+                comments.insert(k.to_owned(), p);
+            } else if let Some(p) = mutation.pointer("/payload/engagementToolbarStateEntityPayload")
+            {
+                toolbar_states.insert(k.to_owned(), p);
+            } else if let Some(p) = mutation.pointer("/payload/commentSurfaceEntityPayload") {
+                surfaces.insert(k.to_owned(), p);
+            }
+        }
+        Self { comments, toolbar_states, surfaces }
+    }
 }
 
 /// Parse comments page from InnerTube continuation response.
@@ -140,31 +177,36 @@ pub fn parse_comments_page(root: &Value) -> CommentsPage {
         page.create_params = header.pointer(create_ptr).and_then(Value::as_str).map(str::to_owned);
     }
 
-    // Gather mutations map if ViewModel architecture is used
-    let mut mutations_map = std::collections::HashMap::new();
-    for mutation in find_all(root, "mutations").into_iter().flat_map(|m| m.as_array()).flatten() {
-        if let (Some(k), Some(p)) = (
-            mutation.get("entityKey").and_then(Value::as_str),
-            mutation.pointer("/payload/commentEntityPayload"),
-        ) {
-            mutations_map.insert(k.to_owned(), p);
-        }
-    }
+    let entities = CommentEntities::from_root(root);
 
-    // Parse comment threads
+    // Parse comment threads (both modern commentViewModel and legacy comment wrapper)
     for thread in find_all(root, "commentThreadRenderer") {
-        let comment_node = thread.get("comment");
-        if let Some(comment) = comment_node.and_then(|c| parse_single_comment(c, &mutations_map)) {
-            let mut item = comment;
-            // Replies token for this thread
-            item.replies_token = thread.get("replies").and_then(extract_continuation_token);
+        let pinned_thread = thread.get("renderingPriority").and_then(Value::as_str)
+            == Some("RENDERING_PRIORITY_PINNED_COMMENT");
+        let parsed = thread
+            .pointer("/commentViewModel/commentViewModel")
+            .and_then(|vm| parse_comment_view_model(vm, &entities, pinned_thread))
+            .or_else(|| {
+                thread
+                    .get("comment")
+                    .and_then(|c| parse_single_comment(c, &entities, pinned_thread))
+            });
+        if let Some(mut item) = parsed {
+            item.replies_token = thread
+                .pointer("/replies/commentRepliesRenderer/subThreads")
+                .and_then(Value::as_array)
+                .and_then(|subs| {
+                    subs.iter().find_map(|s| {
+                        s.get("continuationItemRenderer").and_then(extract_continuation_token)
+                    })
+                })
+                .or_else(|| thread.get("replies").and_then(extract_continuation_token));
             page.comments.push(item);
         }
     }
 
     // Next page continuation token (skip replies continuations)
     for cont in find_all(root, "continuationItemRenderer") {
-        // Ensure it's not a reply button or nested thread
         let is_reply = cont.pointer("/button/buttonRenderer/command/continuationCommand").is_some();
         if !is_reply {
             if let Some(token) = extract_continuation_token(cont) {
@@ -182,15 +224,7 @@ pub fn parse_comment_replies(root: &Value) -> CommentRepliesResult {
     let mut replies = Vec::new();
     let mut continuation = None;
 
-    let mut mutations_map = std::collections::HashMap::new();
-    for mutation in find_all(root, "mutations").into_iter().flat_map(|m| m.as_array()).flatten() {
-        if let (Some(k), Some(p)) = (
-            mutation.get("entityKey").and_then(Value::as_str),
-            mutation.pointer("/payload/commentEntityPayload"),
-        ) {
-            mutations_map.insert(k.to_owned(), p);
-        }
-    }
+    let entities = CommentEntities::from_root(root);
 
     for node in find_all(root, "commentRenderer") {
         if let Some(item) = parse_comment_renderer(node) {
@@ -200,8 +234,11 @@ pub fn parse_comment_replies(root: &Value) -> CommentRepliesResult {
 
     if replies.is_empty() {
         for node in find_all(root, "commentViewModel") {
-            if let Some(item) = parse_comment_view_model(node, &mutations_map) {
-                replies.push(item);
+            let vm = node.get("commentViewModel").unwrap_or(node);
+            if let Some(item) = parse_comment_view_model(vm, &entities, false) {
+                if !replies.iter().any(|r: &CommentItem| r.id == item.id) {
+                    replies.push(item);
+                }
             }
         }
     }
@@ -218,13 +255,14 @@ pub fn parse_comment_replies(root: &Value) -> CommentRepliesResult {
 
 fn parse_single_comment(
     node: &Value,
-    mutations: &std::collections::HashMap<String, &Value>,
+    entities: &CommentEntities<'_>,
+    pinned_thread: bool,
 ) -> Option<CommentItem> {
     if let Some(renderer) = node.get("commentRenderer") {
         return parse_comment_renderer(renderer);
     }
     if let Some(vm) = node.get("commentViewModel") {
-        return parse_comment_view_model(vm, mutations);
+        return parse_comment_view_model(vm, entities, pinned_thread);
     }
     parse_comment_renderer(node)
 }
@@ -299,15 +337,16 @@ fn parse_comment_renderer(node: &Value) -> Option<CommentItem> {
 
 fn parse_comment_view_model(
     node: &Value,
-    mutations: &std::collections::HashMap<String, &Value>,
+    entities: &CommentEntities<'_>,
+    pinned_thread: bool,
 ) -> Option<CommentItem> {
     let key = node.get("commentKey").and_then(Value::as_str);
-    let payload = key.and_then(|k| mutations.get(k).copied());
+    let payload = key.and_then(|k| entities.comments.get(k).copied());
 
-    let id = node
-        .get("commentId")
-        .or_else(|| key.map(|_| node.get("commentKey").unwrap()))
-        .and_then(Value::as_str)?
+    let id = payload
+        .and_then(|p| p.pointer("/properties/commentId").and_then(Value::as_str))
+        .or_else(|| node.get("commentId").and_then(Value::as_str))
+        .or(key)?
         .to_owned();
 
     let mut author = node
@@ -325,7 +364,7 @@ fn parse_comment_view_model(
     let mut published_time =
         node.pointer("/publishedTime/text").and_then(Value::as_str).map(str::to_owned);
 
-    let like_count =
+    let mut like_count =
         node.pointer("/toolbar/likeCountNotliked").and_then(Value::as_str).map(str::to_owned);
 
     let mut reply_count = node
@@ -336,28 +375,84 @@ fn parse_comment_view_model(
     let mut author_avatar =
         node.pointer("/author/avatarThumbnailUrl").and_then(Value::as_str).map(str::to_owned);
 
-    let author_channel_id =
+    let mut author_channel_id =
         node.pointer("/author/channelId").and_then(Value::as_str).map(str::to_owned);
+
+    let mut is_channel_owner = false;
+    let is_pinned = pinned_thread || node.get("pinnedText").is_some();
+
+    let state = node
+        .get("toolbarStateKey")
+        .and_then(Value::as_str)
+        .and_then(|k| entities.toolbar_states.get(k).copied());
+    let is_liked = state.and_then(|s| s.get("likeState")).and_then(Value::as_str)
+        == Some("TOOLBAR_LIKE_STATE_LIKED");
 
     if let Some(p) = payload {
         if let Some(props) = p.get("properties") {
             if let Some(t) = props.pointer("/content/content").and_then(Value::as_str) {
                 text = t.to_owned();
             }
-            if let Some(a) = props.get("author").and_then(Value::as_str) {
-                author = a.to_owned();
-            }
-            if let Some(pt) = props.get("publishedTimeText").and_then(Value::as_str) {
+            if let Some(pt) = props
+                .get("publishedTime")
+                .or_else(|| props.get("publishedTimeText"))
+                .and_then(Value::as_str)
+            {
                 published_time = Some(pt.to_owned());
             }
             if let Some(rc) = props.get("replyCount").and_then(Value::as_i64) {
                 reply_count = rc;
             }
         }
-        if let Some(av) = p.pointer("/author/avatarThumbnailUrl").and_then(Value::as_str) {
-            author_avatar = Some(av.to_owned());
+        if let Some(auth) = p.get("author") {
+            if let Some(a) = auth.get("displayName").and_then(Value::as_str) {
+                author = a.to_owned();
+            }
+            if let Some(av) = auth.get("avatarThumbnailUrl").and_then(Value::as_str) {
+                author_avatar = Some(av.to_owned());
+            }
+            if let Some(cid) = auth.get("channelId").and_then(Value::as_str) {
+                author_channel_id = Some(cid.to_owned());
+            }
+            if let Some(creator) = auth.get("isCreator").and_then(Value::as_bool) {
+                is_channel_owner = creator;
+            }
+        }
+        if let Some(tb) = p.get("toolbar") {
+            let count_key = if is_liked { "likeCountLiked" } else { "likeCountNotliked" };
+            if let Some(lc) = tb
+                .get(count_key)
+                .or_else(|| tb.get("likeCountNotliked"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                like_count = Some(lc.to_owned());
+            }
+            if let Some(rc) = tb
+                .get("replyCount")
+                .and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64()))
+            {
+                reply_count = rc;
+            }
         }
     }
+
+    let surface = node
+        .get("commentSurfaceKey")
+        .and_then(Value::as_str)
+        .and_then(|k| entities.surfaces.get(k).copied());
+    let like_action = surface
+        .and_then(|s| {
+            s.pointer("/likeCommand/innertubeCommand/performCommentActionEndpoint/action")
+        })
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let unlike_action = surface
+        .and_then(|s| {
+            s.pointer("/unlikeCommand/innertubeCommand/performCommentActionEndpoint/action")
+        })
+        .and_then(Value::as_str)
+        .map(str::to_owned);
 
     if author_avatar.is_none() {
         author_avatar = last_thumbnail(node);
@@ -372,12 +467,12 @@ fn parse_comment_view_model(
         published_time,
         like_count,
         reply_count,
-        is_pinned: false,
-        is_channel_owner: false,
-        is_liked: false,
+        is_pinned,
+        is_channel_owner,
+        is_liked,
         replies_token: None,
-        like_action: None,
-        unlike_action: None,
+        like_action,
+        unlike_action,
         reply_action: None,
     })
 }

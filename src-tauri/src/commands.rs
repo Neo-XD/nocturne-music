@@ -5360,10 +5360,11 @@ pub async fn upgrade_playback_quality(
 }
 
 fn comments_client<'a>(state: &'a St<'_>) -> Result<&'a innertube::YouTubeClient, String> {
+    // WEB_REMIX /next returns the Comments tab reload token cleanly with isAudioOnly.
     state
         .clients
-        .get(innertube::COMMENTS_CLIENT)
-        .or_else(|| state.clients.get(innertube::METADATA_CLIENT))
+        .get(innertube::METADATA_CLIENT)
+        .or_else(|| state.clients.get(innertube::COMMENTS_CLIENT))
         .ok_or_else(|| "comments client missing".into())
 }
 
