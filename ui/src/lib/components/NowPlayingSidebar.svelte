@@ -236,16 +236,9 @@
 	const sourceTitle = $derived(playback.queue.sourceName || 'Now Playing');
 </script>
 
-<button
-	class="fixed inset-0 z-30 cursor-default bg-black/25 lg:hidden"
-	onclick={onClose}
-	aria-label="Close now playing sidebar"
-	transition:fade={{ duration: 150 }}
-></button>
-
 <aside
 	style={prefs.floatingSidebarRight ? 'width: calc(100% - 1rem); height: calc(100% - 1rem);' : 'width: 100%; height: 100%;'}
-	class="info-sidebar relative flex max-w-[90vw] shrink-0 flex-col select-none overflow-hidden transition-[border-radius,margin] duration-200 {prefs.floatingSidebarRight
+	class="info-sidebar relative z-10 flex max-w-[90vw] shrink-0 flex-col select-none overflow-hidden transition-[border-radius,margin] duration-200 {prefs.floatingSidebarRight
 		? 'app-floating-panel m-2 rounded-2xl border border-border/70 bg-card/90 shadow-2xl backdrop-blur-xl'
 		: 'h-full border-l border-border/70 bg-card/90 shadow-2xl backdrop-blur-2xl rounded-none m-0'}"
 >

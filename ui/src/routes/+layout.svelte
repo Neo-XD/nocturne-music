@@ -325,7 +325,7 @@
 					class="relative z-20 flex h-full shrink-0 flex-col overflow-hidden {isResizingSidebar
 						? 'transition-none'
 						: 'transition-[width] duration-250 ease-out'}"
-					style="width: {currentSidebarWidth}px;"
+					style="width: min({currentSidebarWidth}px, 50vw);"
 					transition:slide={{ axis: 'x', duration: 250, easing: cubicOut }}
 				>
 					<div class="relative h-full w-full overflow-hidden">
