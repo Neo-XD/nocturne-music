@@ -281,6 +281,10 @@ const UI_SETTINGS: &[&str] = &[
     "discord_rpc",
     "discord_rpc_config",
     "close_to_tray",
+    "ram_saver_master",
+    "ram_unload_tray_mode",
+    "ram_webview_suspend",
+    "ram_pause_bg_ui",
     "autostart",
     "start_minimized",
     "track_notifications",
@@ -1636,6 +1640,12 @@ pub async fn link_state(state: St<'_>) -> Result<serde_json::Value, String> {
 pub async fn link_start_pairing(state: St<'_>) -> Result<(), String> {
     state.link.start_pairing();
     Ok(())
+}
+
+/// Join an existing Play Anywhere device group by claiming a 6-character pairing code.
+#[tauri::command]
+pub async fn link_claim(state: St<'_>, code: String) -> Result<(), String> {
+    state.link.claim_pairing(code).await
 }
 
 #[tauri::command]

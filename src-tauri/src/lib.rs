@@ -594,6 +594,7 @@ pub fn run() {
             commands::benchmark_stream_clients,
             commands::link_state,
             commands::link_start_pairing,
+            commands::link_claim,
             commands::link_cancel_pairing,
             commands::link_unlink,
             commands::link_forget,
@@ -758,8 +759,12 @@ pub fn run() {
                             .unwrap_or(true);
                         if hide {
                             api.prevent_close();
-                            let _ = window.hide();
-                            let _ = window.app_handle().emit("ui-visible", false);
+                            if let Some(main_win) = window.app_handle().get_webview_window("main") {
+                                tray::hide_main_to_tray(window.app_handle(), &main_win);
+                            } else {
+                                let _ = window.hide();
+                                let _ = window.app_handle().emit("ui-visible", false);
+                            }
                             #[cfg(target_os = "windows")]
                             {
                                 extern "system" {

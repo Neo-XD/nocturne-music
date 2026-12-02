@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import * as api from '$lib/api';
 	import type { ArtistRun } from '$lib/api';
 	import Marquee from './Marquee.svelte';
 
@@ -19,6 +20,28 @@
 	} = $props();
 
 	const linked = $derived(runs?.some((r) => r.id) ? runs! : undefined);
+	let resolving = $state(false);
+
+	// Fallback when a track arrives without artist browse IDs (e.g. remote sync or radio).
+	async function openFallbackArtist(e: MouseEvent) {
+		e.stopPropagation();
+		const primary = text.split(/[,&•]|feat\.|ft\./i)[0]?.trim();
+		if (!primary || resolving) return;
+		resolving = true;
+		try {
+			const res = await api.searchCards(primary, 'artists');
+			const first = res.find((it) => it.id);
+			if (first?.id) {
+				goto(`/artist/${encodeURIComponent(first.id)}`);
+				return;
+			}
+		} catch {
+			// Fall back to search page if lookup fails.
+		} finally {
+			resolving = false;
+		}
+		goto(`/search?q=${encodeURIComponent(primary)}`);
+	}
 </script>
 
 {#snippet line()}
@@ -38,6 +61,13 @@
 				{run.text}
 			{/if}
 		{/each}
+	{:else if text.trim()}
+		<button
+			class="cursor-pointer text-left hover:text-foreground hover:underline"
+			onclick={openFallbackArtist}
+		>
+			{text}
+		</button>
 	{:else}
 		{text}
 	{/if}

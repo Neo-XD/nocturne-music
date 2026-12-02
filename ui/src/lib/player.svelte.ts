@@ -57,7 +57,7 @@ export const np = $state({
 	sidebarOpen: true,
 	fullscreenOpen: false,
 	devicesOpen: false,
-	tab: 'queue' as 'queue' | 'lyrics'
+	tab: 'queue' as 'queue' | 'lyrics' | 'comments'
 });
 
 export const toggleDevicesSidebar = () => {
@@ -2120,8 +2120,22 @@ export function initApp(mini = false): () => void {
 			}
 		})
 	];
+	// Advance seekbar and synced lyrics smoothly while mirroring a remote Play Anywhere device.
+	const remoteTickTimer = browser
+		? setInterval(() => {
+				if (document.hidden && localStorage.getItem('ram_pause_bg_ui') === 'true') return;
+				if (!link.remote || playback.paused || !playback.duration || !playback.positionAt) return;
+				const now = performance.now();
+				const dt = (now - playback.positionAt) / 1000;
+				if (dt > 0 && dt < 10) {
+					playback.position = Math.min(playback.duration, playback.position + dt);
+					playback.positionAt = now;
+				}
+			}, 250)
+		: null;
 	const teardown = () => {
 		subs.forEach((u) => u.then((f) => f()));
+		if (remoteTickTimer) clearInterval(remoteTickTimer);
 		if (spotifySyncTimer) clearInterval(spotifySyncTimer);
 		if (spotifyTickTimer) clearInterval(spotifyTickTimer);
 	};
@@ -2177,16 +2191,24 @@ export function initApp(mini = false): () => void {
 	api.ltGetState().then(applyLtState).catch(() => {});
 	api.linkState().then(applyLinkState).catch(() => {});
 	// While controlling a remote linked device, mpv is paused so local position events don't fire;
-	// advance the seekbar smoothly in between relay updates.
+	// advance the seekbar smoothly in between relay updates (paused when hidden if RAM saver is on).
 	const remotePosTimer = setInterval(() => {
+		if (document.hidden && localStorage.getItem('nocturne_ram_pause_bg_ui') === 'true') return;
 		if (link.remote && !playback.paused && playback.duration > 0) {
 			playback.position = Math.min(playback.duration, playback.position + 0.25);
 		}
 	}, 250);
+	const onVisRefresh = () => {
+		if (!document.hidden && localStorage.getItem('nocturne_ram_pause_bg_ui') === 'true') {
+			api.linkState().then(applyLinkState).catch(() => {});
+		}
+	};
+	document.addEventListener('visibilitychange', onVisRefresh);
 	void refreshSpotify();
 	startSpotifyPlaybackSync();
 	return () => {
 		clearInterval(remotePosTimer);
+		document.removeEventListener('visibilitychange', onVisRefresh);
 		teardown();
 	};
 }

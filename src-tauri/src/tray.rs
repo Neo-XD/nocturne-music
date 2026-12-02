@@ -12,20 +12,128 @@
 //! Both backends expose the same two entry points — [`init`] and [`set_playing`] — so lib.rs
 //! never learns which one is live.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::state::AppState;
 
 pub use imp::{init, set_icon, set_playing};
 
-/// Bring the main window back from close-to-tray, minimize, or the mini player. Every "come back"
-/// path — tray menu, tray click, second launch, the widget's restore button — goes through here so
-/// they can't drift apart.
+/// Bumped on every show/hide so background trim loops stop as soon as the user re-opens the window.
+static TRAY_HIDE_GEN: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(target_os = "windows")]
+fn trim_process_working_set() {
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn SetProcessWorkingSetSize(hProcess: isize, min: usize, max: usize) -> i32;
+    }
+    unsafe {
+        let proc = GetCurrentProcess();
+        SetProcessWorkingSetSize(proc, usize::MAX, usize::MAX);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn trim_process_working_set() {
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+fn trim_process_working_set() {}
+
+/// Apply WebView2 low-memory target + TrySuspend/Resume on Windows when enabled.
+#[cfg(target_os = "windows")]
+fn set_webview_suspended(w: &WebviewWindow, suspend: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use webview2_com::TrySuspendCompletedHandler;
+    use windows::core::Interface;
+
+    let _ = w.with_webview(move |wv| unsafe {
+        let Ok(core) = wv.controller().CoreWebView2() else {
+            return;
+        };
+        if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+            let level = if suspend {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            };
+            let _ = core19.SetMemoryUsageTargetLevel(level);
+        }
+        if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+            if suspend {
+                let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                let _ = core3.TrySuspend(&handler);
+            } else {
+                let _ = core3.Resume();
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_webview_suspended(_w: &WebviewWindow, _suspend: bool) {}
+
+/// Handle hiding the main window into the system tray without ever destroying the window.
+pub fn hide_main_to_tray(app: &AppHandle, window: &WebviewWindow) {
+    let gen = TRAY_HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let (trim_mode, suspend_webview) = app
+        .try_state::<Arc<AppState>>()
+        .map(|s| {
+            let mode =
+                s.db.get_setting("ram_unload_tray_mode").unwrap_or_else(|| "off".to_string());
+            let suspend = s.db.get_setting("ram_webview_suspend").as_deref() == Some("true");
+            (mode, suspend)
+        })
+        .unwrap_or_else(|| ("off".to_string(), false));
+
+    let _ = window.hide();
+    let _ = app.emit("ui-visible", false);
+
+    if suspend_webview {
+        set_webview_suspended(window, true);
+    }
+
+    if trim_mode == "balanced" || trim_mode == "ultra" {
+        trim_process_working_set();
+    }
+
+    if trim_mode == "ultra" {
+        let app_clone = app.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                if TRAY_HIDE_GEN.load(Ordering::SeqCst) != gen {
+                    break;
+                }
+                let hidden = app_clone
+                    .get_webview_window("main")
+                    .map(|w| !w.is_visible().unwrap_or(true))
+                    .unwrap_or(false);
+                if !hidden {
+                    break;
+                }
+                trim_process_working_set();
+            }
+        });
+    }
+}
+
+/// Bring the main window back from close-to-tray, minimize, or the mini player.
 pub fn show_main(app: &AppHandle) {
+    TRAY_HIDE_GEN.fetch_add(1, Ordering::SeqCst);
     crate::mini::close(app);
     if let Some(w) = app.get_webview_window("main") {
+        set_webview_suspended(&w, false);
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();

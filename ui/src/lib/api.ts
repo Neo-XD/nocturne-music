@@ -658,6 +658,7 @@ export interface LinkState {
 
 export const linkState = () => invoke<LinkState>('link_state');
 export const linkStartPairing = () => invoke<void>('link_start_pairing');
+export const linkClaim = (code: string) => invoke<void>('link_claim', { code });
 export const linkCancelPairing = () => invoke<void>('link_cancel_pairing');
 export const linkUnlink = (deviceId: string) => invoke<void>('link_unlink', { deviceId });
 export const linkForget = () => invoke<void>('link_forget');

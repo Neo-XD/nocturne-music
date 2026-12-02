@@ -132,20 +132,22 @@
 	import { getVersion } from '@tauri-apps/api/app';
 
 	type TabId = 'general' | 'themes' | 'playback' | 'addons' | 'discord' | 'scrobbling' | 'sync' | 'performance' | 'lyrics' | 'keybindings' | 'data' | 'about';
-	const TABS: { id: TabId; label: string; hint: string; icon?: typeof Settings02Icon; customIcon?: any }[] = [
-		{ id: 'general', label: 'General', hint: 'History, integrations and how the app starts.', icon: Settings02Icon },
-		{ id: 'themes', label: 'Appearance', hint: 'Colors, fonts and the player view.', icon: PaintBoardIcon },
-		{ id: 'playback', label: 'Playback', hint: 'Quality, queue behaviour and stream clients.', icon: PlayCircleIcon },
-		{ id: 'addons', label: 'Streaming Addons', hint: 'Community extensions to resolve FLAC, Hi-Res, and Dolby Atmos audio.', icon: Link04Icon },
-		{ id: 'discord', label: 'Discord RPC', hint: 'Rich presence, custom activity text and live preview.', customIcon: DiscordIcon },
-		{ id: 'scrobbling', label: 'Scrobbling', hint: 'What Last.fm gets, timing rules and edits.', customIcon: LastFmIcon },
-		{ id: 'sync', label: 'Nocturne Sync', hint: 'Pair and control playback across PC and mobile devices.', icon: Wifi01Icon },
-		{ id: 'performance', label: 'Performance', hint: 'Graphics, animation speed and resource optimizations.', icon: FlashIcon },
-		{ id: 'lyrics', label: 'Lyrics', hint: 'Provider priority, sources and synchronization.', icon: Mic01Icon },
-		{ id: 'keybindings', label: 'Keybindings', hint: 'In-app shortcuts and system-wide global hotkeys.', icon: KeyboardIcon },
-		{ id: 'data', label: 'Data & storage', hint: 'Network and cached files.', icon: Database02Icon },
-		{ id: 'about', label: 'About', hint: 'Version, updates and what changed.', icon: InformationCircleIcon }
+	type TabSection = 'App' | 'Audio & Playback' | 'Integrations' | 'System';
+	const TABS: { id: TabId; section: TabSection; label: string; hint: string; icon?: typeof Settings02Icon; customIcon?: any }[] = [
+		{ id: 'general', section: 'App', label: 'General', hint: 'History, integrations and how the app starts.', icon: Settings02Icon },
+		{ id: 'themes', section: 'App', label: 'Appearance', hint: 'Colors, fonts and the player view.', icon: PaintBoardIcon },
+		{ id: 'keybindings', section: 'App', label: 'Keybindings', hint: 'In-app shortcuts and system-wide global hotkeys.', icon: KeyboardIcon },
+		{ id: 'playback', section: 'Audio & Playback', label: 'Playback', hint: 'Quality, queue behaviour and stream clients.', icon: PlayCircleIcon },
+		{ id: 'lyrics', section: 'Audio & Playback', label: 'Lyrics', hint: 'Provider priority, sources and synchronization.', icon: Mic01Icon },
+		{ id: 'addons', section: 'Audio & Playback', label: 'Streaming Addons', hint: 'Community extensions to resolve FLAC, Hi-Res, and Dolby Atmos audio.', icon: Link04Icon },
+		{ id: 'sync', section: 'Integrations', label: 'Nocturne Sync', hint: 'Pair and control playback across PC and mobile devices.', icon: Wifi01Icon },
+		{ id: 'discord', section: 'Integrations', label: 'Discord RPC', hint: 'Rich presence, custom activity text and live preview.', customIcon: DiscordIcon },
+		{ id: 'scrobbling', section: 'Integrations', label: 'Scrobbling', hint: 'What Last.fm & ListenBrainz get, timing rules and edits.', customIcon: LastFmIcon },
+		{ id: 'performance', section: 'System', label: 'Performance', hint: 'RAM usage, graphics, animation speed and resource optimizations.', icon: FlashIcon },
+		{ id: 'data', section: 'System', label: 'Data & storage', hint: 'Network and cached files.', icon: Database02Icon },
+		{ id: 'about', section: 'System', label: 'About', hint: 'Version, updates and what changed.', icon: InformationCircleIcon }
 	];
+	const TAB_SECTIONS: TabSection[] = ['App', 'Audio & Playback', 'Integrations', 'System'];
 
 	interface SettingSearchEntry {
 		tab: TabId;
@@ -178,6 +180,7 @@
 		{ tab: 'discord', title: 'Discord Rich Presence', keywords: 'rpc activity status' },
 		{ tab: 'scrobbling', title: 'Last.fm & ListenBrainz Scrobbling', keywords: 'scrobble history account' },
 		{ tab: 'sync', title: 'Nocturne Sync & Device Link', keywords: 'phone remote pair listen together' },
+		{ tab: 'performance', title: 'Ultra-Low RAM Usage', keywords: 'ram memory tray unload webview suspend background timers' },
 		{ tab: 'performance', title: 'Reduce Motion & Blur', keywords: 'gpu hardware acceleration lag fps' },
 		{ tab: 'lyrics', title: 'Lyrics Animation Style', keywords: 'am-lyrics mobile spicy og static' },
 		{ tab: 'lyrics', title: 'Lyrics Providers & Priority', keywords: 'lrclib musixmatch unison karaoke mugen' },
@@ -218,8 +221,45 @@
 		'#7c3aed',
 		'#db2777'
 	];
+	const SAVED_ACCENTS_KEY = 'nocturne:saved_accents';
+	let savedAccents = $state<string[]>(
+		(() => {
+			if (typeof localStorage === 'undefined') return [];
+			try {
+				const raw = JSON.parse(localStorage.getItem(SAVED_ACCENTS_KEY) || '[]');
+				return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
+			} catch {
+				return [];
+			}
+		})()
+	);
+
+	function saveCurrentAccent() {
+		const hex = custom.accent?.trim();
+		if (!hex) return;
+		if (
+			ACCENTS.some((a) => a.toLowerCase() === hex.toLowerCase()) ||
+			savedAccents.some((a) => a.toLowerCase() === hex.toLowerCase())
+		) {
+			return;
+		}
+		savedAccents = [...savedAccents, hex].slice(-12);
+		try {
+			localStorage.setItem(SAVED_ACCENTS_KEY, JSON.stringify(savedAccents));
+		} catch {}
+	}
+
+	function removeSavedAccent(hex: string) {
+		savedAccents = savedAccents.filter((a) => a.toLowerCase() !== hex.toLowerCase());
+		try {
+			localStorage.setItem(SAVED_ACCENTS_KEY, JSON.stringify(savedAccents));
+		} catch {}
+	}
+
 	const customAccent = $derived(
-		custom.accent && !ACCENTS.some((a) => a.toLowerCase() === custom.accent?.toLowerCase())
+		custom.accent &&
+			!ACCENTS.some((a) => a.toLowerCase() === custom.accent?.toLowerCase()) &&
+			!savedAccents.some((a) => a.toLowerCase() === custom.accent?.toLowerCase())
 			? custom.accent
 			: null
 	);
@@ -1381,9 +1421,73 @@
 		await api.setSetting('track_notifications', settings.track_notifications);
 	}
 
+	let ramDetailsOpen = $state(false);
+	const ramUnloadTrayMode = $derived(
+		(settings.ram_unload_tray_mode as 'off' | 'balanced' | 'ultra' | undefined) ?? 'off'
+	);
+	const ramWebviewSuspendOn = $derived(settings.ram_webview_suspend === 'true');
+	const ramPauseBgUiOn = $derived(settings.ram_pause_bg_ui === 'true');
+	const ramSaverMasterOn = $derived(
+		ramUnloadTrayMode !== 'off' || ramWebviewSuspendOn || ramPauseBgUiOn
+	);
+
+	async function setRamSaverMaster(on: boolean) {
+		const nextUnload = on ? (ramUnloadTrayMode === 'off' ? 'balanced' : ramUnloadTrayMode) : 'off';
+		const nextBool = on ? 'true' : 'false';
+		settings.ram_saver_master = nextBool;
+		settings.ram_unload_tray_mode = nextUnload;
+		settings.ram_webview_suspend = nextBool;
+		settings.ram_pause_bg_ui = nextBool;
+		localStorage.setItem('nocturne_ram_pause_bg_ui', nextBool);
+		await Promise.all([
+			api.setSetting('ram_saver_master', nextBool),
+			api.setSetting('ram_unload_tray_mode', nextUnload),
+			api.setSetting('ram_webview_suspend', nextBool),
+			api.setSetting('ram_pause_bg_ui', nextBool)
+		]);
+	}
+
+	async function setRamUnloadTrayMode(mode: 'off' | 'balanced' | 'ultra') {
+		settings.ram_unload_tray_mode = mode;
+		await api.setSetting('ram_unload_tray_mode', mode);
+	}
+
+	async function setRamWebviewSuspend(on: boolean) {
+		const val = on ? 'true' : 'false';
+		settings.ram_webview_suspend = val;
+		await api.setSetting('ram_webview_suspend', val);
+	}
+
+	async function setRamPauseBgUi(on: boolean) {
+		const val = on ? 'true' : 'false';
+		settings.ram_pause_bg_ui = val;
+		localStorage.setItem('nocturne_ram_pause_bg_ui', val);
+		await api.setSetting('ram_pause_bg_ui', val);
+	}
+
 	let pairQrDataUrl = $state<string | null>(null);
 	let pairCodeCopied = $state(false);
 	let pairCodeCopiedTimer: ReturnType<typeof setTimeout> | null = null;
+	let joinLinkCode = $state('');
+	let joiningLink = $state(false);
+
+	async function joinExistingDeviceLink() {
+		const cleaned = joinLinkCode.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+		if (cleaned.length !== 6) {
+			toast.error('Enter a 6-character pairing code');
+			return;
+		}
+		joiningLink = true;
+		try {
+			await api.linkClaim(cleaned);
+			joinLinkCode = '';
+			toast.success('Joined existing Play Anywhere group');
+		} catch (e) {
+			toast.error(String(e));
+		} finally {
+			joiningLink = false;
+		}
+	}
 
 	$effect(() => {
 		const code = link.pairing?.code;
@@ -1733,28 +1837,35 @@
 						{/if}
 					</div>
 				{:else}
-				<div class="flex flex-col gap-0.5">
-					{#each TABS as t (t.id)}
-						<button
-							onclick={() => (tab = t.id)}
-							aria-current={tab === t.id}
-							class="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors {tab ===
-							t.id
-								? 'bg-white/15 dark:bg-white/10 text-foreground shadow-xs ring-1 ring-white/10 font-semibold'
-								: 'text-muted-foreground hover:bg-white/5 hover:text-foreground'}"
-						>
-							{#if t.customIcon}
-								<t.customIcon class="h-[17px] w-[17px] shrink-0 {tab === t.id ? 'text-primary' : ''}" />
-							{:else if t.icon}
-								<HugeiconsIcon
-									icon={t.icon}
-									size={17}
-									strokeWidth={2}
-									class={tab === t.id ? 'text-primary' : ''}
-								/>
-							{/if}
-							<span class="truncate">{t.label}</span>
-						</button>
+				<div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
+					{#each TAB_SECTIONS as section (section)}
+						<div class="flex flex-col gap-0.5">
+							<span class="px-3 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+								{section}
+							</span>
+							{#each TABS.filter((t) => t.section === section) as t (t.id)}
+								<button
+									onclick={() => (tab = t.id)}
+									aria-current={tab === t.id}
+									class="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-1.5 text-left text-sm font-medium transition-colors {tab ===
+									t.id
+										? 'bg-white/15 dark:bg-white/10 text-foreground shadow-xs ring-1 ring-white/10 font-semibold'
+										: 'text-muted-foreground hover:bg-white/5 hover:text-foreground'}"
+								>
+									{#if t.customIcon}
+										<t.customIcon class="h-[17px] w-[17px] shrink-0 {tab === t.id ? 'text-primary' : ''}" />
+									{:else if t.icon}
+										<HugeiconsIcon
+											icon={t.icon}
+											size={17}
+											strokeWidth={2}
+											class={tab === t.id ? 'text-primary' : ''}
+										/>
+									{/if}
+									<span class="truncate">{t.label}</span>
+								</button>
+							{/each}
+						</div>
 					{/each}
 				</div>
 				{/if}
@@ -2983,6 +3094,88 @@
 						</section>
 
 						<section class={GROUP}>
+							<h3 class={LABEL}>Background RAM Saver</h3>
+
+							<div class={CARD}>
+								<div class="px-5 py-4">
+									<div class="flex items-start justify-between gap-4">
+										<div class="min-w-0 space-y-1">
+											<div class="flex items-center gap-2">
+												<span class="text-sm font-semibold text-foreground">Ultra-Low RAM Usage</span>
+												<span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-emerald-500">
+													Saves 150–350 MB
+												</span>
+											</div>
+											<p class="text-xs leading-relaxed text-muted-foreground">
+												Enables all 3 background memory optimizations while playback, Discord RPC, scrobbling, and sync stay active in Rust.
+											</p>
+										</div>
+										<Switch checked={ramSaverMasterOn} onCheckedChange={setRamSaverMaster} />
+									</div>
+
+									<button
+										type="button"
+										onclick={() => (ramDetailsOpen = !ramDetailsOpen)}
+										class="mt-3 flex w-full cursor-pointer items-center justify-between rounded-lg border border-border/60 bg-muted/35 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+									>
+										<span>Customize RAM saving features (3)</span>
+										<HugeiconsIcon
+											icon={ArrowRight01Icon}
+											size={14}
+											class="transition-transform duration-150 {ramDetailsOpen ? 'rotate-90' : ''}"
+										/>
+									</button>
+
+									{#if ramDetailsOpen}
+										<div class="mt-3 space-y-3 rounded-lg border border-border/50 bg-muted/20 p-3.5">
+											<div class="flex items-center justify-between gap-3">
+												<div class="min-w-0">
+													<div class="text-xs font-medium text-foreground">OS memory trim in tray</div>
+													<p class="text-[11px] text-muted-foreground">
+														Releases unused working-set RAM to the OS while hidden in tray without closing the window.
+													</p>
+												</div>
+												<select
+													value={ramUnloadTrayMode}
+													onchange={(e) => setRamUnloadTrayMode((e.currentTarget as HTMLSelectElement).value as 'off' | 'balanced' | 'ultra')}
+													class="h-8 shrink-0 cursor-pointer rounded-md border border-border bg-background px-2.5 text-xs text-foreground outline-none focus:border-primary"
+												>
+													<option value="off">Off</option>
+													<option value="balanced">Balanced (on hide)</option>
+													<option value="ultra">Ultra-Low (every 60s)</option>
+												</select>
+											</div>
+
+											<div class="h-px bg-border/50"></div>
+
+											<div class="flex items-center justify-between gap-3">
+												<div class="min-w-0">
+													<div class="text-xs font-medium text-foreground">Suspend WebView2 in background</div>
+													<p class="text-[11px] text-muted-foreground">
+														Sets low memory target & suspends the Chromium renderer on hide (instant resume, Windows).
+													</p>
+												</div>
+												<Switch checked={ramWebviewSuspendOn} onCheckedChange={setRamWebviewSuspend} />
+											</div>
+
+											<div class="h-px bg-border/50"></div>
+
+											<div class="flex items-center justify-between gap-3">
+												<div class="min-w-0">
+													<div class="text-xs font-medium text-foreground">Pause background UI animations & timers</div>
+													<p class="text-[11px] text-muted-foreground">
+														Halts hidden lyrics animation loops and background pollers until the window is visible again.
+													</p>
+												</div>
+												<Switch checked={ramPauseBgUiOn} onCheckedChange={setRamPauseBgUi} />
+											</div>
+										</div>
+									{/if}
+								</div>
+							</div>
+						</section>
+
+						<section class={GROUP}>
 							<h3 class={LABEL}>Optimization & Battery Saving</h3>
 
 							<div class={CARD}>
@@ -3936,6 +4129,34 @@
 			<p class="text-xs text-destructive">{link.error}</p>
 		{/if}
 
+		<!-- Join an existing Play Anywhere group by entering a code from a phone or another PC -->
+		<div class="rounded-lg border border-border/60 bg-muted/30 dark:bg-muted/15 px-3.5 py-3 space-y-2">
+			<div class="text-xs font-semibold text-foreground">Join an existing Play Anywhere group</div>
+			<p class="text-[11px] text-muted-foreground">
+				Already have linked devices? Generate a 6-character code on your phone or other PC and enter it here.
+			</p>
+			<div class="flex items-center gap-2">
+				<Input
+					bind:value={joinLinkCode}
+					placeholder="e.g. ABC123"
+					maxlength={8}
+					class="h-8 font-mono uppercase tracking-[0.2em] text-xs"
+					onkeydown={(e) => {
+						if (e.key === 'Enter') void joinExistingDeviceLink();
+					}}
+				/>
+				<Button
+					size="sm"
+					variant="secondary"
+					disabled={joiningLink || joinLinkCode.replace(/[^a-zA-Z0-9]/g, '').length !== 6}
+					onclick={joinExistingDeviceLink}
+					class="h-8 shrink-0 cursor-pointer"
+				>
+					{joiningLink ? 'Joining…' : 'Join'}
+				</Button>
+			</div>
+		</div>
+
 		{#if link.devices.length > 0}
 			<div class="space-y-1.5 pt-1">
 				<span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Linked Devices</span>
@@ -4600,6 +4821,48 @@
 				<ColorPicker value={effective.accent} onchange={(hex) => setCustom({ accent: hex })} />
 			</Popover.Content>
 		</Popover.Root>
+		{#if customAccent}
+			<button
+				type="button"
+				onclick={saveCurrentAccent}
+				class="cursor-pointer rounded-full border border-border/70 bg-secondary/70 px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary"
+				title="Save this accent color"
+			>
+				+ Save
+			</button>
+		{/if}
+		{#if savedAccents.length > 0}
+			<span class="mx-0.5 h-5 w-px bg-border/80"></span>
+			{#each savedAccents as hex (hex)}
+				<div class="group relative">
+					<button
+						type="button"
+						onclick={() => setCustom({ accent: hex })}
+						aria-pressed={custom.accent?.toLowerCase() === hex.toLowerCase()}
+						aria-label="Saved accent: {hex}"
+						title="Saved accent {hex}"
+						class="flex size-7 cursor-pointer items-center justify-center rounded-full ring-offset-2 ring-offset-card transition-transform hover:scale-105 {custom.accent?.toLowerCase() === hex.toLowerCase() ? 'ring-2 ring-foreground/60 shadow-xs' : ''}"
+						style="background:{hex}; color:{onAccent(hex)}"
+					>
+						{#if custom.accent?.toLowerCase() === hex.toLowerCase()}
+							<HugeiconsIcon icon={Tick02Icon} size={14} strokeWidth={2.6} />
+						{/if}
+					</button>
+					<button
+						type="button"
+						onclick={(e) => {
+							e.stopPropagation();
+							removeSavedAccent(hex);
+						}}
+						aria-label="Remove saved accent {hex}"
+						title="Remove"
+						class="absolute -right-1 -top-1 hidden size-3.5 cursor-pointer items-center justify-center rounded-full bg-destructive text-[9px] leading-none text-destructive-foreground shadow group-hover:flex"
+					>
+						×
+					</button>
+				</div>
+			{/each}
+		{/if}
 	</div>
 {/snippet}
 

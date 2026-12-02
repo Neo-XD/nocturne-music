@@ -381,6 +381,68 @@ impl LinkSession {
         });
     }
 
+    /// Join an existing Play Anywhere device group by claiming a 6-character pairing code
+    /// generated on another device (phone or another PC).
+    pub async fn claim_pairing(self: &Arc<Self>, raw_code: String) -> Result<(), String> {
+        let code: String = raw_code
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        if code.len() != 6 {
+            return Err("Enter a valid 6-character pairing code".into());
+        }
+        let server = self.lock().config.as_ref().map(|c| c.server.clone()).unwrap_or_default();
+        let url = if server.is_empty() { DEFAULT_SERVER } else { &server };
+        let mut ws =
+            connect_ws(url).await.map_err(|e| format!("Could not reach relay server: {e}"))?;
+        let msg = ClientMessage::PairClaim { code }.to_json();
+        ws.send(Message::Text(msg)).await.map_err(|e| format!("Failed to send claim: {e}"))?;
+
+        let secret = tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some(frame) = ws.next().await {
+                match frame {
+                    Ok(Message::Text(text)) => match serde_json::from_str::<ServerMessage>(&text) {
+                        Ok(ServerMessage::Paired { secret }) => return Ok(secret),
+                        Ok(ServerMessage::Error { message, .. }) => return Err(message),
+                        _ => {}
+                    },
+                    Ok(Message::Close(_)) | Err(_) => {
+                        return Err("Relay closed connection while claiming code".into());
+                    }
+                    _ => {}
+                }
+            }
+            Err("No response from relay server".into())
+        })
+        .await
+        .map_err(|_| "Timed out waiting for pairing confirmation".to_string())??;
+
+        let device_id = self
+            .lock()
+            .config
+            .as_ref()
+            .map(|c| c.device_id.clone())
+            .unwrap_or_else(new_device_id);
+        let cfg = LinkConfig { server: stored_url(server), secret, device_id };
+        if let Ok(json) = serde_json::to_string(&cfg) {
+            self.db.set_setting(SETTING, &json);
+        }
+        {
+            let mut inner = self.lock();
+            inner.config = Some(cfg);
+            inner.pair = None;
+            inner.want_pair = false;
+            inner.pair_made_link = false;
+            inner.failed = None;
+            inner.error = None;
+            inner.joined = false;
+        }
+        self.connect();
+        self.emit_state();
+        Ok(())
+    }
+
     /// Cancel on the pairing screen. With nothing linked yet that undoes the link itself.
     pub fn cancel_pairing(&self) {
         let nobody = {
@@ -678,6 +740,11 @@ impl LinkSession {
                     inner.pair_made_link = false;
                     inner.room.users.retain(|u| u.user_id != user.user_id);
                     inner.room.users.push(user);
+                    // Push live track, queue, playing state, and position to the newly joined peer.
+                    if inner.is_player() {
+                        inner.sent_status = None;
+                        let _ = self.cmd_tx.send(LinkCommand::Republish);
+                    }
                 }
                 ServerMessage::UserLeft { user_id } => {
                     inner.room.users.retain(|u| u.user_id != user_id);
@@ -699,7 +766,12 @@ impl LinkSession {
                     if user_id == inner.room.host_id {
                         inner.host_lost_at = None;
                     }
-                    set_online(&mut inner.room.users, &user_id, true)
+                    set_online(&mut inner.room.users, &user_id, true);
+                    // Re-sync live playback and queue immediately when a linked peer comes back online.
+                    if inner.is_player() && user_id != inner.me() {
+                        inner.sent_status = None;
+                        let _ = self.cmd_tx.send(LinkCommand::Republish);
+                    }
                 }
                 ServerMessage::HostChanged { host_id } => {
                     for u in &mut inner.room.users {

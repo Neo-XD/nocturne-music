@@ -168,13 +168,30 @@
 		}
 
 		let frameId = 0;
+		const shouldPauseHidden = () =>
+			document.hidden && localStorage.getItem('nocturne_ram_pause_bg_ui') === 'true';
 		const tick = () => {
+			if (shouldPauseHidden()) {
+				frameId = 0;
+				return;
+			}
 			const now = performance.now();
 			el.currentTime = clock.frame(now, latestPosMs, latestSampledAt, discontinuity);
 			frameId = requestAnimationFrame(tick);
 		};
-		frameId = requestAnimationFrame(tick);
-		return () => cancelAnimationFrame(frameId);
+		const onVis = () => {
+			if (!shouldPauseHidden() && !frameId) {
+				frameId = requestAnimationFrame(tick);
+			}
+		};
+		document.addEventListener('visibilitychange', onVis);
+		if (!shouldPauseHidden()) {
+			frameId = requestAnimationFrame(tick);
+		}
+		return () => {
+			document.removeEventListener('visibilitychange', onVis);
+			if (frameId) cancelAnimationFrame(frameId);
+		};
 	});
 </script>
 

@@ -4,6 +4,7 @@
 	import { beforeNavigate } from '$app/navigation';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import {
+		Comment01Icon,
 		Maximize01Icon,
 		Minimize01Icon,
 		Mic01Icon,
@@ -25,6 +26,7 @@
 	import { getSongMotionArtwork } from '$lib/canvas';
 	import QueueList from './QueueList.svelte';
 	import LyricsView from './LyricsView.svelte';
+	import CommentsView from './CommentsView.svelte';
 
 	// Off in settings, this view drops its tabs and the queue/lyrics panels stay in charge of both
 	// (see +layout): they paint above this (z-30 over z-20), so all this needs is to hand back the
@@ -329,6 +331,9 @@
 							<Tabs.Trigger value="lyrics" class="gap-2.5 rounded-[var(--radius,0.45rem)] data-active:bg-background/80 dark:data-active:bg-card/80 data-active:backdrop-blur-md data-active:shadow-sm">
 								<HugeiconsIcon icon={Mic01Icon} class="h-4 w-4" /> Lyrics
 							</Tabs.Trigger>
+							<Tabs.Trigger value="comments" class="gap-2.5 rounded-[var(--radius,0.45rem)] data-active:bg-background/80 dark:data-active:bg-card/80 data-active:backdrop-blur-md data-active:shadow-sm">
+								<HugeiconsIcon icon={Comment01Icon} class="h-4 w-4" /> Comments
+							</Tabs.Trigger>
 						</Tabs.List>
 						{#if np.tab === 'lyrics'}
 							<button
@@ -352,9 +357,13 @@
 						<Tabs.Content value="queue" class="flex min-h-0 flex-1 flex-col mt-2.5 overflow-hidden rounded-2xl border border-border/40 bg-card/40 dark:bg-card/25 backdrop-blur-xl p-2 shadow-sm">
 							<QueueList />
 						</Tabs.Content>
-					{:else}
+					{:else if np.tab === 'lyrics'}
 						<Tabs.Content value="lyrics" class="flex min-h-0 flex-1 flex-col mt-2.5">
 							<LyricsView expanded={big} />
+						</Tabs.Content>
+					{:else}
+						<Tabs.Content value="comments" class="flex min-h-0 flex-1 flex-col mt-2.5 overflow-hidden rounded-2xl border border-border/40 bg-card/40 dark:bg-card/25 backdrop-blur-xl p-2 shadow-sm">
+							<CommentsView videoId={playback.now?.videoId ?? ''} />
 						</Tabs.Content>
 					{/if}
 				</Tabs.Root>

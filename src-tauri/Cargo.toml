@@ -68,6 +68,7 @@ librespot = { version = "0.6.0", default-features = false, features = ["rodio-ba
 # Taskbar thumbnail toolbar (#47). Same `windows` version tauri-runtime-wry already pulls in, so
 # `Window::hwnd()` hands us a matching HWND.
 [target.'cfg(target_os = "windows")'.dependencies]
+webview2-com = "0.38"
 windows = { version = "0.61", features = [
   "Foundation",
   "Foundation_Collections",

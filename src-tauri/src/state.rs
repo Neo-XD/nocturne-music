@@ -4106,7 +4106,7 @@ impl AppState {
             return;
         };
         let song = track_to_song(&v.track);
-        let _ = self.app.emit("now-playing", &song);
+        let _ = self.app.emit("now-playing", Self::now_playing_json(&song, "Remote", None));
         let _ = self.app.emit("playback-state", if v.playing { "playing" } else { "paused" });
         let _ = self
             .app

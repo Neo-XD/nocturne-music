@@ -145,11 +145,30 @@
 		const base = pos;
 		const baseAt = performance.now();
 		interpolatedPosSecs = pos;
-		let frameId = requestAnimationFrame(function tick() {
+		let frameId = 0;
+		const shouldPauseHidden = () =>
+			document.hidden && localStorage.getItem('nocturne_ram_pause_bg_ui') === 'true';
+		const tick = () => {
+			if (shouldPauseHidden()) {
+				frameId = 0;
+				return;
+			}
 			interpolatedPosSecs = base + (performance.now() - baseAt) / 1000;
 			frameId = requestAnimationFrame(tick);
-		});
-		return () => cancelAnimationFrame(frameId);
+		};
+		const onVis = () => {
+			if (!shouldPauseHidden() && !frameId) {
+				frameId = requestAnimationFrame(tick);
+			}
+		};
+		document.addEventListener('visibilitychange', onVis);
+		if (!shouldPauseHidden()) {
+			frameId = requestAnimationFrame(tick);
+		}
+		return () => {
+			document.removeEventListener('visibilitychange', onVis);
+			if (frameId) cancelAnimationFrame(frameId);
+		};
 	});
 
 	// Offset adjusted position in ms (BetterLyrics style offset sync)

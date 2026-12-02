@@ -1154,6 +1154,7 @@ mod tests {
             video_id: "T1Vkc5w79-M".into(),
             title: title.into(),
             artists: artists.into(),
+            artist_runs: vec![],
             album: None,
             is_video,
         }
