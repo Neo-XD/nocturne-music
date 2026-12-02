@@ -418,12 +418,8 @@ impl LinkSession {
         .await
         .map_err(|_| "Timed out waiting for pairing confirmation".to_string())??;
 
-        let device_id = self
-            .lock()
-            .config
-            .as_ref()
-            .map(|c| c.device_id.clone())
-            .unwrap_or_else(new_device_id);
+        let device_id =
+            self.lock().config.as_ref().map(|c| c.device_id.clone()).unwrap_or_else(new_device_id);
         let cfg = LinkConfig { server: stored_url(server), secret, device_id };
         if let Ok(json) = serde_json::to_string(&cfg) {
             self.db.set_setting(SETTING, &json);
