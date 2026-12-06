@@ -243,6 +243,13 @@ jobs:
           # it to ui, Linux to website, whose deps this job never installs. It only works locally
           # because you run it from ui/.
           tauri build --bundles appimage,deb --config '{"build":{"beforeBuildCommand":""}}'
+          # Ensure linuxdeploy-plugin-appimage exists in $HOME/.cache/tauri (newer Tauri CLI may use appimagetool).
+          if ! ls "$HOME"/.cache/tauri/linuxdeploy-plugin-appimage*.AppImage >/dev/null 2>&1; then
+            mkdir -p "$HOME/.cache/tauri"
+            curl -fsSL "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage" \
+              -o "$HOME/.cache/tauri/linuxdeploy-plugin-appimage-x86_64.AppImage"
+            chmod +x "$HOME/.cache/tauri/linuxdeploy-plugin-appimage-x86_64.AppImage"
+          fi
           # Strip the bundled TLS trust stack + gio modules out of the AppDir and repack: they are
           # coupled to the build host's config and leave the webview with no TLS backend anywhere
           # else. Repacking invalidates the bundler's signature, so the script re-signs — which is
