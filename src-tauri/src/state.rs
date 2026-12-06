@@ -1076,6 +1076,25 @@ impl AppState {
         clean_cand.or_else(|| items.first())
     }
 
+    /// Map a YouTube/InnerTube itag to a readable audio quality label.
+    fn quality_label_for_itag(itag: i64) -> Option<String> {
+        match itag {
+            774 => Some("OPUS 256 kbps".into()),
+            251 => Some("OPUS 160 kbps".into()),
+            250 => Some("OPUS 70 kbps".into()),
+            249 => Some("OPUS 50 kbps".into()),
+            141 => Some("AAC 256 kbps".into()),
+            140 => Some("AAC 128 kbps".into()),
+            139 => Some("AAC 48 kbps".into()),
+            328 => Some("DOLBY DIGITAL PLUS 384 kbps".into()),
+            327 => Some("AAC 256 kbps".into()),
+            171 => Some("VORBIS 128 kbps".into()),
+            18 => Some("AAC 96 kbps".into()),
+            id if id > 0 => Some("OPUS 128 kbps".into()),
+            _ => None,
+        }
+    }
+
     /// `is_upload` comes off the queue row, never off `/player`: the response that has to be
     /// handled here (LOGIN_REQUIRED) carries no `videoDetails` to read it from. Issue #71.
     pub(crate) async fn resolve(
@@ -1083,6 +1102,12 @@ impl AppState {
         video_id: &str,
         is_upload: bool,
     ) -> Result<PlaybackData, ResolveError> {
+        // Spotify Mode disables all YouTube Music streaming so playback stays strictly on Spotify Connect.
+        if crate::spotify_hybrid::is_active() {
+            return Err(ResolveError::OfflineMode(
+                "Spotify Mode is active — YouTube Music streaming is disabled".into(),
+            ));
+        }
         // If downloaded in Nocturne, play directly from disk (zero network, works offline).
         if let Some(downloaded) =
             crate::download::get_downloaded_file(&self.app, &self.db, video_id)
@@ -1245,14 +1270,7 @@ impl AppState {
                 // to the queue row's flag, which is exactly the thing that can't be trusted.
                 is_video: c.is_video,
                 stream_client: "cache".to_owned(),
-                audio_quality: match c.itag {
-                    251 => Some("OPUS 160 kbps".into()),
-                    250 => Some("OPUS 70 kbps".into()),
-                    249 => Some("OPUS 50 kbps".into()),
-                    140 => Some("AAC 128 kbps".into()),
-                    141 => Some("AAC 256 kbps".into()),
-                    _ => None,
-                },
+                audio_quality: Self::quality_label_for_itag(c.itag),
             });
         }
         let custom_priority = self.stream_client_priority();
@@ -1304,6 +1322,13 @@ impl AppState {
         duration_secs: Option<f64>,
         quality_override: Option<&str>,
     ) -> Result<PlaybackData, ResolveError> {
+        // Spotify Mode disables all YouTube Music downloads/streaming.
+        if crate::spotify_hybrid::is_active() {
+            return Err(ResolveError::OfflineMode(
+                "Spotify Mode is active — YouTube Music streaming is disabled".into(),
+            ));
+        }
+
         // If local library file, return it
         if let Some(path) = crate::local::song_path(video_id) {
             return crate::local::playback_data(video_id, path)
@@ -1383,7 +1408,7 @@ impl AppState {
                     thumbnail: None,
                     is_video: c.is_video,
                     stream_client: "cache".to_owned(),
-                    audio_quality: None,
+                    audio_quality: Self::quality_label_for_itag(c.itag),
                 });
             }
         } else {

@@ -673,10 +673,46 @@ pub fn detect_audio_quality(path: &str) -> Option<String> {
             }
         }
         _ => {
-            if !ext.is_empty() {
+            // Inspect magic bytes for cached/extensionless audio files (.audio, .cache, etc.).
+            if let Ok(mut f) = std::fs::File::open(p) {
+                use std::io::Read;
+                let mut hdr = [0u8; 12];
+                if f.read(&mut hdr).unwrap_or(0) >= 8 {
+                    if hdr.starts_with(b"fLaC") {
+                        return Some("LOSSLESS (FLAC)".to_string());
+                    }
+                    if hdr[0..4] == [0x1A, 0x45, 0xDF, 0xA3] {
+                        return Some(bitrate.map_or_else(
+                            || "OPUS 160 kbps".to_string(),
+                            |b| format!("OPUS {b} kbps"),
+                        ));
+                    }
+                    if hdr.starts_with(b"OggS") {
+                        return Some(
+                            bitrate
+                                .map_or_else(|| "OPUS".to_string(), |b| format!("OPUS {b} kbps")),
+                        );
+                    }
+                    if &hdr[4..8] == b"ftyp" {
+                        return Some(bitrate.map_or_else(
+                            || "AAC 128 kbps".to_string(),
+                            |b| format!("AAC {b} kbps"),
+                        ));
+                    }
+                    if hdr.starts_with(b"ID3") || (hdr[0] == 0xFF && (hdr[1] & 0xE0) == 0xE0) {
+                        return Some(
+                            bitrate.map_or_else(|| "MP3".to_string(), |b| format!("MP3 {b} kbps")),
+                        );
+                    }
+                    if hdr.starts_with(b"RIFF") {
+                        return Some("LOSSLESS (WAV)".to_string());
+                    }
+                }
+            }
+            if !ext.is_empty() && ext != "audio" && ext != "cache" {
                 Some(ext.to_uppercase())
             } else {
-                None
+                Some("OPUS 160 kbps".to_string())
             }
         }
     }

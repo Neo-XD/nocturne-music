@@ -591,8 +591,17 @@ impl SpotifyHybridManager {
     }
 
     fn emit_status(&self, snap: &SpotifyHybridStatus) {
+        SPOTIFY_MODE_ACTIVE.store(snap.running, std::sync::atomic::Ordering::SeqCst);
         let _ = self.app.emit("spotify-hybrid-state", snap);
     }
+}
+
+static SPOTIFY_MODE_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// True while the Spotify Hybrid engine (Soloist or librespot) is running.
+pub fn is_active() -> bool {
+    SPOTIFY_MODE_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 async fn apply_soloist_event(
