@@ -192,11 +192,6 @@ export const ON_REPEAT_ID = 'LIMUSIC_ON_REPEAT';
 export const LIKED_MUSIC_ID = 'VLLM';
 
 /**
- * Spotify Liked Songs browse ID. Handled via backend `fetch_spotify_liked_tracks`.
- */
-export const SPOTIFY_LIKED_ID = 'sp_liked';
-
-/**
  * YouTube Music's own Library ▸ Songs, despite the name: the songs saved to the account's library.
  * It browses like a playlist (no header, no sort menu), so `getPlaylist` reads it and the Library
  * page's Songs tab pages through it with `getPlaylistMore`.
@@ -366,6 +361,13 @@ export const setVolume = (volume: number) => invoke<void>('set_volume', { volume
 /** Tempo (0.25–2.0) + pitch (−12..=12 semitones). Not persisted: resets on restart. */
 export const setPlaybackParams = (speed: number, semitones: number) =>
 	invoke<void>('set_playback_params', { speed, semitones });
+
+export const setAudioFx = (
+	speed: number,
+	semitones: number,
+	reverb: number,
+	vocalReduction: number
+) => invoke<void>('set_audio_fx', { speed, semitones, reverb, vocalReduction });
 export const getQueue = () => invoke<QueueState>('get_queue');
 /** A video stream URL for the track's music video, or null when there isn't one. `maxHeight`
  *  caps the picture at what the box on screen can actually show. The bytes are proxied through
@@ -590,15 +592,13 @@ export const createPlaylist = (
 	title: string,
 	description?: string,
 	publicStatus?: boolean,
-	coverPath?: string,
-	platform?: 'ytm' | 'spotify'
+	coverPath?: string
 ) =>
 	invoke<string>('create_playlist', {
 		title,
 		description: description || undefined,
 		public: publicStatus,
-		coverPath: coverPath || undefined,
-		platform: platform || undefined
+		coverPath: coverPath || undefined
 	});
 /** Name / description / visibility, from the "Edit playlist" dialog. Leave a field out and
  *  YouTube is never told about it, so an untouched one can't be overwritten. */
@@ -790,17 +790,6 @@ export const listenbrainzConnect = (token: string, url?: string) =>
 	invoke<void>('listenbrainz_connect', { token, url });
 export const listenbrainzDisconnect = () => invoke<void>('listenbrainz_disconnect');
 export const listenbrainzStatus = () => invoke<ListenBrainzState>('listenbrainz_status');
-export const spotifyCreatePlaylist = (name: string, description?: string, isPublic?: boolean) =>
-	invoke<unknown>('spotify_create_playlist', { name, description, isPublic });
-export const spotifyReorderPlaylist = (
-	playlistId: string,
-	rangeStart: number,
-	insertBefore: number
-) => invoke<void>('spotify_reorder_playlist', { playlistId, rangeStart, insertBefore });
-export const spotifySetMatchOverride = (spotifyTrackId: string, ytVideoId: string | null) =>
-	invoke<void>('spotify_set_match_override', { spotifyTrackId, ytVideoId });
-export const spotifyGetMatchOverrides = () =>
-	invoke<Record<string, string>>('spotify_get_match_overrides');
 /** Opens the browser auth flow; the outcome arrives via onLastfmState, not this promise. */
 export const lastfmConnect = () => invoke<void>('lastfm_connect');
 /** Also cancels an in-flight connect (the auth poll checks and bails). */
@@ -1102,151 +1091,6 @@ export const getAudioDevices = () => invoke<AudioDeviceInfo>('get_audio_devices'
 export const setAudioDevice = (device: string) => invoke<void>('set_audio_device', { device });
 export const getDesktopEnvironment = () => invoke<string>('get_desktop_environment');
 
-// --- Spotify Account Linking (psst-style) ----------------------------------------------------
-export interface SpotifyAccountStatus {
-	linked: boolean;
-	username?: string | null;
-	display_name?: string | null;
-	user?: string | null;
-	product?: string | null;
-	avatar_url?: string | null;
-	auth_type?: string | null;
-}
-
-export const spotifyStartDevAuth = (clientId: string, clientSecret?: string) =>
-	invoke<string>('spotify_start_dev_auth', { clientId, clientSecret: clientSecret || null });
-export const spotifyCompleteDevAuth = (
-	clientId: string,
-	clientSecret: string | undefined,
-	codeOrUrl: string
-) =>
-	invoke<SpotifyAccountStatus>('spotify_complete_dev_auth', {
-		clientId,
-		clientSecret: clientSecret || null,
-		codeOrUrl
-	});
-export const spotifyLink = (spDc: string) =>
-	invoke<SpotifyAccountStatus>('spotify_link', { spDc });
-export const spotifyStatus = () => invoke<SpotifyAccountStatus>('spotify_status');
-export const spotifyUnlink = () => invoke<void>('spotify_unlink');
-export const onSpotifyLinked = (cb: (status: SpotifyAccountStatus) => void) =>
-	listen<SpotifyAccountStatus>('spotify-linked', (e) => cb(e.payload));
-
-export interface SpotifyPlaylistSummary {
-	id: string;
-	title: string;
-	subtitle?: string | null;
-	thumbnail?: string | null;
-	track_count?: number | null;
-	url: string;
-}
-
-export type SpotifyPlaylistSyncMode = 'seperate' | 'sync' | 'transfer';
-
-export const spotifyGetPlaylists = () =>
-	invoke<SpotifyPlaylistSummary[]>('spotify_get_playlists');
-export const spotifyGetPlaylist = (spotifyPlaylistId: string) =>
-	invoke<PlaylistPage>('spotify_get_playlist', { spotifyPlaylistId });
-export const spotifyGetLikedSongs = (offset?: number, limit?: number) =>
-	invoke<PlaylistPage>('spotify_get_liked_songs', { offset, limit });
-export const spotifyTransferToYtm = (spotifyPlaylistId: string) =>
-	invoke<string>('spotify_transfer_to_ytm', { spotifyPlaylistId });
-export const ytmTransferToSpotify = (ytmPlaylistId: string) =>
-	invoke<string>('ytm_transfer_to_spotify', { ytmPlaylistId });
-export const spotifyGetSyncMode = () =>
-	invoke<SpotifyPlaylistSyncMode>('spotify_get_sync_mode');
-export const spotifySetSyncMode = (mode: SpotifyPlaylistSyncMode) =>
-	invoke<void>('spotify_set_sync_mode', { mode });
-
-// --- Spotify Connect Receiver & Scrobbler ----------------------------------------------------
-export interface SpotifyConnectStatus {
-	enabled: boolean;
-	device_name: string;
-	device_id: string;
-	active: boolean;
-	scrobble_enabled: boolean;
-	total_scrobbles: number;
-}
-
-export interface SpotifyScrobbleRecord {
-	id: number;
-	title: string;
-	artist: string;
-	album: string | null;
-	spotify_id: string | null;
-	scrobbled_at: number;
-}
-
-export interface SpotifyConnectStateEvent {
-	active: boolean;
-	is_playing: boolean;
-	title: string | null;
-	artist: string | null;
-	album: string | null;
-	cover_url: string | null;
-	duration_ms: number;
-	position_ms: number;
-}
-
-export const spotifyConnectStatus = () =>
-	invoke<SpotifyConnectStatus>('spotify_connect_status');
-export const spotifyConnectSetEnabled = (enabled: boolean) =>
-	invoke<void>('spotify_connect_set_enabled', { enabled });
-export const spotifyConnectSetDeviceName = (name: string) =>
-	invoke<void>('spotify_connect_set_device_name', { name });
-export const spotifyConnectSetScrobbleEnabled = (enabled: boolean) =>
-	invoke<void>('spotify_connect_set_scrobble_enabled', { enabled });
-export const spotifyConnectGetScrobbles = (limit?: number) =>
-	invoke<SpotifyScrobbleRecord[]>('spotify_connect_get_scrobbles', { limit });
-export const onSpotifyConnectState = (cb: (event: SpotifyConnectStateEvent) => void) =>
-	listen<SpotifyConnectStateEvent>('spotify-connect-state', (e) => cb(e.payload));
-export const onSpotifyScrobbled = (cb: (event: SpotifyScrobbleRecord) => void) =>
-	listen<SpotifyScrobbleRecord>('spotify-scrobbled', (e) => cb(e.payload));
-
-export interface SpotifyDevice {
-	id: string | null;
-	is_active: boolean;
-	is_private_session: boolean;
-	is_restricted: boolean;
-	name: string;
-	device_type: string;
-	volume_percent: number | null;
-	supports_volume: boolean;
-}
-
-export interface SpotifyPlaybackTrack {
-	id: string | null;
-	name: string;
-	artists: string;
-	album_name: string | null;
-	album_cover_url: string | null;
-	duration_ms: number;
-}
-
-export interface SpotifyPlaybackState {
-	is_playing: boolean;
-	progress_ms: number | null;
-	device: SpotifyDevice | null;
-	item: SpotifyPlaybackTrack | null;
-	shuffle_state: boolean;
-	repeat_state: string;
-}
-
-export const spotifyGetDevices = () =>
-	invoke<SpotifyDevice[]>('spotify_get_devices');
-export const spotifyGetPlayback = () =>
-	invoke<SpotifyPlaybackState | null>('spotify_get_playback');
-export const spotifyTransferPlayback = (deviceId: string, play = true) =>
-	invoke<void>('spotify_transfer_playback', { deviceId, play });
-export const spotifyPlayPause = (play: boolean) =>
-	invoke<void>('spotify_play_pause', { play });
-export const spotifyNextTrack = () =>
-	invoke<void>('spotify_next_track');
-export const spotifyPreviousTrack = () =>
-	invoke<void>('spotify_previous_track');
-export const spotifySeek = (positionMs: number) =>
-	invoke<void>('spotify_seek', { positionMs });
-
 // --- PC Audio Music Recognition (Shazam / SongRec) ------------------------------------------
 export interface RecognizedSong {
 	found: boolean;
@@ -1397,6 +1241,78 @@ export const getLastfmStats = (period?: string) =>
 
 export const fetchImageDataUrl = (url: string) =>
 	invoke<string>('fetch_image_data_url', { url });
+
+// --- Hybrid Spotify Engine (Soloist Lossless + librespot 320 kbps) -------------------------
+export type SpotifyEngineMode = 'hybrid' | 'soloist_only' | 'librespot_only';
+
+export interface SpotifyHybridConfig {
+	mode: SpotifyEngineMode;
+	deviceName: string;
+	soloistPath: string | null;
+	librespotPath: string | null;
+	soloistApiKey: string;
+}
+
+export interface SpotifyTrackState {
+	uri: string;
+	title: string;
+	artist: string;
+	album: string;
+	artworkUrl: string | null;
+	durationMs: number;
+	positionMs: number;
+	isPlaying: boolean;
+	qualityLabel: string;
+}
+
+export interface SpotifyHybridStatus {
+	running: boolean;
+	activeBackend: 'soloist' | 'librespot' | 'stopped';
+	qualityTier: string;
+	soloistDetected: string | null;
+	librespotDetected: string | null;
+	wsConnected: boolean;
+	wsPort: number | null;
+	expiredBinary: boolean;
+	soloistDaysLeft: number | null;
+	soloistKeyConfigured: boolean;
+	lastError: string | null;
+	volume: number;
+	shuffle: boolean;
+	track: SpotifyTrackState | null;
+}
+
+export const spotifyHybridGetConfig = () =>
+	invoke<SpotifyHybridConfig>('spotify_hybrid_get_config');
+
+export const spotifyHybridSaveConfig = (config: SpotifyHybridConfig) =>
+	invoke<SpotifyHybridStatus>('spotify_hybrid_save_config', { config });
+
+export const spotifyHybridStatus = () =>
+	invoke<SpotifyHybridStatus>('spotify_hybrid_status');
+
+export const spotifyHybridRefresh = () =>
+	invoke<SpotifyHybridStatus>('spotify_hybrid_refresh');
+
+export const spotifyHybridStart = () =>
+	invoke<SpotifyHybridStatus>('spotify_hybrid_start');
+
+export const spotifyHybridStop = () =>
+	invoke<void>('spotify_hybrid_stop');
+
+export const spotifyHybridPairSoloist = () =>
+	invoke<string>('spotify_hybrid_pair_soloist');
+
+export const spotifyHybridDownloadSoloist = () =>
+	invoke<SpotifyHybridStatus>('spotify_hybrid_download_soloist');
+
+export const spotifyHybridCommand = (payload: Record<string, unknown>) =>
+	invoke<void>('spotify_hybrid_command', { payload });
+
+export const onSpotifyHybridState = (
+	cb: (status: SpotifyHybridStatus) => void
+): Promise<UnlistenFn> =>
+	listen<SpotifyHybridStatus>('spotify-hybrid-state', (e) => cb(e.payload));
 
 
 

@@ -213,12 +213,6 @@
 				target.getAttribute('rel')?.includes('noreferrer') ||
 				!href.startsWith(window.location.origin))
 		) {
-			const spMatch = href.match(/^https?:\/\/open\.spotify\.com\/(?:intl-[a-z]+\/)?playlist\/([a-zA-Z0-9_]+)/);
-			if (spMatch) {
-				e.preventDefault();
-				goto(`/playlist/sp_${spMatch[1]}`);
-				return;
-			}
 			e.preventDefault();
 			openExternal(href).catch((err) => console.error('Failed to open external URL:', err));
 		}

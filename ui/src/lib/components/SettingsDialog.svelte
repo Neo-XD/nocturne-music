@@ -79,6 +79,7 @@
 	import DiscordSettings from '$lib/components/DiscordSettings.svelte';
 	import DiscordIcon from '$lib/components/DiscordIcon.svelte';
 	import ScrobbleSettings from '$lib/components/ScrobbleSettings.svelte';
+	import SpotifyHybridSettings from '$lib/components/SpotifyHybridSettings.svelte';
 	import LastFmIcon from '$lib/components/LastFmIcon.svelte';
 	import GlobalHotkeysSettings from '$lib/components/GlobalHotkeysSettings.svelte';
 	import {
@@ -94,7 +95,6 @@
 	import ColorPicker from '$lib/components/ColorPicker.svelte';
 	import Changelog from '$lib/components/Changelog.svelte';
 	import AppleIcon from '$lib/components/icons/AppleIcon.svelte';
-	import SpotifyConnectSettings from '$lib/components/SpotifyConnectSettings.svelte';
 	import SpotifyIcon from '$lib/components/icons/SpotifyIcon.svelte';
 	import NocturneIcon from '$lib/components/icons/NocturneIcon.svelte';
 	import * as Popover from '$lib/components/ui/popover';
@@ -131,7 +131,7 @@
 	} from '$lib/updater.svelte';
 	import { getVersion } from '@tauri-apps/api/app';
 
-	type TabId = 'general' | 'themes' | 'playback' | 'addons' | 'discord' | 'scrobbling' | 'sync' | 'performance' | 'lyrics' | 'keybindings' | 'data' | 'about';
+	type TabId = 'general' | 'themes' | 'playback' | 'addons' | 'spotify' | 'discord' | 'scrobbling' | 'sync' | 'performance' | 'lyrics' | 'keybindings' | 'data' | 'about';
 	type TabSection = 'App' | 'Audio & Playback' | 'Integrations' | 'System';
 	const TABS: { id: TabId; section: TabSection; label: string; hint: string; icon?: typeof Settings02Icon; customIcon?: any }[] = [
 		{ id: 'general', section: 'App', label: 'General', hint: 'History, integrations and how the app starts.', icon: Settings02Icon },
@@ -141,6 +141,7 @@
 		{ id: 'lyrics', section: 'Audio & Playback', label: 'Lyrics', hint: 'Provider priority, sources and synchronization.', icon: Mic01Icon },
 		{ id: 'addons', section: 'Audio & Playback', label: 'Streaming Addons', hint: 'Community extensions to resolve FLAC, Hi-Res, and Dolby Atmos audio.', icon: Link04Icon },
 		{ id: 'sync', section: 'Integrations', label: 'Nocturne Sync', hint: 'Pair and control playback across PC and mobile devices.', icon: Wifi01Icon },
+		{ id: 'spotify', section: 'Integrations', label: 'Spotify Mode (Experimental)', hint: 'Experimental: Soloist Lossless + librespot 320 kbps engine (may interfere with Nocturne Sync).', customIcon: SpotifyIcon },
 		{ id: 'discord', section: 'Integrations', label: 'Discord RPC', hint: 'Rich presence, custom activity text and live preview.', customIcon: DiscordIcon },
 		{ id: 'scrobbling', section: 'Integrations', label: 'Scrobbling', hint: 'What Last.fm & ListenBrainz get, timing rules and edits.', customIcon: LastFmIcon },
 		{ id: 'performance', section: 'System', label: 'Performance', hint: 'RAM usage, graphics, animation speed and resource optimizations.', icon: FlashIcon },
@@ -180,6 +181,7 @@
 		{ tab: 'discord', title: 'Discord Rich Presence', keywords: 'rpc activity status' },
 		{ tab: 'scrobbling', title: 'Last.fm & ListenBrainz Scrobbling', keywords: 'scrobble history account' },
 		{ tab: 'sync', title: 'Nocturne Sync & Device Link', keywords: 'phone remote pair listen together' },
+		{ tab: 'spotify', title: 'Spotify Hybrid Mode (Soloist & librespot)', keywords: 'spotify lossless soloist librespot 320 ogg connect' },
 		{ tab: 'performance', title: 'Ultra-Low RAM Usage', keywords: 'ram memory tray unload webview suspend background timers' },
 		{ tab: 'performance', title: 'Reduce Motion & Blur', keywords: 'gpu hardware acceleration lag fps' },
 		{ tab: 'lyrics', title: 'Lyrics Animation Style', keywords: 'am-lyrics mobile spicy og static' },
@@ -560,52 +562,12 @@
 	let lastfmUser = $state<string | null>(null);
 	let lastfmConnecting = $state(false);
 
-	let spotifyStatus = $state<api.SpotifyAccountStatus>({ linked: false });
-	let spotifyConnecting = $state(false);
-	let spotifySpDcInput = $state('');
-	let showSpotifyInput = $state(false);
-
 	async function loadLastfm() {
 		try {
 			const s = await api.lastfmStatus();
 			lastfmConnected = s.connected;
 			lastfmUser = s.username ?? null;
 		} catch {}
-	}
-
-	async function loadSpotify() {
-		try {
-			spotifyStatus = await api.spotifyStatus();
-		} catch {}
-	}
-
-	async function linkSpotify() {
-		if (!spotifySpDcInput.trim()) {
-			toast.error('Please enter your sp_dc cookie');
-			return;
-		}
-		spotifyConnecting = true;
-		try {
-			const res = await api.spotifyLink(spotifySpDcInput.trim());
-			spotifyStatus = res;
-			spotifySpDcInput = '';
-			showSpotifyInput = false;
-			toast.success(res.display_name ? `Linked Spotify as ${res.display_name}` : 'Spotify account linked');
-		} catch (e) {
-			toast.error(String(e));
-		} finally {
-			spotifyConnecting = false;
-		}
-	}
-
-	async function unlinkSpotify() {
-		try {
-			await api.spotifyUnlink();
-			spotifyStatus = { linked: false };
-			toast.success('Spotify account unlinked');
-		} catch (e) {
-			toast.error(String(e));
-		}
 	}
 
 	async function connectLastfm() {
@@ -633,7 +595,6 @@
 	onMount(() => {
 		// Without this syncInfo stays null and the pairing PIN row cannot show the server's PIN.
 		void api.linkState().then(applyLinkState).catch(() => {});
-		void loadSpotify();
 		const sub = api.onLastfmState((s) => {
 			lastfmConnecting = false;
 			lastfmConnected = s.connected;
@@ -681,8 +642,7 @@
 				api.getSettings(),
 				api.getStreamClients(),
 				api.getClientLatencies().catch(() => []),
-				loadLastfm(),
-				loadSpotify()
+				loadLastfm()
 			]);
 			settings = s;
 			let clientOrder = c;
@@ -1925,22 +1885,7 @@
 										: 'Connect your Last.fm account to scrobble songs and update now playing.',
 									control: lastfmButton
 								})}
-								{@render row({
-									title: 'Spotify account linking',
-									desc: spotifyStatus.linked
-										? `Connected as ${spotifyStatus.display_name || spotifyStatus.username || 'Spotify User'}${spotifyStatus.product ? ` (${spotifyStatus.product})` : ''}.`
-										: 'Link your Spotify account via sp_dc cookie to sync your profile and library.',
-									control: spotifyButton,
-									below: showSpotifyInput ? spotifyInputSnippet : undefined
-								})}
 							</div>
-						</section>
-
-						<section class={GROUP}>
-							<h3 class={LABEL}>
-								Spotify Connect & Scrobbling
-							</h3>
-							<SpotifyConnectSettings />
 						</section>
 
 						<section class={GROUP}>
@@ -3067,6 +3012,8 @@
 						<DiscordSettings {settings} />
 					{:else if tab === 'scrobbling'}
 						<ScrobbleSettings {settings} />
+					{:else if tab === 'spotify'}
+						<SpotifyHybridSettings />
 					{:else if tab === 'sync'}
 						<section class={GROUP}>
 							<h3 class={LABEL}>Play Anywhere (Linked Devices)</h3>
@@ -4033,36 +3980,6 @@
 		</Button>
 	{/if}
 {/snippet}
-{#snippet spotifyButton()}
-	{#if spotifyStatus.linked}
-		<Button size="sm" variant="outline" onclick={unlinkSpotify}>Disconnect</Button>
-	{:else}
-		<Button size="sm" onclick={() => (showSpotifyInput = !showSpotifyInput)}>
-			{showSpotifyInput ? 'Cancel' : 'Link Spotify'}
-		</Button>
-	{/if}
-{/snippet}
-{#snippet spotifyInputSnippet()}
-	<div class="mt-2.5 space-y-2.5 rounded-xl border border-border/60 bg-muted/35 dark:bg-muted/20 p-3.5 backdrop-blur-md">
-		<div class="space-y-1">
-			<span class="text-xs font-semibold text-foreground">Direct Cookie Authentication (sp_dc)</span>
-			<p class="text-[11px] text-muted-foreground">
-				Link your Spotify account directly using your <code>sp_dc</code> cookie without requiring third-party API credentials (psst method).
-			</p>
-		</div>
-		<div class="flex items-center gap-2">
-			<Input
-				bind:value={spotifySpDcInput}
-				placeholder="Paste sp_dc cookie value..."
-				type="password"
-				class="h-8 text-xs font-mono"
-			/>
-			<Button size="sm" onclick={linkSpotify} disabled={spotifyConnecting || !spotifySpDcInput.trim()}>
-				{spotifyConnecting ? 'Connecting…' : 'Save & Link'}
-			</Button>
-		</div>
-	</div>
-{/snippet}
 {#snippet deviceLinkPanel()}
 	<div class="mt-2.5 space-y-3 rounded-xl border border-border/60 bg-muted/35 dark:bg-muted/20 p-3.5 backdrop-blur-md">
 		<div class="flex items-center justify-between gap-2">
@@ -4831,6 +4748,23 @@
 				+ Save
 			</button>
 		{/if}
+		<button
+			type="button"
+			onclick={() => {
+				const next = !appearance.lockAccent;
+				if (next && !custom.accent && effective.accent) {
+					setCustom({ accent: effective.accent });
+				}
+				setAppearance({ lockAccent: next });
+			}}
+			aria-pressed={appearance.lockAccent}
+			class="cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors {appearance.lockAccent
+				? 'border-primary bg-primary text-primary-foreground'
+				: 'border-border/70 bg-secondary/50 text-muted-foreground hover:bg-secondary hover:text-foreground'}"
+			title="Keep this accent color automatically applied when switching theme presets"
+		>
+			{appearance.lockAccent ? 'Locked' : 'Lock across presets'}
+		</button>
 		{#if savedAccents.length > 0}
 			<span class="mx-0.5 h-5 w-px bg-border/80"></span>
 			{#each savedAccents as hex (hex)}

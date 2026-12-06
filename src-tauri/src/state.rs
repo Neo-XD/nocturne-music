@@ -60,7 +60,6 @@ pub struct AppState {
     discord: Option<DiscordHandle>,
     /// Last.fm scrobbler. Same feed again; parks until a session key is set (titlebar button).
     pub lastfm: crate::lastfm::LastfmHandle,
-    pub spotify_connect: crate::spotify_connect::SpotifyConnectHandle,
     queue: Mutex<QueueState>,
     /// Bumped on every explicit `play`/jump so superseded async resolves discard their result
     /// (cancellation without JoinHandle bookkeeping). context/06 §6.
@@ -426,7 +425,6 @@ impl AppState {
         media: Option<MediaHandle>,
         discord: Option<DiscordHandle>,
         lastfm: crate::lastfm::LastfmHandle,
-        spotify_connect: crate::spotify_connect::SpotifyConnectHandle,
     ) -> Self {
         AppState {
             it,
@@ -443,7 +441,6 @@ impl AppState {
             media,
             discord,
             lastfm,
-            spotify_connect,
             queue: Mutex::new(QueueState::default()),
             is_playing: AtomicBool::new(false),
             generation: AtomicU64::new(0),
@@ -1040,6 +1037,7 @@ impl AppState {
         v
     }
 
+    #[allow(dead_code)]
     pub(crate) fn pick_best_search_match<'a>(
         items: &'a [innertube::SongItem],
         target_query: &str,
@@ -1085,54 +1083,9 @@ impl AppState {
         video_id: &str,
         is_upload: bool,
     ) -> Result<PlaybackData, ResolveError> {
-        let mut actual_id = video_id.to_string();
-        if let Some(sp_info) = video_id.strip_prefix("SP:") {
-            let parts: Vec<&str> = sp_info.split(':').collect();
-            let query = parts.get(1).and_then(|q| urlencoding::decode(q).ok()).unwrap_or_default();
-            let preview_url =
-                parts.get(2).and_then(|p| urlencoding::decode(p).ok()).unwrap_or_default();
-            let audio_source =
-                self.db.get_setting("audio_stream_source").unwrap_or_else(|| "ytm".to_string());
-
-            let valid_preview = reqwest::Url::parse(preview_url.trim())
-                .ok()
-                .filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some());
-            if audio_source == "spotify" {
-                if let Some(preview) = valid_preview {
-                    return Ok(PlaybackData {
-                        video_id: video_id.to_owned(),
-                        stream_url: preview.to_string(),
-                        itag: 140,
-                        headers: Default::default(),
-                        expires_in_seconds: 3600,
-                        loudness_db: None,
-                        playback_ping: None,
-                        title: None,
-                        artists: None,
-                        duration: None,
-                        thumbnail: None,
-                        is_video: Some(false),
-                        stream_client: "spotify".to_owned(),
-                        audio_quality: Some("Spotify Stream (Preview)".into()),
-                    });
-                }
-            }
-
-            if !self.is_offline_mode() {
-                if let Some(client) = self.clients.get(innertube::METADATA_CLIENT) {
-                    if let Ok(results) = self.it.search_songs(client, &query).await {
-                        if let Some(best) = Self::pick_best_search_match(&results.items, &query) {
-                            actual_id = best.video_id.clone();
-                        }
-                    }
-                }
-            }
-        }
-
         // If downloaded in Nocturne, play directly from disk (zero network, works offline).
         if let Some(downloaded) =
             crate::download::get_downloaded_file(&self.app, &self.db, video_id)
-                .or_else(|| crate::download::get_downloaded_file(&self.app, &self.db, &actual_id))
         {
             let p = std::path::Path::new(&downloaded.path);
             if p.is_file() {
@@ -1153,9 +1106,7 @@ impl AppState {
         }
 
         // If cached on disk from previous listening, play directly from local audio cache (zero network, instant startup).
-        if let Some(cached_path) = crate::cache::get_cached_audio(&self.app, video_id)
-            .or_else(|| crate::cache::get_cached_audio(&self.app, &actual_id))
-        {
+        if let Some(cached_path) = crate::cache::get_cached_audio(&self.app, video_id) {
             let path_str = cached_path.to_string_lossy().to_string();
             if crate::cache::is_valid_audio_file(&cached_path) {
                 if let Ok(mut data) = crate::local::playback_data(video_id, &path_str) {
@@ -1166,8 +1117,6 @@ impl AppState {
                 let _ = std::fs::remove_file(&cached_path);
             }
         }
-
-        let video_id = actual_id.as_str();
 
         // A local file is its own "stream": verify it is a registered library track before opening.
         if let Some(path) = crate::local::song_path(video_id) {
@@ -1355,50 +1304,6 @@ impl AppState {
         duration_secs: Option<f64>,
         quality_override: Option<&str>,
     ) -> Result<PlaybackData, ResolveError> {
-        let mut actual_id = video_id.to_string();
-        if let Some(sp_info) = video_id.strip_prefix("SP:") {
-            let parts: Vec<&str> = sp_info.split(':').collect();
-            let query = parts.get(1).and_then(|q| urlencoding::decode(q).ok()).unwrap_or_default();
-            let preview_url =
-                parts.get(2).and_then(|p| urlencoding::decode(p).ok()).unwrap_or_default();
-            let audio_source =
-                self.db.get_setting("audio_stream_source").unwrap_or_else(|| "ytm".to_string());
-
-            let valid_preview = reqwest::Url::parse(preview_url.trim())
-                .ok()
-                .filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some());
-            if audio_source == "spotify" {
-                if let Some(preview) = valid_preview {
-                    return Ok(PlaybackData {
-                        video_id: video_id.to_owned(),
-                        stream_url: preview.to_string(),
-                        itag: 140,
-                        headers: Default::default(),
-                        expires_in_seconds: 3600,
-                        loudness_db: None,
-                        playback_ping: None,
-                        title: None,
-                        artists: None,
-                        duration: None,
-                        thumbnail: None,
-                        is_video: Some(false),
-                        stream_client: "spotify".to_owned(),
-                        audio_quality: Some("Spotify Stream (Preview)".into()),
-                    });
-                }
-            }
-
-            if let Some(client) = self.clients.get(innertube::METADATA_CLIENT) {
-                if let Ok(results) = self.it.search_songs(client, &query).await {
-                    if let Some(best) = Self::pick_best_search_match(&results.items, &query) {
-                        actual_id = best.video_id.clone();
-                    }
-                }
-            }
-        }
-
-        let video_id = actual_id.as_str();
-
         // If local library file, return it
         if let Some(path) = crate::local::song_path(video_id) {
             return crate::local::playback_data(video_id, path)
@@ -2896,7 +2801,6 @@ impl AppState {
             d.set_track(item);
         }
         self.lastfm.set_track(item);
-        self.spotify_connect.set_track(item);
         if stream_client != "restored"
             && self.db.get_setting("track_notifications").as_deref() == Some("true")
         {
@@ -3204,14 +3108,6 @@ impl AppState {
             }
         }
 
-        let history_target =
-            self.db.get_setting("listening_history_target").unwrap_or_else(|| "both".to_string());
-
-        if history_target == "spotify" {
-            // User requested history only for Spotify, skip YouTube Music watch ping
-            return;
-        }
-
         if !self.history_enabled() || !self.it.is_logged_in() {
             return;
         }
@@ -3344,7 +3240,6 @@ impl AppState {
                 d.set_duration(dur);
             }
             self.lastfm.set_duration(dur);
-            self.spotify_connect.set_duration(dur);
         }
 
         let _ = self.app.emit("position", serde_json::json!({ "position": pos }));
@@ -3372,7 +3267,6 @@ impl AppState {
                 d.set_duration(secs);
             }
             self.lastfm.set_duration(secs);
-            self.spotify_connect.set_duration(secs);
         }
     }
 
@@ -3652,7 +3546,6 @@ impl AppState {
                 d.set_position(pos);
             }
             self.lastfm.set_position(pos);
-            self.spotify_connect.set_position(pos);
         }
     }
 
@@ -3769,8 +3662,8 @@ impl AppState {
             q.radio_seed = None; // guests never autoplay — the host drives
             q.source_name = None; // the host's context isn't known — header falls back
         }
-        // Reject local-file or custom-preview synthetic IDs from remote Listen Together peers.
-        if crate::local::is_local_song(&track.id) || track.id.starts_with("SP:") {
+        // Reject local-file synthetic IDs from remote Listen Together peers.
+        if crate::local::is_local_song(&track.id) {
             self.emit_error(&track.id, "Remote peer sent unsupported track scheme");
             return;
         }
@@ -3969,6 +3862,23 @@ impl AppState {
         self.showing_remote.load(Ordering::Relaxed)
     }
 
+    pub fn link_set_remote_volume(&self, volume: i64) -> bool {
+        let clamped = (volume.clamp(0, 100) as f64) / 100.0;
+        self.link_route(|_| Some(RemoteAction::SetVolume { volume: clamped }))
+    }
+
+    pub fn link_set_remote_audio_fx(
+        &self,
+        speed: f64,
+        semitones: i32,
+        reverb: f64,
+        vocal_reduction: f64,
+    ) -> bool {
+        self.link_route(|_| {
+            Some(RemoteAction::SetAudioFx { speed, semitones, reverb, vocal_reduction })
+        })
+    }
+
     fn link_route(&self, action: impl FnOnce(&RemoteView) -> Option<RemoteAction>) -> bool {
         if !self.showing_remote() {
             return false;
@@ -3999,6 +3909,20 @@ impl AppState {
                 RemoteAction::SetVolume { volume } => {
                     let v = (volume.clamp(0.0, 1.0) * 100.0).round() as i64;
                     crate::hotkeys::change_volume(self, &self.app, |_| v);
+                }
+                RemoteAction::SetAudioFx { speed, semitones, reverb, vocal_reduction } => {
+                    let _ = self.player.set_pitch(semitones);
+                    let _ = self.player.set_speed(speed);
+                    let _ = self.player.set_fx(reverb, vocal_reduction);
+                    let _ = self.app.emit(
+                        "audio_fx_changed",
+                        serde_json::json!({
+                            "speed": speed,
+                            "semitones": semitones,
+                            "reverb": reverb,
+                            "vocalReduction": vocal_reduction,
+                        }),
+                    );
                 }
                 RemoteAction::PlayTrack { track } => {
                     if crate::listentogether::shareable(&track) {

@@ -32,7 +32,6 @@
 	import CreatePlaylistDialog from './CreatePlaylistDialog.svelte';
 	import AppleIcon from '$lib/components/icons/AppleIcon.svelte';
 	import YtmIcon from '$lib/components/icons/YtmIcon.svelte';
-	import SpotifyIcon from '$lib/components/icons/SpotifyIcon.svelte';
 	import NocturneIcon from '$lib/components/icons/NocturneIcon.svelte';
 	import {
 		prefs,
@@ -41,8 +40,6 @@
 		personal,
 		ui,
 		np,
-		spotify,
-		loadSpotifyPlaylists,
 		toggleDevicesSidebar,
 		createLibraryPlaylist,
 		createPlaylistFolder,
@@ -57,21 +54,7 @@
 	import { mergeSaved, orderLibrary, type PlaylistFolder } from '$lib/personal';
 	import { PLAYLIST_DND_MIME, setDragPlaylist, setDragItem } from '$lib/dnd';
 
-	let activePlaylistTab = $state<'ytm' | 'spotify'>('ytm');
-	let playlistDialogPlatform = $state<'ytm' | 'spotify' | undefined>(undefined);
 	let statsDialogOpen = $state(false);
-	const isSpotifyOnly = $derived(!auth.account?.signedIn && spotify.status.linked);
-	$effect(() => {
-		if (isSpotifyOnly) {
-			activePlaylistTab = 'spotify';
-		}
-	});
-	const showDualTabs = $derived(
-		auth.account?.signedIn && spotify.status.linked && spotify.syncMode === 'seperate'
-	);
-	const showSpotifySection = $derived(
-		(showDualTabs && activePlaylistTab === 'spotify') || isSpotifyOnly
-	);
 
 	const isActive = (href: string) =>
 		href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href);
@@ -296,176 +279,50 @@
 	</div>
 
 	<!-- Playlists & Folders. On the collapsed rail, shows playlist icons. On expanded, shows full names & folders. -->
-	{#if auth.account?.signedIn || playlists.length || rootFolders.length || (spotify.status.linked && (spotify.playlists.length || spotify.loadingPlaylists))}
+	{#if auth.account?.signedIn || playlists.length || rootFolders.length}
 		<div class="mt-2 flex min-h-0 flex-1 flex-col pt-1">
 			{#if collapsed}
 				<!-- Collapsed Icon Rail View -->
-				{#if showDualTabs}
-					<div class="mb-2 flex items-center justify-center gap-1">
-						<button
-							type="button"
-							class="h-6 w-6 rounded flex items-center justify-center transition-colors cursor-pointer {activePlaylistTab === 'ytm' ? 'bg-primary/20 text-primary' : 'text-muted-foreground hover:text-foreground'}"
-							onclick={() => (activePlaylistTab = 'ytm')}
-							title="YouTube Music Playlists"
-						>
-							<HugeiconsIcon icon={MusicNote01Icon} class="h-3 w-3" />
-						</button>
-						<button
-							type="button"
-							class="h-6 w-6 rounded flex items-center justify-center transition-colors cursor-pointer {activePlaylistTab === 'spotify' ? 'bg-emerald-500/20 text-emerald-400' : 'text-muted-foreground hover:text-foreground'}"
-							onclick={() => {
-								activePlaylistTab = 'spotify';
-								if (!spotify.playlists.length) loadSpotifyPlaylists();
-							}}
-							title="Spotify Playlists"
-						>
-							<svg class="h-3 w-3" viewBox="0 0 24 24" fill="currentColor">
-								<path d="M12 2C6.477 2 2 6.477 2 12c0 5.524 4.477 10 10 10 5.524 0 10-4.476 10-10 0-5.523-4.476-10-10-10zm4.586 14.424a.627.627 0 0 1-.86.208c-2.355-1.439-5.32-1.765-8.812-.966a.625.625 0 0 1-.277-1.22c3.824-.874 7.099-.508 9.74 1.107.292.179.387.568.209.871zm1.226-2.723a.784.784 0 0 1-1.077.26c-2.695-1.656-6.804-2.136-9.992-1.168a.785.785 0 1 1-.462-1.501c3.642-1.106 8.188-.574 11.27 1.321a.784.784 0 0 1 .261 1.088zm.105-2.833c-3.232-1.919-8.566-2.096-11.657-1.157a.94.94 0 1 1-.552-1.8c3.553-1.078 9.444-.87 13.14 1.323a.94.94 0 0 1-.931 1.634z"/>
-							</svg>
-						</button>
-					</div>
-				{/if}
-
-				{#if showSpotifySection}
+				{#if auth.account?.signedIn}
 					<div class="mb-2 flex justify-center">
 						<Button
 							variant="outline"
 							size="icon-sm"
-							class="h-8 w-8 rounded-lg border-dashed border-border/80 text-muted-foreground hover:border-emerald-400 hover:text-emerald-400 transition-colors cursor-pointer"
-							onclick={() => {
-								playlistDialogPlatform = 'spotify';
-								playlistDialogOpen = true;
-							}}
-							title="New Spotify playlist"
+							class="h-8 w-8 rounded-lg border-dashed border-border/80 text-muted-foreground hover:border-primary hover:text-primary transition-colors cursor-pointer"
+							onclick={() => (playlistDialogOpen = true)}
+							title="New playlist"
 						>
 							<HugeiconsIcon icon={Add01Icon} class="h-3.5 w-3.5" />
 						</Button>
 					</div>
-
-					<div class="min-h-0 flex-1 overflow-y-auto space-y-1.5 py-1 flex flex-col items-center [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-						{@render collapsedSpotifyLikedButton()}
-						{#each spotify.playlists as pl (pl.id)}
-							{@render collapsedSpotifyPlaylistButton(pl)}
-						{:else}
-							{#if spotify.loadingPlaylists}
-								<div class="h-4 w-4 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent"></div>
-							{/if}
-						{/each}
-					</div>
-				{:else}
-					{#if auth.account?.signedIn}
-						<div class="mb-2 flex justify-center">
-							<Button
-								variant="outline"
-								size="icon-sm"
-								class="h-8 w-8 rounded-lg border-dashed border-border/80 text-muted-foreground hover:border-primary hover:text-primary transition-colors cursor-pointer"
-								onclick={() => {
-									playlistDialogPlatform = 'ytm';
-									playlistDialogOpen = true;
-								}}
-								title="New playlist"
-							>
-								<HugeiconsIcon icon={Add01Icon} class="h-3.5 w-3.5" />
-							</Button>
-						</div>
-					{/if}
-
-					<div class="min-h-0 flex-1 overflow-y-auto space-y-1.5 py-1 flex flex-col items-center [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-						{#each playlists as pl, i (pl.id)}
-							{@render collapsedPlaylistButton(pl)}
-							{#if pinnedCount && i === pinnedCount - 1}
-								<div class="my-1 h-px w-6 bg-border/60"></div>
-							{/if}
-						{:else}
-							{#if library.loading}
-								<div class="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent"></div>
-							{/if}
-						{/each}
-					</div>
-				{/if}
-			{:else}
-				{#if showDualTabs}
-					<!-- Dual tabs switcher -->
-					<div class="mb-2 flex items-center p-0.5 rounded-lg bg-muted/60 text-xs">
-						<button
-							type="button"
-							class="flex-1 py-1 rounded-md font-medium text-center transition-all cursor-pointer {activePlaylistTab === 'ytm' ? 'bg-background shadow-xs text-foreground' : 'text-muted-foreground hover:text-foreground'}"
-							onclick={() => (activePlaylistTab = 'ytm')}
-						>
-							YouTube Music
-						</button>
-						<button
-							type="button"
-							class="flex-1 py-1 rounded-md font-medium text-center transition-all cursor-pointer {activePlaylistTab === 'spotify' ? 'bg-background shadow-xs text-emerald-400 font-semibold' : 'text-muted-foreground hover:text-foreground'}"
-							onclick={() => {
-								activePlaylistTab = 'spotify';
-								if (!spotify.playlists.length) loadSpotifyPlaylists();
-							}}
-						>
-							Spotify
-						</button>
-					</div>
 				{/if}
 
-				{#if showSpotifySection}
-					<div class="mb-2 flex items-center justify-between px-1">
-						<span class="text-[11px] font-semibold text-muted-foreground/80 uppercase tracking-wider flex items-center gap-1.5">
-							<svg class="h-3 w-3 text-emerald-400" viewBox="0 0 24 24" fill="currentColor">
-								<path d="M12 2C6.477 2 2 6.477 2 12c0 5.524 4.477 10 10 10 5.524 0 10-4.476 10-10 0-5.523-4.476-10-10-10zm4.586 14.424a.627.627 0 0 1-.86.208c-2.355-1.439-5.32-1.765-8.812-.966a.625.625 0 0 1-.277-1.22c3.824-.874 7.099-.508 9.74 1.107.292.179.387.568.209.871zm1.226-2.723a.784.784 0 0 1-1.077.26c-2.695-1.656-6.804-2.136-9.992-1.168a.785.785 0 1 1-.462-1.501c3.642-1.106 8.188-.574 11.27 1.321a.784.784 0 0 1 .261 1.088zm.105-2.833c-3.232-1.919-8.566-2.096-11.657-1.157a.94.94 0 1 1-.552-1.8c3.553-1.078 9.444-.87 13.14 1.323a.94.94 0 0 1-.931 1.634z"/>
-							</svg>
-							Spotify Playlists
-						</span>
-						<div class="flex items-center gap-1">
-							<button
-								type="button"
-								class="p-1 text-muted-foreground hover:text-emerald-400 transition-colors cursor-pointer rounded hover:bg-emerald-500/10"
-								onclick={() => {
-									playlistDialogPlatform = 'spotify';
-									playlistDialogOpen = true;
-								}}
-								title="New Spotify playlist"
-							>
-								<HugeiconsIcon icon={Add01Icon} class="h-3.5 w-3.5" />
-							</button>
-							<button
-								type="button"
-								class="p-1 text-muted-foreground hover:text-emerald-400 transition-colors cursor-pointer rounded hover:bg-emerald-500/10"
-								onclick={() => loadSpotifyPlaylists()}
-								title="Refresh Spotify playlists"
-							>
-								<HugeiconsIcon icon={ListRestartIcon} class="h-3.5 w-3.5 {spotify.loadingPlaylists ? 'animate-spin' : ''}" />
-							</button>
-						</div>
-					</div>
-					<div class="min-h-0 flex-1 overflow-y-auto space-y-0.5">
-						{@render spotifyLikedRow()}
-						{#each spotify.playlists as pl (pl.id)}
-							{@render spotifyPlaylistRow(pl)}
-						{:else}
-							{#if spotify.loadingPlaylists}
-								<p class="px-3 py-2 text-xs text-muted-foreground">Loading Spotify playlists…</p>
-							{:else}
-								<p class="px-3 py-2 text-xs text-muted-foreground">No Spotify playlists found.</p>
-							{/if}
-						{/each}
-					</div>
-				{:else}
-					<!-- Action Header -->
-					<div class="mb-2 flex items-center gap-1.5">
-						{#if auth.account?.signedIn}
-							<Button
-								variant="outline"
-								size="sm"
-								class="h-8 flex-1 gap-1.5 text-xs cursor-pointer"
-								onclick={() => {
-									playlistDialogPlatform = 'ytm';
-									playlistDialogOpen = true;
-								}}
-							>
-								<HugeiconsIcon icon={Add01Icon} class="h-3.5 w-3.5" />
-								<span>New playlist</span>
-							</Button>
+				<div class="min-h-0 flex-1 overflow-y-auto space-y-1.5 py-1 flex flex-col items-center [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+					{#each playlists as pl, i (pl.id)}
+						{@render collapsedPlaylistButton(pl)}
+						{#if pinnedCount && i === pinnedCount - 1}
+							<div class="my-1 h-px w-6 bg-border/60"></div>
 						{/if}
+					{:else}
+						{#if library.loading}
+							<div class="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent"></div>
+						{/if}
+					{/each}
+				</div>
+			{:else}
+				<!-- Action Header -->
+				<div class="mb-2 flex items-center gap-1.5">
+					{#if auth.account?.signedIn}
+						<Button
+							variant="outline"
+							size="sm"
+							class="h-8 flex-1 gap-1.5 text-xs cursor-pointer"
+							onclick={() => (playlistDialogOpen = true)}
+						>
+							<HugeiconsIcon icon={Add01Icon} class="h-3.5 w-3.5" />
+							<span>New playlist</span>
+						</Button>
+					{/if}
 						<Button
 							variant="ghost"
 							size="icon-sm"
@@ -582,12 +439,11 @@
 							{/each}
 						</div>
 					</div>
-				{/if}
 			{/if}
 		</div>
 
 		<!-- New Playlist Modal with Picture & Description -->
-		<CreatePlaylistDialog bind:open={playlistDialogOpen} initialPlatform={playlistDialogPlatform} />
+		<CreatePlaylistDialog bind:open={playlistDialogOpen} />
 
 		<!-- New Folder Modal -->
 		<Dialog.Root bind:open={folderDialogOpen}>
@@ -815,117 +671,4 @@
 		</a>
 		<PlaylistMenu item={pl} triggerClass="hidden" />
 	</div>
-{/snippet}
-
-{#snippet spotifyPlaylistRow(pl: api.SpotifyPlaylistSummary)}
-	<div class="group/row relative flex items-center justify-between rounded-lg py-1 pl-2 pr-2 hover:bg-sidebar-accent/50 transition-colors">
-		<a
-			href="/playlist/sp_{encodeURIComponent(pl.id)}"
-			onclick={(e) => {
-				e.preventDefault();
-				goto(`/playlist/sp_${encodeURIComponent(pl.id)}`);
-			}}
-			class="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
-			title="{pl.title}"
-		>
-			<div class="relative h-9 w-9 shrink-0 overflow-hidden rounded-md bg-muted">
-				{#if pl.thumbnail}
-					<img src={pl.thumbnail} alt="" class="h-full w-full object-cover" loading="lazy" />
-				{:else}
-					<div class="flex h-full w-full items-center justify-center bg-emerald-500/20 text-emerald-400">
-						<svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
-							<path d="M12 2C6.477 2 2 6.477 2 12c0 5.524 4.477 10 10 10 5.524 0 10-4.476 10-10 0-5.523-4.476-10-10-10zm4.586 14.424a.627.627 0 0 1-.86.208c-2.355-1.439-5.32-1.765-8.812-.966a.625.625 0 0 1-.277-1.22c3.824-.874 7.099-.508 9.74 1.107.292.179.387.568.209.871zm1.226-2.723a.784.784 0 0 1-1.077.26c-2.695-1.656-6.804-2.136-9.992-1.168a.785.785 0 1 1-.462-1.501c3.642-1.106 8.188-.574 11.27 1.321a.784.784 0 0 1 .261 1.088zm.105-2.833c-3.232-1.919-8.566-2.096-11.657-1.157a.94.94 0 1 1-.552-1.8c3.553-1.078 9.444-.87 13.14 1.323a.94.94 0 0 1-.931 1.634z"/>
-						</svg>
-					</div>
-				{/if}
-			</div>
-			<div class="min-w-0 flex-1">
-				<div class="truncate text-[13px] font-medium leading-tight text-foreground">{pl.title}</div>
-				{#if pl.subtitle}
-					<div class="truncate text-[11px] text-muted-foreground">{pl.subtitle}</div>
-				{/if}
-			</div>
-		</a>
-		<button
-			type="button"
-			class="opacity-0 group-hover/row:opacity-100 px-1.5 py-0.5 text-muted-foreground hover:text-emerald-400 hover:bg-emerald-500/10 transition rounded text-[10px] font-semibold cursor-pointer shrink-0"
-			onclick={async () => {
-				toast.info(`Transferring "${pl.title}" to YouTube Music...`);
-				try {
-					const res = await api.spotifyTransferToYtm(pl.id);
-					toast.success(res);
-				} catch (e) {
-					toast.error(String(e));
-				}
-			}}
-			title="Transfer this playlist to YouTube Music"
-		>
-			Transfer
-		</button>
-	</div>
-{/snippet}
-
-{#snippet collapsedSpotifyPlaylistButton(pl: api.SpotifyPlaylistSummary)}
-	<a
-		href="/playlist/sp_{encodeURIComponent(pl.id)}"
-		onclick={(e) => {
-			e.preventDefault();
-			goto(`/playlist/sp_${encodeURIComponent(pl.id)}`);
-		}}
-		class="relative flex h-9 w-9 items-center justify-center rounded-lg transition-transform duration-150 hover:scale-105 hover:bg-sidebar-accent/50 cursor-pointer {isActive('/playlist/sp_' + pl.id) ? 'bg-sidebar-accent/60 ring-1 ring-primary/60' : ''}"
-		title="{pl.title}"
-	>
-		<div class="relative h-7 w-7 shrink-0 overflow-hidden rounded-md bg-muted shadow-xs">
-			{#if pl.thumbnail}
-				<img src={pl.thumbnail} alt="" class="h-full w-full object-cover" loading="lazy" />
-			{:else}
-				<div class="flex h-full w-full items-center justify-center bg-emerald-500/20 text-emerald-400">
-					<svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor">
-						<path d="M12 2C6.477 2 2 6.477 2 12c0 5.524 4.477 10 10 10 5.524 0 10-4.476 10-10 0-5.523-4.476-10-10-10zm4.586 14.424a.627.627 0 0 1-.86.208c-2.355-1.439-5.32-1.765-8.812-.966a.625.625 0 0 1-.277-1.22c3.824-.874 7.099-.508 9.74 1.107.292.179.387.568.209.871zm1.226-2.723a.784.784 0 0 1-1.077.26c-2.695-1.656-6.804-2.136-9.992-1.168a.785.785 0 1 1-.462-1.501c3.642-1.106 8.188-.574 11.27 1.321a.784.784 0 0 1 .261 1.088zm.105-2.833c-3.232-1.919-8.566-2.096-11.657-1.157a.94.94 0 1 1-.552-1.8c3.553-1.078 9.444-.87 13.14 1.323a.94.94 0 0 1-.931 1.634z"/>
-					</svg>
-				</div>
-			{/if}
-		</div>
-	</a>
-{/snippet}
-
-{#snippet spotifyLikedRow()}
-	<div class="group/row relative flex items-center justify-between rounded-lg py-1 pl-2 pr-2 hover:bg-sidebar-accent/50 transition-colors mb-0.5">
-		<a
-			href="/playlist/sp_liked"
-			onclick={(e) => {
-				e.preventDefault();
-				goto('/playlist/sp_liked');
-			}}
-			class="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
-			title="Spotify Liked Songs"
-		>
-			<div class="relative h-9 w-9 shrink-0 overflow-hidden rounded-md bg-gradient-to-br from-emerald-600 to-teal-800 flex items-center justify-center text-white shadow-xs">
-				<HugeiconsIcon icon={FavouriteIcon} class="h-4.5 w-4.5 fill-white text-white" />
-			</div>
-			<div class="min-w-0 flex-1">
-				<div class="truncate text-[13px] font-semibold leading-tight text-foreground flex items-center gap-1.5">
-					<span>Liked Songs</span>
-					<span class="inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-500/15 text-emerald-400">Spotify</span>
-				</div>
-				<div class="truncate text-[11px] text-muted-foreground">Your saved Spotify tracks</div>
-			</div>
-		</a>
-	</div>
-{/snippet}
-
-{#snippet collapsedSpotifyLikedButton()}
-	<a
-		href="/playlist/sp_liked"
-		onclick={(e) => {
-			e.preventDefault();
-			goto('/playlist/sp_liked');
-		}}
-		class="relative flex h-9 w-9 items-center justify-center rounded-lg transition-transform duration-150 hover:scale-105 hover:bg-sidebar-accent/50 cursor-pointer mb-1 {isActive('/playlist/sp_liked') ? 'bg-sidebar-accent/60 ring-1 ring-emerald-500/60' : ''}"
-		title="Spotify Liked Songs"
-	>
-		<div class="relative h-7 w-7 shrink-0 overflow-hidden rounded-md bg-gradient-to-br from-emerald-600 to-teal-800 flex items-center justify-center text-white shadow-xs">
-			<HugeiconsIcon icon={FavouriteIcon} class="h-3.5 w-3.5 fill-white text-white" />
-		</div>
-	</a>
 {/snippet}

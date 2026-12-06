@@ -34,7 +34,7 @@ fn dir_size(path: &Path) -> u64 {
 }
 
 pub fn is_valid_audio_bytes(bytes: &[u8]) -> bool {
-    if bytes.len() < 512 {
+    if bytes.len() < 12 {
         return false;
     }
     let len = bytes.len().min(128);
@@ -90,7 +90,7 @@ pub fn is_valid_audio_file(path: &Path) -> bool {
     }
     let Ok(mut f) = fs::File::open(path) else { return false };
     use std::io::Read;
-    let mut header = [0u8; 64];
+    let mut header = [0u8; 512];
     let Ok(n) = f.read(&mut header) else { return false };
     if n < 12 {
         return false;

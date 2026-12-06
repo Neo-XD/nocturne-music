@@ -129,6 +129,8 @@ export const appearance = $state({
 	openPlayerOnPlay: true,
 	/** Take the accent colour from the playing track's cover, crossfading on each change. */
 	artworkAccent: false,
+	/** Keep the user's chosen accent color automatically applied across theme preset switches. */
+	lockAccent: false,
 	/** Disable heavy CSS backdrop-blur and transparency for max rendering speed on low-end devices. */
 	reduceTransparency: false,
 	/** Reduce animations and transitions across the interface for battery saving and low-spec PCs. */
@@ -363,7 +365,9 @@ export function applyTheme(id: ThemeId): void {
 		localStorage.setItem(PREVIOUS_KEY, previousTheme);
 	}
 	theme.id = validId;
-	custom.accent = null;
+	if (!appearance.lockAccent) {
+		custom.accent = null;
+	}
 	persist();
 	apply();
 	localStorage.setItem(KEY, theme.id);
@@ -614,7 +618,7 @@ export function initTheme(): void {
 	}
 	try {
 		const saved = JSON.parse(localStorage.getItem(APPEARANCE_KEY) ?? '{}');
-		for (const k of ['artworkBackground', 'tabbedPlayer', 'openPlayerOnPlay', 'artworkAccent', 'reduceTransparency', 'reduceMotion'] as const) {
+		for (const k of ['artworkBackground', 'tabbedPlayer', 'openPlayerOnPlay', 'artworkAccent', 'lockAccent', 'reduceTransparency', 'reduceMotion'] as const) {
 			if (typeof saved?.[k] === 'boolean') appearance[k] = saved[k];
 		}
 		for (const k of [

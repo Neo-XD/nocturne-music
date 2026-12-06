@@ -1,7 +1,4 @@
 <script lang="ts">
-	// "Advanced": tempo and pitch for what's playing, from the player bar's ⋮ menu. Both apply on
-	// every step (no Apply button), and neither is persisted: mpv comes up at 1.00x / 0 on every
-	// launch, so `playback` holding them is the whole state.
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import {
 		AudioWave02Icon,
@@ -13,15 +10,20 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { inRoom } from '$lib/lt.svelte';
-	import { playback, setTempoPitch as apply } from '$lib/player.svelte';
+	import { playback, setAudioFx as applyFx } from '$lib/player.svelte';
 
 	let { open = $bindable(false) }: { open: boolean } = $props();
 
-	// 0.25 → 2.00 in 0.05 steps, and the index is the source of truth. Storing the float and
-	// searching the list back for it (Metrolist's version) walks off the end of the array the
-	// moment anything sets a speed that isn't one of these 36 exact values.
 	const SPEEDS = Array.from({ length: 36 }, (_, i) => Math.round((0.25 + i * 0.05) * 100) / 100);
 	const SEMITONES = { min: -12, max: 12 };
+
+	const PRESETS = [
+		{ label: 'Original', speed: 1.0, semitones: 0, reverb: 0 },
+		{ label: 'Slowed + Reverb', speed: 0.85, semitones: -1, reverb: 0.55 },
+		{ label: 'Sped Up', speed: 1.25, semitones: 4, reverb: 0 },
+		{ label: 'Deep Slowed', speed: 0.8, semitones: -3, reverb: 0.65 },
+		{ label: 'Nightcore', speed: 1.25, semitones: 3, reverb: 0 }
+	];
 
 	let speedIndex = $derived(Math.max(0, SPEEDS.indexOf(playback.speed)));
 </script>
@@ -60,23 +62,53 @@
 {/snippet}
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="gap-5 sm:max-w-sm">
+	<Dialog.Content class="gap-5 sm:max-w-md">
 		<div class="grid gap-1">
-			<Dialog.Title class="text-lg font-semibold">Tempo and pitch</Dialog.Title>
+			<Dialog.Title class="text-lg font-semibold">Audio Effects</Dialog.Title>
 			<Dialog.Description class="text-xs text-muted-foreground">
-				Applies to everything you play, until you change it back or restart the app.
+				Tempo, pitch, room reverb, and karaoke vocal remover. Syncs to your connected Play Anywhere
+				device when mirroring playback.
 			</Dialog.Description>
 		</div>
 
+		<!-- Square FX Presets -->
+		<div class="flex flex-wrap gap-1.5">
+			{#each PRESETS as preset (preset.label)}
+				{@const active =
+					Math.abs(playback.speed - preset.speed) < 0.02 &&
+					playback.semitones === preset.semitones &&
+					Math.abs(playback.reverb - preset.reverb) < 0.04}
+				<button
+					type="button"
+					onclick={() =>
+						applyFx(
+							inRoom() ? playback.speed : preset.speed,
+							preset.semitones,
+							preset.reverb,
+							playback.vocalReduction
+						)}
+					class="rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer {active
+						? 'border-primary bg-primary text-primary-foreground'
+						: 'border-border/70 bg-muted/40 text-foreground hover:bg-muted'}"
+				>
+					{preset.label}
+				</button>
+			{/each}
+		</div>
+
 		<div class="flex flex-col gap-4">
-			<!-- Tempo moves you off the shared clock, so it's out while a room is on. Pitch is yours
-			     alone: it changes nothing about when the next track starts. -->
 			{#if !inRoom()}
 				{@render stepper(
 					FastForwardIcon,
 					'Tempo',
 					`${playback.speed.toFixed(2)}x`,
-					(d) => apply(SPEEDS[speedIndex + d], playback.semitones),
+					(d) =>
+						applyFx(
+							SPEEDS[speedIndex + d],
+							playback.semitones,
+							playback.reverb,
+							playback.vocalReduction
+						),
 					speedIndex === 0,
 					speedIndex === SPEEDS.length - 1
 				)}
@@ -85,15 +117,72 @@
 				AudioWave02Icon,
 				'Pitch',
 				playback.semitones > 0 ? `+${playback.semitones}` : String(playback.semitones),
-				(d) => apply(playback.speed, playback.semitones + d),
+				(d) =>
+					applyFx(
+						playback.speed,
+						playback.semitones + d,
+						playback.reverb,
+						playback.vocalReduction
+					),
 				playback.semitones === SEMITONES.min,
 				playback.semitones === SEMITONES.max
 			)}
+
+			<!-- Room Reverb Slider -->
+			<div class="space-y-1.5">
+				<div class="flex items-center justify-between text-sm">
+					<span class="text-foreground">Reverb</span>
+					<span class="text-xs font-medium tabular-nums text-muted-foreground">
+						{playback.reverb <= 0.005 ? 'Off' : `${Math.round(playback.reverb * 100)}%`}
+					</span>
+				</div>
+				<input
+					type="range"
+					min="0"
+					max="1"
+					step="0.05"
+					value={playback.reverb}
+					oninput={(e) =>
+						applyFx(
+							playback.speed,
+							playback.semitones,
+							parseFloat(e.currentTarget.value),
+							playback.vocalReduction
+						)}
+					class="w-full accent-primary cursor-pointer"
+				/>
+			</div>
+
+			<!-- Vocal Remover (Karaoke) Slider -->
+			<div class="space-y-1.5">
+				<div class="flex items-center justify-between text-sm">
+					<span class="text-foreground">Vocal Remover (Karaoke)</span>
+					<span class="text-xs font-medium tabular-nums text-muted-foreground">
+						{playback.vocalReduction <= 0.005
+							? 'Off'
+							: `${Math.round(playback.vocalReduction * 100)}%`}
+					</span>
+				</div>
+				<input
+					type="range"
+					min="0"
+					max="1"
+					step="0.05"
+					value={playback.vocalReduction}
+					oninput={(e) =>
+						applyFx(
+							playback.speed,
+							playback.semitones,
+							playback.reverb,
+							parseFloat(e.currentTarget.value)
+						)}
+					class="w-full accent-primary cursor-pointer"
+				/>
+			</div>
 		</div>
 
 		<div class="flex justify-end gap-2">
-			<!-- Reset does not close: you're usually resetting to hear the difference. -->
-			<Button variant="outline" size="sm" onclick={() => apply(1, 0)}>Reset</Button>
+			<Button variant="outline" size="sm" onclick={() => applyFx(1, 0, 0, 0)}>Reset</Button>
 			<Button size="sm" onclick={() => (open = false)}>Done</Button>
 		</div>
 	</Dialog.Content>

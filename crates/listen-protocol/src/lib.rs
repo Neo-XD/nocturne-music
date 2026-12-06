@@ -164,6 +164,13 @@ pub enum RemoteAction {
     SetVolume {
         volume: f64,
     },
+    /// Audio FX: tempo (0.5..=2.0), pitch semitones (-12..=12), reverb (0.0..=1.0), vocal_reduction (0.0..=1.0).
+    SetAudioFx {
+        speed: f64,
+        semitones: i32,
+        reverb: f64,
+        vocal_reduction: f64,
+    },
     /// One song, with its radio behind it.
     PlayTrack {
         track: Track,

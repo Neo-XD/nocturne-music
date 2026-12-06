@@ -93,6 +93,8 @@ struct AudioFilters {
     eq_enabled: bool,
     eq_preamp_db: f64,
     eq_bands: Vec<EqBand>,
+    reverb: f64,
+    vocal_reduction: f64,
 }
 
 /// Internal events from each deck's event loop to the central arbiter.
@@ -402,6 +404,8 @@ impl Player {
             af.eq_enabled = shared.eq_enabled;
             af.eq_preamp_db = shared.eq_preamp_db;
             af.eq_bands = shared.eq_bands.clone();
+            af.reverb = shared.reverb;
+            af.vocal_reduction = shared.vocal_reduction;
         }
         active.apply_af()?;
         active.mpv.command("loadfile", &[url, "replace"])?;
@@ -450,6 +454,8 @@ impl Player {
             af.eq_enabled = shared.eq_enabled;
             af.eq_preamp_db = shared.eq_preamp_db;
             af.eq_bands = shared.eq_bands.clone();
+            af.reverb = shared.reverb;
+            af.vocal_reduction = shared.vocal_reduction;
         }
         standby.apply_af()?;
         // Pre-load paused so it buffers and is ready to start playing instantly with 0 latency
@@ -676,6 +682,26 @@ impl Player {
         Ok(())
     }
 
+    /// Sets room reverb (0.0..=1.0) and vocal reduction (0.0..=1.0) across both decks.
+    pub fn set_fx(&self, reverb: f64, vocal_reduction: f64) -> Result<(), Error> {
+        let rev = if reverb.is_finite() { reverb.clamp(0.0, 1.0) } else { 0.0 };
+        let voc = if vocal_reduction.is_finite() { vocal_reduction.clamp(0.0, 1.0) } else { 0.0 };
+        {
+            let mut shared = self.shared_af.lock().unwrap();
+            shared.reverb = rev;
+            shared.vocal_reduction = voc;
+        }
+        for deck in [&self.deck_a, &self.deck_b] {
+            {
+                let mut af = deck.af.lock().unwrap();
+                af.reverb = rev;
+                af.vocal_reduction = voc;
+            }
+            let _ = deck.apply_af();
+        }
+        Ok(())
+    }
+
     /// Crossfade duration in seconds (0.0 = disabled).
     pub fn set_crossfade(&self, secs: f64) -> Result<(), Error> {
         let secs = secs.max(0.0);
@@ -835,6 +861,23 @@ fn af_chain(af: &AudioFilters) -> String {
             2f64.powf(af.semitones as f64 / 12.0)
         ));
     }
+
+    // Karaoke vocal remover via mid-side center attenuation.
+    if af.vocal_reduction.is_finite() && af.vocal_reduction > 0.005 {
+        let mlev = (1.0 - af.vocal_reduction.clamp(0.0, 1.0) * 0.92).clamp(0.08, 1.0);
+        chain.push(format!("lavfi=[stereotools=mlev={mlev:.3}:slev=1.0]"));
+    }
+
+    // Room/hall reverb via multi-tap stereo echo.
+    if af.reverb.is_finite() && af.reverb > 0.005 {
+        let r = af.reverb.clamp(0.0, 1.0);
+        let d1 = (0.18 + r * 0.42).clamp(0.05, 0.65);
+        let d2 = (0.10 + r * 0.30).clamp(0.05, 0.48);
+        let ms1 = (40.0 + r * 45.0).round() as u32;
+        let ms2 = (90.0 + r * 95.0).round() as u32;
+        chain.push(format!("lavfi=[aecho=0.82:0.88:{ms1}|{ms2}:{d1:.2}|{d2:.2}]"));
+    }
+
     chain.join(",")
 }
 

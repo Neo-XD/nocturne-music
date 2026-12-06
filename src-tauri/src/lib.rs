@@ -27,7 +27,7 @@ mod orchestrator;
 mod potoken;
 pub mod recognition;
 mod session;
-mod spotify_connect;
+pub mod spotify_hybrid;
 mod state;
 #[cfg(target_os = "windows")]
 mod taskbar;
@@ -344,7 +344,6 @@ pub fn run() {
 
             // Last.fm + ListenBrainz multi-scrobbler — parks until a session key or token exists.
             let lastfm = lastfm::spawn(&db);
-            let spotify_connect = spotify_connect::spawn(&db, handle.clone());
 
             // Listen Together session (context/19). Server URL is a DB setting so "home PC → VPS" is
             // config, not a rebuild. The sync channel feeds the guest-playback bridge below.
@@ -370,7 +369,6 @@ pub fn run() {
                 media,
                 discord,
                 lastfm,
-                spotify_connect,
             ));
             app.manage(app_state.clone());
             app_state.set_auto_pause_enabled(
@@ -402,6 +400,11 @@ pub fn run() {
             let hotkeys_cfg = hotkeys::load_config(&app_state.db);
             let hotkeys_mgr = Arc::new(hotkeys::HotkeysManager::new(hotkeys_cfg.clone()));
             app.manage(hotkeys_mgr.clone());
+            let spotify_mgr = Arc::new(spotify_hybrid::SpotifyHybridManager::new(
+                handle.clone(),
+                app_state.db.clone(),
+            ));
+            app.manage(spotify_mgr);
             let reg_res = hotkeys_mgr.apply_config(&handle, hotkeys_cfg);
             if !reg_res.success {
                 tracing::warn!(errors = ?reg_res.errors, "some global hotkeys could not be registered on startup");
@@ -582,6 +585,7 @@ pub fn run() {
             commands::seek,
             commands::set_volume,
             commands::set_playback_params,
+            commands::set_audio_fx,
             commands::get_queue,
             commands::get_playback,
             commands::video_stream,
@@ -669,10 +673,6 @@ pub fn run() {
             commands::listenbrainz_disconnect,
             commands::listenbrainz_status,
             commands::listenbrainz_profile,
-            commands::spotify_create_playlist,
-            commands::spotify_reorder_playlist,
-            commands::spotify_set_match_override,
-            commands::spotify_get_match_overrides,
             commands::lastfm_profile,
             commands::lastfm_preview,
             commands::release_notes,
@@ -696,30 +696,6 @@ pub fn run() {
             commands::get_audio_devices,
             commands::set_audio_device,
             commands::get_desktop_environment,
-            commands::spotify_start_dev_auth,
-            commands::spotify_complete_dev_auth,
-            commands::spotify_link,
-            commands::spotify_status,
-            commands::spotify_unlink,
-            commands::spotify_get_playlists,
-            commands::spotify_get_playlist,
-            commands::spotify_get_liked_songs,
-            commands::spotify_transfer_to_ytm,
-            commands::ytm_transfer_to_spotify,
-            commands::spotify_get_sync_mode,
-            commands::spotify_set_sync_mode,
-            commands::spotify_connect_status,
-            commands::spotify_connect_set_enabled,
-            commands::spotify_connect_set_device_name,
-            commands::spotify_connect_set_scrobble_enabled,
-            commands::spotify_connect_get_scrobbles,
-            commands::spotify_get_devices,
-            commands::spotify_get_playback,
-            commands::spotify_transfer_playback,
-            commands::spotify_play_pause,
-            commands::spotify_next_track,
-            commands::spotify_previous_track,
-            commands::spotify_seek,
             recognition::recognize_song_signature,
             recognition::capture_pc_audio,
             commands::get_global_hotkeys,
@@ -743,6 +719,15 @@ pub fn run() {
             commands::create_comment_reply,
             commands::get_local_stats,
             commands::lastfm_stats,
+            commands::spotify_hybrid_get_config,
+            commands::spotify_hybrid_save_config,
+            commands::spotify_hybrid_status,
+            commands::spotify_hybrid_refresh,
+            commands::spotify_hybrid_start,
+            commands::spotify_hybrid_stop,
+            commands::spotify_hybrid_pair_soloist,
+            commands::spotify_hybrid_download_soloist,
+            commands::spotify_hybrid_command,
             commands::fetch_image_data_url,
         ])
         .on_window_event(|window, event| {

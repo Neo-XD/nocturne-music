@@ -1,4 +1,4 @@
-//! Tauri commands — the ONLY API the UI calls. context/11 UI contract. No YouTube shapes leak
+//! Tauri commands â€” the ONLY API the UI calls. context/11 UI contract. No YouTube shapes leak
 //! past here; the UI never sees a stream URL.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +30,7 @@ pub async fn search_videos(state: St<'_>, query: String) -> Result<Vec<SongItem>
     Ok(result.items)
 }
 
-/// Unfiltered search → categorized sections for the search page.
+/// Unfiltered search â†’ categorized sections for the search page.
 #[tauri::command]
 pub async fn search_all(state: St<'_>, query: String) -> Result<SearchResults, String> {
     let client = metadata_client(&state)?;
@@ -52,25 +52,17 @@ pub async fn search_cards(
 /// with its metadata without another round-trip.
 #[tauri::command]
 pub async fn play(state: St<'_>, item: SongItem) -> Result<(), String> {
-    let state = state.inner().clone();
-    if state.spotify_connect.is_active() {
-        let _ = spotify_play_pause_impl(&state, false).await;
-    }
-    state.play_song(item).await;
+    state.inner().clone().play_song(item).await;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn play_index(state: St<'_>, index: usize) -> Result<(), String> {
-    let state = state.inner().clone();
-    if state.spotify_connect.is_active() {
-        let _ = spotify_play_pause_impl(&state, false).await;
-    }
-    state.play_index(index).await;
+    state.inner().clone().play_index(index).await;
     Ok(())
 }
 
-/// Remove an upcoming track from the queue (not the one playing). Guests are add-only — blocked
+/// Remove an upcoming track from the queue (not the one playing). Guests are add-only â€” blocked
 /// inside AppState.
 #[tauri::command]
 pub async fn remove_from_queue(state: St<'_>, index: usize) -> Result<(), String> {
@@ -78,7 +70,7 @@ pub async fn remove_from_queue(state: St<'_>, index: usize) -> Result<(), String
     Ok(())
 }
 
-/// "Play next" from a ⋯ menu: one track or a whole album/playlist, inserted right after the
+/// "Play next" from a â‹¯ menu: one track or a whole album/playlist, inserted right after the
 /// current song (behind any earlier manual adds). `from` is the album/playlist title, which heads
 /// the block in the queue panel.
 #[tauri::command]
@@ -101,7 +93,7 @@ pub async fn move_in_queue(state: St<'_>, from: usize, to: usize) -> Result<(), 
 
 /// "Add to queue": the tracks go at the back of the "Next in queue" block, so they play after
 /// everything already queued by hand and ahead of the playing context (and its radio/filler).
-/// `from` heads the block in the queue panel; `continuation` is the source page's next-page token —
+/// `from` heads the block in the queue panel; `continuation` is the source page's next-page token â€”
 /// the rest of a long playlist is walked in in the background.
 #[tauri::command]
 pub async fn add_to_queue(
@@ -123,18 +115,12 @@ pub async fn clear_queued(state: St<'_>) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn next_track(state: St<'_>) -> Result<(), String> {
-    if state.spotify_connect.is_active() {
-        return spotify_next_track_impl(&state).await;
-    }
     state.inner().clone().next_in_queue().await;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn prev_track(state: St<'_>) -> Result<(), String> {
-    if state.spotify_connect.is_active() {
-        return spotify_previous_track_impl(&state).await;
-    }
     state.inner().clone().prev_in_queue().await;
     Ok(())
 }
@@ -145,7 +131,7 @@ pub async fn toggle_shuffle(state: St<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// `mode` ∈ "off" | "all" | "one".
+/// `mode` âˆˆ "off" | "all" | "one".
 #[tauri::command]
 pub async fn set_repeat(state: St<'_>, mode: String) -> Result<(), String> {
     let mode = match mode.as_str() {
@@ -160,27 +146,22 @@ pub async fn set_repeat(state: St<'_>, mode: String) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn toggle_pause(state: St<'_>) -> Result<(), String> {
-    let state = state.inner().clone();
-    if state.spotify_connect.is_active() {
-        let is_playing =
-            state.spotify_connect.get_current_state().map(|s| s.is_playing).unwrap_or(false);
-        return spotify_play_pause_impl(&state, !is_playing).await;
-    }
-    state.resume_or_toggle().await;
+    state.inner().clone().resume_or_toggle().await;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn seek(state: St<'_>, position: f64) -> Result<(), String> {
-    if state.spotify_connect.is_active() {
-        return spotify_seek_impl(&state, (position * 1000.0) as u64).await;
-    }
     // Routed through AppState so a Listen Together host broadcasts the seek and a guest is blocked.
     state.user_seek(position).await
 }
 
 #[tauri::command]
 pub async fn set_volume(state: St<'_>, volume: i64) -> Result<(), String> {
+    if state.link_set_remote_volume(volume) {
+        let _ = state.app.emit("volume", volume);
+        return Ok(());
+    }
     state.player.set_volume(volume).map_err(|e| e.to_string())?;
     if volume > 0 {
         crate::hotkeys::LAST_NONZERO_VOLUME.store(volume, std::sync::atomic::Ordering::Relaxed);
@@ -188,20 +169,38 @@ pub async fn set_volume(state: St<'_>, volume: i64) -> Result<(), String> {
     // There is one volume and there can be two windows (the mini player). Without this the one
     // that didn't move the slider keeps showing the old level and lies about what you're hearing.
     let _ = state.app.emit("volume", volume);
-    if state.spotify_connect.is_active() {
-        let _ = spotify_set_volume_impl(&state, volume.clamp(0, 100) as u8).await;
-    }
     Ok(())
 }
 
-/// Tempo (0.25–2.0) and pitch (−12..=12 semitones), the "Advanced" dialog. Volatile by design:
+/// Tempo (0.25â€“2.0) and pitch (âˆ’12..=12 semitones), the "Advanced" dialog. Volatile by design:
 /// both reset to 1.0 / 0 on restart, so nobody wonders next week why everything sounds wrong.
 #[tauri::command]
 pub async fn set_playback_params(state: St<'_>, speed: f64, semitones: i32) -> Result<(), String> {
+    if state.link_set_remote_audio_fx(speed, semitones, 0.0, 0.0) {
+        return Ok(());
+    }
     // Pitch first: it's the one that can fail (no librubberband), and it rolls itself back, so a
     // failure leaves nothing applied and the UI can revert both steppers together.
     state.player.set_pitch(semitones).map_err(|e| e.to_string())?;
     state.player.set_speed(speed).map_err(|e| e.to_string())
+}
+
+/// Full Audio FX (tempo, pitch semitones, room reverb 0..1, vocal remover 0..1).
+/// Routes to the active Play Anywhere device when mirroring remote playback.
+#[tauri::command]
+pub async fn set_audio_fx(
+    state: St<'_>,
+    speed: f64,
+    semitones: i32,
+    reverb: f64,
+    vocal_reduction: f64,
+) -> Result<(), String> {
+    if state.link_set_remote_audio_fx(speed, semitones, reverb, vocal_reduction) {
+        return Ok(());
+    }
+    state.player.set_pitch(semitones).map_err(|e| e.to_string())?;
+    state.player.set_speed(speed).map_err(|e| e.to_string())?;
+    state.player.set_fx(reverb, vocal_reduction).map_err(|e| e.to_string())
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -257,7 +256,7 @@ pub async fn get_desktop_environment() -> Result<String, String> {
 fn mark_frontend_bridge_ok() {
     static ONCE: AtomicBool = AtomicBool::new(false);
     if !ONCE.swap(true, Ordering::Relaxed) {
-        tracing::info!("webview bridge OK — main window mounted and round-tripped");
+        tracing::info!("webview bridge OK â€” main window mounted and round-tripped");
     }
 }
 
@@ -386,7 +385,7 @@ pub async fn set_setting(
         return Err(format!("unknown setting: {key}"));
     }
     state.db.set_setting(&key, &value);
-    // Presence connects/clears the moment it's toggled — the user shouldn't have to skip a track
+    // Presence connects/clears the moment it's toggled â€” the user shouldn't have to skip a track
     // to see it take effect.
     if key == "discord_rpc" {
         state.set_discord_enabled(value == "true");
@@ -443,7 +442,7 @@ pub async fn set_setting(
         state.db.clear_lyrics_cache();
     }
     // Registers/removes the login autostart entry on toggle; the OS persists it from there.
-    // ponytail: no startup re-sync against the OS state — add reconciliation only if drift is
+    // ponytail: no startup re-sync against the OS state â€” add reconciliation only if drift is
     // ever reported.
     if key == "autostart" {
         use tauri_plugin_autostart::ManagerExt;
@@ -491,7 +490,7 @@ pub async fn benchmark_stream_clients(
 ///
 /// Same runtime-scope trick as local artwork (`local::allow_covers`): the static asset scope stays
 /// empty, and only the exact file gets a URL. The extension check keeps the command from being a
-/// general "give the page a URL for any path on this machine" — today only the main window holds a
+/// general "give the page a URL for any path on this machine" â€” today only the main window holds a
 /// capability to call commands at all, and this stays safe if that ever widens.
 #[tauri::command]
 pub async fn allow_font_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
@@ -746,7 +745,7 @@ pub async fn get_library_subscriptions(state: St<'_>) -> Result<Vec<BrowseItem>,
     state.it.library_subscriptions(client).await.map_err(|e| e.to_string())
 }
 
-/// A playlist or album page. `id` is the browseId (`VL…` / `MPRE…`); Liked Songs is `VLLM`, and
+/// A playlist or album page. `id` is the browseId (`VLâ€¦` / `MPREâ€¦`); Liked Songs is `VLLM`, and
 /// `ON_REPEAT_ID` is the local auto-playlist rather than anything YouTube knows about.
 ///
 /// `sort` asks YouTube for the tracks in a given order; `None` gets whatever order the account
@@ -758,9 +757,6 @@ pub async fn get_playlist(
     sort: Option<PlaylistSort>,
     desc: Option<bool>,
 ) -> Result<PlaylistPage, String> {
-    if let Some(sp_id) = id.strip_prefix("sp_") {
-        return get_spotify_playlist_page(&state, sp_id).await;
-    }
     if id == ON_REPEAT_ID {
         let items = on_repeat_songs(&state);
         return Ok(PlaylistPage {
@@ -799,7 +795,7 @@ pub async fn set_playlist_sort(
     state.it.playlist_set_sort(client, &playlist_id, sort).await.map_err(|e| e.to_string())
 }
 
-/// videoId → how many times it was played, over the same trailing window On Repeat is built from
+/// videoId â†’ how many times it was played, over the same trailing window On Repeat is built from
 /// (the history table is pruned to it, so there is no older data to offer). Feeds the playlist
 /// page's "Most played" sort; a track the map doesn't mention has not been played this month.
 #[tauri::command]
@@ -862,7 +858,7 @@ pub async fn get_playlist_more(
     state.it.playlist_continuation(client, &token).await.map_err(|e| e.to_string())
 }
 
-/// An album page. `id` is the album browseId (`MPRE…`).
+/// An album page. `id` is the album browseId (`MPREâ€¦`).
 #[tauri::command]
 pub async fn get_album(state: St<'_>, id: String) -> Result<AlbumPage, String> {
     // A local album is built from SQLite, so it opens the same page while offline (local.rs).
@@ -878,7 +874,7 @@ pub async fn get_album(state: St<'_>, id: String) -> Result<AlbumPage, String> {
     state.it.album(client, &id).await.map_err(|e| e.to_string())
 }
 
-/// An artist page. `id` is the channel browseId (`UC…`).
+/// An artist page. `id` is the channel browseId (`UCâ€¦`).
 #[tauri::command]
 pub async fn get_artist(state: St<'_>, id: String) -> Result<ArtistPage, String> {
     let client = metadata_client(&state)?;
@@ -933,7 +929,7 @@ pub async fn get_browse_grid(
 /// `source_id` (the page's playlist/album playlist id) makes autoplay continue with that
 /// context's radio when the queue runs out. `source_name` (the page title) feeds the queue
 /// panel's "Next from" header; `shuffle: true` (page Shuffle buttons) turns shuffle on for
-/// this queue — pass the items in their real order, the backend shuffles. `continuation` is the
+/// this queue â€” pass the items in their real order, the backend shuffles. `continuation` is the
 /// page's next-page token when it has one: pass the tracks that are loaded and the backend walks
 /// the rest into the queue in the background, so playback starts on page 1.
 #[tauri::command]
@@ -947,9 +943,6 @@ pub async fn play_playlist(
     continuation: Option<String>,
 ) -> Result<(), String> {
     let state = state.inner().clone();
-    if state.spotify_connect.is_active() {
-        let _ = spotify_play_pause_impl(&state, false).await;
-    }
     state
         .play_tracks(items, start, source_id, source_name, shuffle.unwrap_or(false), continuation)
         .await;
@@ -958,7 +951,7 @@ pub async fn play_playlist(
 
 /// Start a radio seeded on a song, artist, album or playlist (context/08). `kind` is
 /// `song` | `artist` | `album` | `playlist`; `id` is the videoId (song) or browseId/playlistId
-/// (everything else) — the backend resolves it to a radio playlist. `name` titles the queue.
+/// (everything else) â€” the backend resolves it to a radio playlist. `name` titles the queue.
 ///
 /// Starting a song radio on the track that's already playing keeps it playing and replaces only
 /// what comes after it; every other case replaces the queue.
@@ -973,7 +966,7 @@ pub async fn start_radio(
     state.start_radio(&kind, &id, name).await
 }
 
-// --- write actions (context/01 ✎, context/15) ----------------------------------------------
+// --- write actions (context/01 âœŽ, context/15) ----------------------------------------------
 
 fn require_login(state: &Arc<AppState>) -> Result<&innertube::YouTubeClient, String> {
     if !state.it.is_logged_in() {
@@ -986,122 +979,15 @@ fn require_login(state: &Arc<AppState>) -> Result<&innertube::YouTubeClient, Str
 /// mutually exclusive, so a dislike un-likes in the same call and the UI never has to send two.
 #[tauri::command]
 pub async fn rate(state: St<'_>, video_id: String, rating: Rating) -> Result<(), String> {
-    if video_id.starts_with("SP:") || !state.it.is_logged_in() {
-        if !state.db.get_setting("spotify_token").unwrap_or_default().is_empty()
-            || !state.db.get_setting("spotify_refresh_token").unwrap_or_default().is_empty()
-        {
-            let track_id = if video_id.starts_with("SP:") {
-                let parts: Vec<&str> = video_id.split(':').collect();
-                parts.get(1).copied().unwrap_or(video_id.as_str()).to_string()
-            } else {
-                let mut query = String::new();
-                if let Some(dl) = state.db.get_downloaded_track(&video_id) {
-                    query = format!("{} {}", dl.title, dl.artist);
-                } else if let Ok(ytm_client) = metadata_client(&state) {
-                    if let Ok(next) = state.it.next(ytm_client, Some(&video_id), None).await {
-                        if let Some(curr) = next.items.iter().find(|i| i.video_id == video_id) {
-                            query = format!("{} {}", curr.title, curr.artists);
-                        }
-                    }
-                }
-                if query.is_empty() {
-                    query = video_id.clone();
-                }
-                let mut token = get_spotify_token(&state).await?;
-                let http_client = crate::http::client();
-                let mut search_res = http_client
-                    .get("https://api.spotify.com/v1/search")
-                    .query(&[("q", query.as_str()), ("type", "track"), ("limit", "1")])
-                    .header("Authorization", format!("Bearer {token}"))
-                    .send()
-                    .await
-                    .map_err(|e| format!("Spotify search error: {e}"))?;
-                if search_res.status() == reqwest::StatusCode::UNAUTHORIZED {
-                    if let Ok(new_tok) = refresh_spotify_dev_token(&state).await {
-                        token = new_tok;
-                        search_res = http_client
-                            .get("https://api.spotify.com/v1/search")
-                            .query(&[("q", query.as_str()), ("type", "track"), ("limit", "1")])
-                            .header("Authorization", format!("Bearer {token}"))
-                            .send()
-                            .await
-                            .map_err(|e| format!("Spotify search error: {e}"))?;
-                    }
-                }
-                let s_json: serde_json::Value =
-                    search_res.json().await.map_err(|e| e.to_string())?;
-                let matched =
-                    s_json["tracks"]["items"].as_array().and_then(|a| a.first()).ok_or_else(
-                        || format!("Could not find matching track for \"{query}\" on Spotify"),
-                    )?;
-                matched["id"].as_str().unwrap_or_default().to_string()
-            };
-
-            let mut token = get_spotify_token(&state).await?;
-            let http_client = crate::http::client();
-            let put_or_delete_url = format!("https://api.spotify.com/v1/me/tracks?ids={track_id}");
-
-            let mut res = match rating {
-                Rating::Like => {
-                    http_client
-                        .put(&put_or_delete_url)
-                        .header("Authorization", format!("Bearer {token}"))
-                        .header("Content-Length", "0")
-                        .send()
-                        .await
-                }
-                Rating::Dislike | Rating::Indifferent => {
-                    http_client
-                        .delete(&put_or_delete_url)
-                        .header("Authorization", format!("Bearer {token}"))
-                        .header("Content-Length", "0")
-                        .send()
-                        .await
-                }
-            }
-            .map_err(|e| format!("Spotify rating request error: {e}"))?;
-
-            if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-                if let Ok(new_tok) = refresh_spotify_dev_token(&state).await {
-                    token = new_tok;
-                    res = match rating {
-                        Rating::Like => {
-                            http_client
-                                .put(&put_or_delete_url)
-                                .header("Authorization", format!("Bearer {token}"))
-                                .header("Content-Length", "0")
-                                .send()
-                                .await
-                        }
-                        Rating::Dislike | Rating::Indifferent => {
-                            http_client
-                                .delete(&put_or_delete_url)
-                                .header("Authorization", format!("Bearer {token}"))
-                                .header("Content-Length", "0")
-                                .send()
-                                .await
-                        }
-                    }
-                    .map_err(|e| format!("Spotify rating request error: {e}"))?;
-                }
-            }
-
-            if !res.status().is_success() {
-                let err_txt = res.text().await.unwrap_or_default();
-                return Err(format!("Spotify rating failed: {err_txt}"));
-            }
-            return Ok(());
-        }
-    }
-
     let client = require_login(&state)?;
     // Before the write, not after: a `refresh_rating` round trip already in flight was asked
     // before this rating existed, so its answer is stale from here on either way (issue #93).
     state.rate_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    state.it.rate(client, &video_id, rating).await.map_err(|e| e.to_string())
+    state.it.rate(client, &video_id, rating).await.map_err(|e| e.to_string())?;
+    Ok(())
 }
 
-/// Save an album to the library, or remove it. `playlist_id` is the album's `OLAK5uy_…`
+/// Save an album to the library, or remove it. `playlist_id` is the album's `OLAK5uy_â€¦`
 /// (`AlbumPage.playlistId`).
 #[tauri::command]
 pub async fn set_album_saved(
@@ -1141,7 +1027,7 @@ const PLAYLIST_INDEX_TTL_SECS: i64 = 6 * 3600;
 /// and no more, which beats one pathological list turning a sync into hundreds of requests.
 const PLAYLIST_INDEX_MAX_PAGES: usize = 50;
 
-/// videoId → the ids of your playlists holding it, straight from SQLite with no network at all,
+/// videoId â†’ the ids of your playlists holding it, straight from SQLite with no network at all,
 /// so a track list can draw the "saved" mark on its first paint. Empty until the first sync.
 #[tauri::command]
 pub fn playlist_index(state: St<'_>) -> std::collections::HashMap<String, Vec<String>> {
@@ -1212,7 +1098,7 @@ pub async fn sync_playlist_index(
     Ok(state.db.playlist_memberships())
 }
 
-/// `false` means the playlist already had the track and YouTube added nothing — not an error, but
+/// `false` means the playlist already had the track and YouTube added nothing â€” not an error, but
 /// the UI must not draw an optimistic row for it (there is no real row to remove later).
 #[tauri::command]
 pub async fn add_to_playlist(
@@ -1220,9 +1106,6 @@ pub async fn add_to_playlist(
     playlist_id: String,
     video_id: String,
 ) -> Result<bool, String> {
-    if let Some(sp_id) = playlist_id.strip_prefix("sp_") {
-        return spotify_add_to_playlist(&state, sp_id, &video_id).await;
-    }
     let client = editable_playlist(&state, &playlist_id)?;
     let added =
         state.it.playlist_add(client, &playlist_id, &video_id).await.map_err(|e| e.to_string())?;
@@ -1239,9 +1122,6 @@ pub async fn remove_from_playlist(
     video_id: String,
     set_video_id: String,
 ) -> Result<(), String> {
-    if let Some(sp_id) = playlist_id.strip_prefix("sp_") {
-        return spotify_remove_from_playlist(&state, sp_id, &video_id).await;
-    }
     let client = editable_playlist(&state, &playlist_id)?;
     state
         .it
@@ -1259,9 +1139,6 @@ pub async fn remove_many_from_playlist(
     playlist_id: String,
     tracks: Vec<(String, String)>,
 ) -> Result<(), String> {
-    if let Some(sp_id) = playlist_id.strip_prefix("sp_") {
-        return spotify_remove_many_from_playlist(&state, sp_id, &tracks).await;
-    }
     let client = editable_playlist(&state, &playlist_id)?;
     state
         .it
@@ -1282,55 +1159,8 @@ pub async fn create_playlist(
     description: Option<String>,
     public: Option<bool>,
     cover_path: Option<String>,
-    platform: Option<String>,
+    _platform: Option<String>,
 ) -> Result<String, String> {
-    if platform.as_deref() == Some("spotify") {
-        let mut token = get_spotify_token(&state).await?;
-        let http_client = crate::http::client();
-        let is_public = public.unwrap_or(false);
-        let create_body = serde_json::json!({
-            "name": title,
-            "description": description.as_deref().unwrap_or("Created via Nocturne"),
-            "public": is_public
-        });
-
-        let mut create_res = http_client
-            .post("https://api.spotify.com/v1/me/playlists")
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Content-Type", "application/json")
-            .json(&create_body)
-            .send()
-            .await
-            .map_err(|e| format!("Failed to create playlist on Spotify: {e}"))?;
-
-        if create_res.status() == reqwest::StatusCode::UNAUTHORIZED {
-            if let Ok(new_tok) = refresh_spotify_dev_token(&state).await {
-                token = new_tok;
-                create_res = http_client
-                    .post("https://api.spotify.com/v1/me/playlists")
-                    .header("Authorization", format!("Bearer {token}"))
-                    .header("Content-Type", "application/json")
-                    .json(&create_body)
-                    .send()
-                    .await
-                    .map_err(|e| format!("Failed to create playlist on Spotify: {e}"))?;
-            }
-        }
-
-        if !create_res.status().is_success() {
-            let err_txt = create_res.text().await.unwrap_or_default();
-            return Err(format!("Spotify playlist creation failed: {err_txt}"));
-        }
-
-        let created_json: serde_json::Value =
-            create_res.json().await.map_err(|e| format!("Failed to parse response: {e}"))?;
-        let sp_id = created_json["id"]
-            .as_str()
-            .ok_or_else(|| "Missing id in created Spotify playlist response".to_string())?;
-
-        return Ok(format!("sp_{sp_id}"));
-    }
-
     let client = require_login(&state)?;
     let privacy = if public.unwrap_or(false) { "PUBLIC" } else { "PRIVATE" };
     let playlist_id = state
@@ -1365,9 +1195,6 @@ pub async fn edit_playlist_details(
     description: Option<String>,
     public: Option<bool>,
 ) -> Result<(), String> {
-    if let Some(sp_id) = playlist_id.strip_prefix("sp_") {
-        return spotify_edit_playlist_details(&state, sp_id, name, description).await;
-    }
     let client = editable_playlist(&state, &playlist_id)?;
     // The switch is two-state; YouTube's third value (UNLISTED) is only ever left as it was.
     let privacy = public.map(|p| if p { "PUBLIC" } else { "PRIVATE" });
@@ -1570,9 +1397,6 @@ fn custom_cover(state: &Arc<AppState>, playlist_id: &str) -> Option<String> {
 
 #[tauri::command]
 pub async fn delete_playlist(state: St<'_>, playlist_id: String) -> Result<(), String> {
-    if let Some(sp_id) = playlist_id.strip_prefix("sp_") {
-        return spotify_delete_playlist(&state, sp_id).await;
-    }
     let client = editable_playlist(&state, &playlist_id)?;
     state.it.delete_playlist(client, &playlist_id).await.map_err(|e| e.to_string())?;
     state.db.forget_playlist(&playlist_id);
@@ -1605,7 +1429,7 @@ pub async fn add_local_folder(
 }
 
 /// Stop watching a folder. Its tracks disappear from the library on the rescan that follows (they
-/// come back untouched if the folder is added again — nothing on disk is modified).
+/// come back untouched if the folder is added again â€” nothing on disk is modified).
 #[tauri::command]
 pub async fn remove_local_folder(
     state: St<'_>,
@@ -1687,7 +1511,7 @@ pub async fn lt_get_state(state: St<'_>) -> Result<serde_json::Value, String> {
     Ok(state.lt.snapshot().await)
 }
 
-/// Set + persist the sync server URL (e.g. the Tailscale Funnel `wss://…` address).
+/// Set + persist the sync server URL (e.g. the Tailscale Funnel `wss://â€¦` address).
 #[tauri::command]
 pub async fn lt_set_server_url(state: St<'_>, url: String) -> Result<(), String> {
     let url = url.trim().to_string();
@@ -1760,7 +1584,7 @@ pub async fn lt_suggest(state: St<'_>, item: SongItem) -> Result<(), String> {
     Ok(())
 }
 
-/// Host: approve a suggestion — add it to the real queue and notify the suggester. (Unused since
+/// Host: approve a suggestion â€” add it to the real queue and notify the suggester. (Unused since
 /// guest adds auto-approve, kept for a future "require approval" setting.)
 #[tauri::command]
 pub async fn lt_approve_suggestion(state: St<'_>, id: String) -> Result<(), String> {
@@ -1861,14 +1685,14 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
         date: "2026-11-05".to_string(),
         body: r#"### Nocturne Music v1.0.0-beta.2
 
-#### 🚀 Graphics & Blur Engine Fixes
+#### ðŸš€ Graphics & Blur Engine Fixes
 - **WebView2 DirectComposition & Blur Shader Rendering**: Tuned Chromium compositor flags (`--enable-gpu-rasterization`, `--disable-backgrounding-occluded-windows`) and disabled `ResourceSuspension` and `CalculateNativeWinOcclusion` to eliminate graphics freezing and ensure smooth backdrop and filter blurs in installed release builds.
 - **CORS Bypass for WebGL Fluid Art Blurs**: Added local data URL streaming for remote artwork, preventing WebGL cross-origin security errors under `https://tauri.localhost`.
 
-#### 🎧 Audio & Community Addon Enhancements
+#### ðŸŽ§ Audio & Community Addon Enhancements
 - **BitChord Dolby Atmos Protocol Compatibility**: Updated community streaming addon requests to use `&atmos=auto` with support for EAC-3, JOC, and spatial audio codecs.
 - **Multi-Candidate Catalog Resolution**: Increased candidate evaluation budget and Atmos prioritization so separate Tidal Atmos track IDs are resolved without falling back to stereo.
-- **Waterfall Quality Hierarchy**: Enforced clean cascading: Dolby Atmos → Hi-Res Lossless → Lossless → High (YouTube Music)."#.to_string(),
+- **Waterfall Quality Hierarchy**: Enforced clean cascading: Dolby Atmos â†’ Hi-Res Lossless â†’ Lossless â†’ High (YouTube Music)."#.to_string(),
     };
 
     let v100_beta1_note = ReleaseNote {
@@ -1876,7 +1700,7 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
         date: "2026-10-27".to_string(),
         body: r#"### Nocturne Music v1.0.0-beta.1
 
-#### 🚀 Milestones & Major Highlights
+#### ðŸš€ Milestones & Major Highlights
 - **Nocturne Music v1.0 Beta 1 Release**: Complete desktop music client featuring dual-deck gapless audio, community addons, and local library integration.
 - **Instant Audio Caching for Repeat Listening**: Background audio caching automatically caches listened songs locally into high-speed audio buffers, enabling instant 0ms startup without network latency or buffering delays when re-listening.
 - **Lossless & Hi-Res Playback Engine**: Seamless playback for downloaded FLAC, ALAC, WAV, and high-bitrate AAC/OPUS files with native Windows libmpv file routing and audioproxy bypass for external lossless CDNs.
@@ -1891,14 +1715,14 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
         date: "2026-10-10".to_string(),
         body: r#"### Nocturne Music v0.9.0
 
-#### 🚀 New Features & Enhancements
+#### ðŸš€ New Features & Enhancements
 - **Persistent Theme Preview**: Theme preview mockup is now persistent on the right side of the Appearance customization list with real-time hover previews and reset controls.
 - **Unified Accent Color System**: Curated color swatches with one-click theme default reset and custom color picker popover. Switching themes now applies each palette's native colors cleanly.
 - **Home Customization Quick Pill**: Added an inline customize pill button next to the vibe pills bar on the home screen.
 - **Now Playing Artwork Navigation**: Clicking album art in the info sidebar opens the album page.
 - **Refined Corner Radius & Dark Mode**: Default corner radius set to 0.33rem, accompanied by Light / Dark / System segmented picker.
 
-#### 🐛 Bug Fixes
+#### ðŸ› Bug Fixes
 - **Audio Download Stream Error**: Fixed song download failure with chunked audioproxy streaming, robust duration deserialization, and lock safety.
 - **Accent Theme Overrides**: Fixed accent color not updating properly across sidebar items, rings, and components after choosing a theme."#.to_string(),
     };
@@ -1908,16 +1732,16 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
         date: "2026-09-26".to_string(),
         body: r#"### Nocturne Music v0.8.7
 
-#### 🚀 New Features
+#### ðŸš€ New Features
 - **Offline Mode**: Full-featured offline playback engine and UI toggle. Disables remote network calls and allows seamless listening to downloaded tracks and local library music with zero network latency.
 - **Dedicated Downloaded Music Tab**: A dedicated "Downloaded" tab in the Library alongside "Local" music, giving downloaded songs their own separate management hub with track filtering, sorting, total storage calculation, one-click "Play all", and "Shuffle".
 - **Comprehensive Download Metadata Preservation**: Downloaded tracks now preserve full metadata including high-resolution cover artwork, album name, artist, duration, file size, and audio quality tags with offline asset caching.
 
-#### ⚡ Improvements
+#### âš¡ Improvements
 - **Local vs Downloaded Music Segregation**: Local audio file scanning completely excludes downloaded tracks, ensuring your custom local audio directories and Nocturne downloads remain cleanly segregated.
 - **Fast Offline Fallback**: In offline mode or when network drops, playback immediately resolves to downloaded files or fails fast without hanging on network timeouts.
 
-#### 🐛 Bug Fixes
+#### ðŸ› Bug Fixes
 - **Metadata Loss on Song Download**: Fixed missing artist, album, and thumbnail metadata when saving downloaded songs by persisting complete song records to the local database and caching offline artwork.
 - **Download Duplication in Local Library**: Prevented Nocturne downloads directory from polluting the local files tab during local directory rescans."#.to_string(),
     };
@@ -2044,10 +1868,10 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
 - **Smooth Right Sidebar Docking & Animation**: Completely overhauled right sidebar switching (Now Playing, Queue, Lyrics, Devices). Panels glide in place with smooth fly-in animation and fade transitions without pushing content or duplicating flex width.
 - **Dynamic Width Transitions & Zero-Lag Drag Resizing**: Outer docking slot smoothly animates width when switching between panels of different widths (Now Playing 384px, Queue 320px, Devices 352px), while maintaining instant 1:1 mouse tracking when dragging the Now Playing resize handle.
 - **Auto-Resized Height & Consistent Spacing**: Fixed height calculations to ensure exact 8px uniform spacing between floating sidebars, the floating bottom player bar, and window borders.
-- **Clean Sidebar Lifecycle**: Completely eliminated unwanted older sidebar popups when closing a panel — closing properly closes the active panel without resurrecting previous states.
+- **Clean Sidebar Lifecycle**: Completely eliminated unwanted older sidebar popups when closing a panel â€” closing properly closes the active panel without resurrecting previous states.
 - **Collapsed Sidebar Playlist Quick Navigation**: Display playlist buttons with artwork/icons directly on the collapsed left sidebar rail, with auto-collapse in the fullscreen now playing view for distraction-free navigation.
 - **Confined Top Bar Scroll Bounds**: Confined home feed scrollbar track and thumb strictly below the floating top bar.
-- **Smooth Audio Crossfade**: Seamless audio crossfading between consecutive tracks with configurable duration (0–12s) in Playback Settings utilizing native mpv `lavfi=[afade=...]` audio filtering.
+- **Smooth Audio Crossfade**: Seamless audio crossfading between consecutive tracks with configurable duration (0â€“12s) in Playback Settings utilizing native mpv `lavfi=[afade=...]` audio filtering.
 - **Discord Rich Presence Customization**: Fully customize your Discord activity card including custom application ID, title/artist/album templates, button toggles & custom labels, pause state display, and time elapsed/remaining visibility.
 - **Word-by-Word Lyric Sources**: Expanded rich karaoke syllable support with YouLyPlus (multi-server mirror network) and Paxsenix Apple Music syllable-level timing parser.
 - **Automatic Lyrics Top Scroll**: Lyrics automatically reset to top on each song change before line cues commence.
@@ -2062,7 +1886,7 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
 - **Song Downloader**: Download songs directly to your device from any track context menu. Downloads audio with metadata and allows immediate access in your system file explorer.
 - **Custom Lyric Providers**: Add, configure, and manage custom lyric providers with template URL endpoints and formats (LRCLIB, TTML, LRC, and JSON).
 - **BetterLyrics Fix & Lyric Selector**: Restored BetterLyrics integration with dual-endpoint TTML fallbacks and added an interactive BetterLyrics-style Lyric Selector to search, preview, and apply lyrics from multiple sources.
-- **Upstream Features & Fixes**: Merged upstream 0.6.10–0.7.0 improvements including signed-in radio queue fixes, 3-second smart rewind on Previous button, and auto-scroll stabilization.
+- **Upstream Features & Fixes**: Merged upstream 0.6.10â€“0.7.0 improvements including signed-in radio queue fixes, 3-second smart rewind on Previous button, and auto-scroll stabilization.
 - **Cache Limit & Storage Management**: View detailed cache storage breakdown (audio buffers, cipher cache, covers) and configure custom storage limits with automatic pruning.
 - **In-App Updater**: Direct in-app update downloading and seamless installation.
 - **Quality Presets**: Balanced quality profile as default, plus an enhanced High Quality preset enabling Glassy themes, animated artwork backgrounds, and dynamic background wash."#.to_string(),
@@ -2079,7 +1903,7 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
 - **Collapsible Settings Categories & Section Dot Navigation**: Collapsible accordion categories with expand/collapse-all controls and a vertical dot navigation rail on the Appearance page for instant section jumping.
 - **Rich Playlist Creation**: Create playlists with custom Title, Description, Public/Private visibility toggles, and local cover image file uploads with live preview.
 - **Sidebar Playlist Folders & Drag-and-Drop**: Organize playlists into nested, collapsible folders directly in the left sidebar with drag-and-drop filing/unfiling.
-- **Stream Client Prioritization & Latency Benchmark**: Custom client ordering, automatic latency ranking, and an on-demand benchmark runner in Settings ▸ Playback."#.to_string(),
+- **Stream Client Prioritization & Latency Benchmark**: Custom client ordering, automatic latency ranking, and an on-demand benchmark runner in Settings â–¸ Playback."#.to_string(),
     };
 
     let v07d_note = ReleaseNote {
@@ -2088,7 +1912,7 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
         body: r#"### Nocturne Music v0.7d
 
 - **Instant Cold Playback & Latency Optimization**: Reordered the fallback stream resolver to prioritize high-speed Android VR audio clients (~130ms resolution vs 1,050ms) and bounded BotGuard V8 VM isolate solver retries to completely eliminate cold playback freezes on Linux and unplayed tracks.
-- **Hardware Acceleration Setting**: Added a dedicated Hardware Acceleration toggle in Settings ▸ Performance for granular control over GPU compositing vs CPU software rendering, including automatic NVIDIA Wayland explicit sync stability workarounds.
+- **Hardware Acceleration Setting**: Added a dedicated Hardware Acceleration toggle in Settings â–¸ Performance for granular control over GPU compositing vs CPU software rendering, including automatic NVIDIA Wayland explicit sync stability workarounds.
 - **Streamlined Last.fm OAuth Web Login**: Removed manual API Key and Secret input forms in favor of 1-click web OAuth authorization using GitHub Actions CI/CD environment secrets.
 - **Listen Together Polish**: Shortened room invite codes to clean, typable `CODE@host` links (e.g. `AF7SDLML@fedora-1.tail9c4985.ts.net`) and cleaned up orphan pending joiners on participant disconnect.
 - **Thumbnail Invalidation & Memory Refinements**: Keyed failed thumbnails by image URL instead of tile ID so refreshed library covers load immediately, bounded playback failure memory to a 30-minute TTL, and stopped idle drag-and-drop auto-scroll timers."#.to_string(),
@@ -2113,10 +1937,10 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
 
 - **Embedded Remote Playback Server (Mobile Control Hub)**: Added a built-in local WebSocket remote sync server with secure PIN authentication and pairing QR code in Settings, allowing you to control desktop playback from any mobile device or browser on your local network.
 - **Discord Rich Presence Update**: Configured official Nocturne Discord application credentials so Discord activity displays "Listening to Nocturne" with high-resolution artwork and time tracking.
-- **Save to Library from Context Menus (YouTube Account Sync)**: Added "Save to library" and "Remove from library" options to the ⋯ context menu on every song, album, artist, and playlist card or row. Changes automatically sync to your YouTube Music account when signed in, or save locally when signed out.
+- **Save to Library from Context Menus (YouTube Account Sync)**: Added "Save to library" and "Remove from library" options to the â‹¯ context menu on every song, album, artist, and playlist card or row. Changes automatically sync to your YouTube Music account when signed in, or save locally when signed out.
 - **Frosted Glass Context Menus (Glassy Theme)**: Context menus and dropdown popovers now render with real-time backdrop blur in the Glassy theme while remaining completely opaque in standard themes.
 - **Playlist Banner Gradient Masking**: Replaced harsh banner borders with a smooth multi-stop cubic gradient alpha mask fading seamlessly into the page background.
-- **Background Shader Animation Speed Sliders**: Added independent animation speed controls (0.1x–3.0x) in Settings (Appearance tab) for both the Glassy Theme Background and the Fullscreen Player Background."#.to_string(),
+- **Background Shader Animation Speed Sliders**: Added independent animation speed controls (0.1xâ€“3.0x) in Settings (Appearance tab) for both the Glassy Theme Background and the Fullscreen Player Background."#.to_string(),
     };
 
     let v065_note = ReleaseNote {
@@ -2348,7 +2172,7 @@ pub async fn lastfm_disconnect(state: St<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// `{ connected, username }` from the persisted session — seeds the titlebar button on mount.
+/// `{ connected, username }` from the persisted session â€” seeds the titlebar button on mount.
 #[tauri::command]
 pub async fn lastfm_status(state: St<'_>) -> Result<serde_json::Value, String> {
     Ok(crate::lastfm::status(&state))
@@ -2379,96 +2203,6 @@ pub async fn listenbrainz_profile(
     state: St<'_>,
 ) -> Result<Option<crate::listenbrainz::Profile>, String> {
     Ok(crate::listenbrainz::profile(&state).await)
-}
-
-#[tauri::command]
-pub async fn spotify_create_playlist(
-    state: St<'_>,
-    name: String,
-    description: Option<String>,
-    is_public: Option<bool>,
-) -> Result<serde_json::Value, String> {
-    let token = get_spotify_token(&state).await?;
-    let body = serde_json::json!({
-        "name": name.trim(),
-        "description": description.unwrap_or_default(),
-        "public": is_public.unwrap_or(false),
-    });
-    let res = crate::http::client()
-        .post("https://api.spotify.com/v1/me/playlists")
-        .header("Authorization", format!("Bearer {token}"))
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Spotify create playlist error: {e}"))?;
-    if !res.status().is_success() {
-        return Err(format!("Spotify create playlist failed: HTTP {}", res.status()));
-    }
-    res.json::<serde_json::Value>()
-        .await
-        .map_err(|e| format!("Spotify create playlist parse error: {e}"))
-}
-
-#[tauri::command]
-pub async fn spotify_reorder_playlist(
-    state: St<'_>,
-    playlist_id: String,
-    range_start: usize,
-    insert_before: usize,
-) -> Result<(), String> {
-    let token = get_spotify_token(&state).await?;
-    let body = serde_json::json!({
-        "range_start": range_start,
-        "insert_before": insert_before,
-        "range_length": 1,
-    });
-    let url = format!("https://api.spotify.com/v1/playlists/{playlist_id}/tracks");
-    let res = crate::http::client()
-        .put(&url)
-        .header("Authorization", format!("Bearer {token}"))
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Spotify reorder error: {e}"))?;
-    if !res.status().is_success() {
-        return Err(format!("Spotify reorder failed: HTTP {}", res.status()));
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn spotify_set_match_override(
-    state: St<'_>,
-    spotify_track_id: String,
-    yt_video_id: Option<String>,
-) -> Result<(), String> {
-    let mut map: std::collections::HashMap<String, String> = state
-        .db
-        .get_setting("spotify_match_overrides")
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    match yt_video_id.filter(|v| !v.trim().is_empty()) {
-        Some(v) => {
-            map.insert(spotify_track_id, v);
-        }
-        None => {
-            map.remove(&spotify_track_id);
-        }
-    }
-    let json = serde_json::to_string(&map).map_err(|e| e.to_string())?;
-    state.db.set_setting("spotify_match_overrides", &json);
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn spotify_get_match_overrides(
-    state: St<'_>,
-) -> Result<std::collections::HashMap<String, String>, String> {
-    Ok(state
-        .db
-        .get_setting("spotify_match_overrides")
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default())
 }
 
 /// Avatar and counts for the Scrobbling tab's account card. One Last.fm call per tab open.
@@ -2654,2309 +2388,6 @@ pub async fn lastfm_preview(
     track: crate::lastfm::Track,
 ) -> crate::lastfm::Resolved {
     crate::lastfm::resolve(&track, &crate::lastfm::ScrobbleConfig::parse(&config))
-}
-
-// --- Spotify account linking (Developer API & psst-style) -----------------------------------
-
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
-pub struct SpotifyAccountStatus {
-    pub linked: bool,
-    pub username: Option<String>,
-    pub display_name: Option<String>,
-    pub product: Option<String>,
-    pub avatar_url: Option<String>,
-    pub auth_type: Option<String>,
-}
-
-fn extract_query_param(req: &str, key: &str) -> Option<String> {
-    let line = req.lines().next()?;
-    let path = line.split_whitespace().nth(1)?;
-    let query = path.split_once('?')?;
-    for pair in query.1.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            if k == key {
-                return Some(urlencoding::decode(v).unwrap_or_else(|_| v.into()).to_string());
-            }
-        }
-    }
-    None
-}
-
-fn extract_code_from_query(req: &str) -> Option<String> {
-    extract_query_param(req, "code")
-}
-
-fn generate_pkce_pair() -> (String, String) {
-    use base64::Engine;
-    use sha2::{Digest, Sha256};
-
-    let mut bytes = [0u8; 48];
-    for b in &mut bytes {
-        *b = rand::random::<u8>();
-    }
-    let verifier = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
-
-    let mut hasher = Sha256::new();
-    hasher.update(verifier.as_bytes());
-    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(hasher.finalize());
-
-    (verifier, challenge)
-}
-
-async fn exchange_spotify_code(
-    client_id: &str,
-    client_secret: Option<&str>,
-    code: &str,
-    redirect_uri: &str,
-    code_verifier: Option<&str>,
-) -> Result<(String, String, u64), String> {
-    let client = crate::http::client();
-    let mut params = vec![
-        ("grant_type", "authorization_code".to_string()),
-        ("code", code.to_string()),
-        ("redirect_uri", redirect_uri.to_string()),
-        ("client_id", client_id.to_string()),
-    ];
-    if let Some(verifier) = code_verifier.filter(|v| !v.trim().is_empty()) {
-        params.push(("code_verifier", verifier.trim().to_string()));
-    }
-
-    let mut req = client.post("https://accounts.spotify.com/api/token").form(&params);
-
-    if let Some(secret) = client_secret.filter(|s| !s.trim().is_empty()) {
-        req = req.basic_auth(client_id, Some(secret.trim()));
-    }
-
-    let res =
-        req.send().await.map_err(|e| format!("Network error exchanging Spotify code: {e}"))?;
-
-    if !res.status().is_success() {
-        let err_body = res.text().await.unwrap_or_default();
-        return Err(format!("Spotify token exchange failed: {err_body}"));
-    }
-
-    let json: serde_json::Value =
-        res.json().await.map_err(|e| format!("Failed to parse token response: {e}"))?;
-
-    let access_token = json["access_token"]
-        .as_str()
-        .ok_or_else(|| "Missing access_token in Spotify response".to_string())?
-        .to_string();
-
-    let refresh_token = json["refresh_token"]
-        .as_str()
-        .ok_or_else(|| "Missing refresh_token in Spotify response".to_string())?
-        .to_string();
-
-    let expires_in = json["expires_in"].as_u64().unwrap_or(3600);
-
-    Ok((access_token, refresh_token, expires_in))
-}
-
-async fn fetch_and_save_spotify_profile(
-    state: &AppState,
-    access_token: &str,
-    refresh_token: &str,
-    expires_in: u64,
-    client_id: &str,
-    client_secret: &str,
-) -> Result<SpotifyAccountStatus, String> {
-    let client = crate::http::client();
-    let me_res = client
-        .get("https://api.spotify.com/v1/me")
-        .header("Authorization", format!("Bearer {access_token}"))
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch Spotify profile: {e}"))?;
-
-    let (username, display_name, product, avatar_url) = if me_res.status().is_success() {
-        let me_json: serde_json::Value = me_res.json().await.unwrap_or_default();
-        let user_id = me_json["id"].as_str().map(|s| s.to_string());
-        let name = me_json["display_name"].as_str().map(|s| s.to_string());
-        let prod = me_json["product"].as_str().map(|s| s.to_string());
-        let avatar = me_json["images"]
-            .as_array()
-            .and_then(|arr| arr.first())
-            .and_then(|img| img["url"].as_str())
-            .map(|s| s.to_string());
-        (user_id, name, prod, avatar)
-    } else {
-        (Some("Spotify User".to_string()), Some("Spotify User".to_string()), None, None)
-    };
-
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-
-    let _ = state.db.set_setting("spotify_auth_type", "dev_api");
-    let _ = state.db.set_setting("spotify_client_id", client_id);
-    let _ = state.db.set_setting("spotify_client_secret", client_secret);
-    let _ = state.db.set_setting("spotify_access_token", access_token);
-    let _ = state.db.set_setting("spotify_refresh_token", refresh_token);
-    let _ = state.db.set_setting("spotify_token_expires_at", &(now + expires_in).to_string());
-    let _ = state.db.set_setting("spotify_user", &username.clone().unwrap_or_default());
-    let _ = state.db.set_setting("spotify_display_name", &display_name.clone().unwrap_or_default());
-    if let Some(ref av) = avatar_url {
-        let _ = state.db.set_setting("spotify_avatar", av);
-    }
-    if let Some(ref pr) = product {
-        let _ = state.db.set_setting("spotify_product", pr);
-    }
-
-    Ok(SpotifyAccountStatus {
-        linked: true,
-        username,
-        display_name,
-        product,
-        avatar_url,
-        auth_type: Some("dev_api".to_string()),
-    })
-}
-
-#[tauri::command]
-pub async fn spotify_start_dev_auth(
-    app: tauri::AppHandle,
-    state: St<'_>,
-    client_id: String,
-    client_secret: Option<String>,
-) -> Result<String, String> {
-    let clean_id = client_id.trim().to_string();
-    let clean_secret = client_secret.as_deref().unwrap_or("").trim().to_string();
-    if clean_id.is_empty() {
-        return Err("Client ID cannot be empty".to_string());
-    }
-
-    let (code_verifier, code_challenge) = generate_pkce_pair();
-    let oauth_state = {
-        use base64::Engine;
-        let mut bytes = [0u8; 24];
-        for b in &mut bytes {
-            *b = rand::random::<u8>();
-        }
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
-    };
-    let redirect_uri = "http://127.0.0.1:8888/callback";
-    let scopes = "user-read-private user-read-email user-library-read user-library-modify playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private streaming user-read-playback-state user-modify-playback-state user-read-currently-playing";
-    let auth_url = format!(
-        "https://accounts.spotify.com/authorize?client_id={}&response_type=code&redirect_uri={}&code_challenge_method=S256&code_challenge={}&scope={}&state={}&show_dialog=true",
-        urlencoding::encode(&clean_id),
-        urlencoding::encode(redirect_uri),
-        urlencoding::encode(&code_challenge),
-        urlencoding::encode(scopes),
-        urlencoding::encode(&oauth_state)
-    );
-
-    let _ = state.db.set_setting("spotify_pending_client_id", &clean_id);
-    let _ = state.db.set_setting("spotify_pending_client_secret", &clean_secret);
-    let _ = state.db.set_setting("spotify_pending_code_verifier", &code_verifier);
-
-    let cid = clean_id.clone();
-    let csec = clean_secret.clone();
-    let cver = code_verifier.clone();
-    let expected_state = oauth_state;
-    let app_clone = app.clone();
-    let state_clone = state.inner().clone();
-
-    tokio::spawn(async move {
-        let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:8888").await else {
-            tracing::warn!("Could not bind to 127.0.0.1:8888 for Spotify OAuth callback");
-            return;
-        };
-
-        if let Ok(Ok((mut stream, _))) =
-            tokio::time::timeout(std::time::Duration::from_secs(300), listener.accept()).await
-        {
-            use tokio::io::{AsyncReadExt, AsyncWriteExt};
-            let mut buf = [0u8; 4096];
-            let n = stream.read(&mut buf).await.unwrap_or(0);
-            let req = String::from_utf8_lossy(&buf[..n]);
-
-            let received_state = extract_query_param(&req, "state");
-            let state_ok = received_state.as_deref() == Some(expected_state.as_str());
-            if let (true, Some(code)) = (state_ok, extract_code_from_query(&req)) {
-                let html = "<!DOCTYPE html><html><body style=\"font-family:system-ui,-apple-system,sans-serif;background:#0d0d11;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;\"><div style=\"text-align:center;padding:2.5rem;background:#18181f;border-radius:16px;border:1px solid rgba(255,255,255,0.1);max-width:400px;\"><div style=\"font-size:44px;margin-bottom:12px;\">✨</div><h1 style=\"color:#1ed760;margin:0 0 8px 0;font-size:22px;\">Linked with Nocturne!</h1><p style=\"color:#a1a1aa;margin:0;font-size:14px;line-height:1.5;\">Spotify authorization succeeded. You can safely close this tab and head back to Nocturne.</p></div><script>setTimeout(function(){ window.close(); }, 1200);</script></body></html>";
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    html.len(),
-                    html
-                );
-                let _ = stream.write_all(resp.as_bytes()).await;
-                let _ = stream.flush().await;
-
-                if let Ok((access_token, refresh_token, expires_in)) =
-                    exchange_spotify_code(&cid, Some(&csec), &code, redirect_uri, Some(&cver)).await
-                {
-                    if let Ok(status) = fetch_and_save_spotify_profile(
-                        &state_clone,
-                        &access_token,
-                        &refresh_token,
-                        expires_in,
-                        &cid,
-                        &csec,
-                    )
-                    .await
-                    {
-                        let _ = app_clone.emit("spotify-linked", status);
-                    }
-                }
-            } else {
-                let html = "<!DOCTYPE html><html><body style=\"background:#0d0d11;color:#fff;padding:2rem;\"><h2>Authorization failed or cancelled</h2></body></html>";
-                let resp = format!(
-                    "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    html.len(),
-                    html
-                );
-                let _ = stream.write_all(resp.as_bytes()).await;
-                let _ = stream.flush().await;
-            }
-        }
-    });
-
-    let _ = crate::lastfm::open_browser(&auth_url);
-    Ok(auth_url)
-}
-
-#[tauri::command]
-pub async fn spotify_complete_dev_auth(
-    app: tauri::AppHandle,
-    state: St<'_>,
-    client_id: String,
-    client_secret: Option<String>,
-    code_or_url: String,
-) -> Result<SpotifyAccountStatus, String> {
-    let mut clean_id = client_id.trim().to_string();
-    if clean_id.is_empty() {
-        clean_id = state.db.get_setting("spotify_pending_client_id").unwrap_or_default();
-    }
-    if clean_id.is_empty() {
-        return Err("Client ID cannot be empty".to_string());
-    }
-
-    let mut clean_secret = client_secret.as_deref().unwrap_or("").trim().to_string();
-    if clean_secret.is_empty() {
-        clean_secret = state.db.get_setting("spotify_pending_client_secret").unwrap_or_default();
-    }
-
-    let pending_verifier = state.db.get_setting("spotify_pending_code_verifier");
-
-    let input = code_or_url.trim();
-    let code = if input.contains("code=") {
-        input.split("code=").nth(1).and_then(|c| c.split('&').next()).unwrap_or(input)
-    } else {
-        input
-    };
-
-    let redirect_uri = "http://127.0.0.1:8888/callback";
-    let (access_token, refresh_token, expires_in) = exchange_spotify_code(
-        &clean_id,
-        Some(&clean_secret),
-        code,
-        redirect_uri,
-        pending_verifier.as_deref(),
-    )
-    .await?;
-
-    let status = fetch_and_save_spotify_profile(
-        &state,
-        &access_token,
-        &refresh_token,
-        expires_in,
-        &clean_id,
-        &clean_secret,
-    )
-    .await?;
-
-    let _ = app.emit("spotify-linked", status.clone());
-    Ok(status)
-}
-
-#[tauri::command]
-pub async fn spotify_link(state: St<'_>, sp_dc: String) -> Result<SpotifyAccountStatus, String> {
-    let clean_sp_dc = sp_dc.trim().to_string();
-    if clean_sp_dc.is_empty() {
-        return Err("sp_dc cookie cannot be empty".to_string());
-    }
-
-    let client = crate::http::client();
-    let token_res = client
-        .get("https://open.spotify.com/get_access_token?reason=transport&productType=web_player")
-        .header("Cookie", format!("sp_dc={clean_sp_dc}"))
-        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to connect to Spotify: {e}"))?;
-
-    if !token_res.status().is_success() {
-        return Err(
-            "Spotify has blocked legacy cookie access (HTTP 403 Forbidden). Please use the Spotify Developer API tab with your Client ID to link your account."
-                .to_string(),
-        );
-    }
-
-    let token_json: serde_json::Value = token_res
-        .json()
-        .await
-        .map_err(|e| format!("Failed to parse Spotify token response: {e}"))?;
-
-    let access_token = token_json["accessToken"]
-        .as_str()
-        .or_else(|| token_json["token"].as_str())
-        .ok_or_else(|| "Could not extract access token from Spotify response".to_string())?;
-
-    let me_res = client
-        .get("https://api.spotify.com/v1/me")
-        .header("Authorization", format!("Bearer {access_token}"))
-        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch Spotify profile: {e}"))?;
-
-    let (username, display_name, product, avatar_url) = if me_res.status().is_success() {
-        let me_json: serde_json::Value = me_res.json().await.unwrap_or_default();
-        let user_id = me_json["id"].as_str().map(|s| s.to_string());
-        let name = me_json["display_name"].as_str().map(|s| s.to_string());
-        let prod = me_json["product"].as_str().map(|s| s.to_string());
-        let avatar = me_json["images"]
-            .as_array()
-            .and_then(|arr| arr.first())
-            .and_then(|img| img["url"].as_str())
-            .map(|s| s.to_string());
-        (user_id, name, prod, avatar)
-    } else {
-        (Some("Spotify User".to_string()), Some("Spotify User".to_string()), None, None)
-    };
-
-    let _ = state.db.set_setting("spotify_auth_type", "sp_dc");
-    let _ = state.db.set_setting("spotify_sp_dc", &clean_sp_dc);
-    let _ = state.db.set_setting("spotify_user", &username.clone().unwrap_or_default());
-    let _ = state.db.set_setting("spotify_display_name", &display_name.clone().unwrap_or_default());
-    if let Some(ref av) = avatar_url {
-        let _ = state.db.set_setting("spotify_avatar", av);
-    }
-    if let Some(ref pr) = product {
-        let _ = state.db.set_setting("spotify_product", pr);
-    }
-
-    Ok(SpotifyAccountStatus {
-        linked: true,
-        username,
-        display_name,
-        product,
-        avatar_url,
-        auth_type: Some("sp_dc".to_string()),
-    })
-}
-
-#[tauri::command]
-pub async fn spotify_status(state: St<'_>) -> Result<SpotifyAccountStatus, String> {
-    let auth_type = state.db.get_setting("spotify_auth_type");
-    let is_dev_linked = auth_type.as_deref() == Some("dev_api")
-        && state
-            .db
-            .get_setting("spotify_refresh_token")
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
-
-    let sp_dc = state.db.get_setting("spotify_sp_dc");
-    let is_sp_dc_linked = sp_dc.map(|s| !s.trim().is_empty()).unwrap_or(false);
-
-    if is_dev_linked || is_sp_dc_linked {
-        return Ok(SpotifyAccountStatus {
-            linked: true,
-            username: state.db.get_setting("spotify_user"),
-            display_name: state.db.get_setting("spotify_display_name"),
-            product: state.db.get_setting("spotify_product"),
-            avatar_url: state.db.get_setting("spotify_avatar"),
-            auth_type: if is_dev_linked {
-                Some("dev_api".to_string())
-            } else {
-                Some("sp_dc".to_string())
-            },
-        });
-    }
-
-    Ok(SpotifyAccountStatus {
-        linked: false,
-        username: None,
-        display_name: None,
-        product: None,
-        avatar_url: None,
-        auth_type: None,
-    })
-}
-
-#[tauri::command]
-pub async fn spotify_unlink(state: St<'_>) -> Result<(), String> {
-    let _ = state.db.set_setting("spotify_auth_type", "");
-    let _ = state.db.set_setting("spotify_client_id", "");
-    let _ = state.db.set_setting("spotify_client_secret", "");
-    let _ = state.db.set_setting("spotify_access_token", "");
-    let _ = state.db.set_setting("spotify_refresh_token", "");
-    let _ = state.db.set_setting("spotify_token_expires_at", "");
-    let _ = state.db.set_setting("spotify_sp_dc", "");
-    let _ = state.db.set_setting("spotify_user", "");
-    let _ = state.db.set_setting("spotify_display_name", "");
-    let _ = state.db.set_setting("spotify_avatar", "");
-    let _ = state.db.set_setting("spotify_product", "");
-    let _ = state.db.set_setting("spotify_pending_client_id", "");
-    let _ = state.db.set_setting("spotify_pending_client_secret", "");
-    let _ = state.db.set_setting("spotify_pending_code_verifier", "");
-    Ok(())
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
-pub struct SpotifyPlaylistSummary {
-    pub id: String,
-    pub title: String,
-    pub subtitle: Option<String>,
-    pub thumbnail: Option<String>,
-    pub track_count: Option<u32>,
-    pub url: String,
-}
-
-pub(crate) async fn refresh_spotify_dev_token_from_db(
-    db: &crate::db::Db,
-) -> Result<String, String> {
-    let client_id = db.get_setting("spotify_client_id").unwrap_or_default();
-    let client_secret = db.get_setting("spotify_client_secret").unwrap_or_default();
-    let refresh_token = db.get_setting("spotify_refresh_token").unwrap_or_default();
-
-    if refresh_token.is_empty() || client_id.is_empty() {
-        return Err("Spotify Developer credentials missing or expired. Please re-link in profile."
-            .to_string());
-    }
-
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-
-    let client = crate::http::client();
-    let params = [
-        ("grant_type", "refresh_token"),
-        ("refresh_token", refresh_token.as_str()),
-        ("client_id", client_id.as_str()),
-    ];
-
-    let mut req = client.post("https://accounts.spotify.com/api/token").form(&params);
-
-    if !client_secret.trim().is_empty() {
-        req = req.basic_auth(&client_id, Some(&client_secret));
-    }
-
-    let res =
-        req.send().await.map_err(|e| format!("Network error refreshing Spotify token: {e}"))?;
-
-    if !res.status().is_success() {
-        let err_txt = res.text().await.unwrap_or_default();
-        return Err(format!("Spotify token refresh failed: {err_txt}"));
-    }
-
-    let json: serde_json::Value =
-        res.json().await.map_err(|e| format!("Failed to parse token response: {e}"))?;
-    let new_access = json["access_token"]
-        .as_str()
-        .ok_or("Missing access_token in refresh response")?
-        .to_string();
-    let expires_in = json["expires_in"].as_u64().unwrap_or(3600);
-
-    let _ = db.set_setting("spotify_access_token", &new_access);
-    let _ = db.set_setting("spotify_token_expires_at", &(now + expires_in).to_string());
-    if let Some(new_refresh) = json["refresh_token"].as_str() {
-        let _ = db.set_setting("spotify_refresh_token", new_refresh);
-    }
-
-    Ok(new_access)
-}
-
-async fn refresh_spotify_dev_token(state: &AppState) -> Result<String, String> {
-    refresh_spotify_dev_token_from_db(&state.db).await
-}
-
-pub(crate) async fn get_spotify_token_from_db(db: &crate::db::Db) -> Result<String, String> {
-    let auth_type = db.get_setting("spotify_auth_type").unwrap_or_default();
-    if auth_type == "dev_api" {
-        let access_token = db.get_setting("spotify_access_token").unwrap_or_default();
-        let expires_at: u64 =
-            db.get_setting("spotify_token_expires_at").and_then(|s| s.parse().ok()).unwrap_or(0);
-
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-
-        if !access_token.is_empty() && expires_at > now + 60 {
-            return Ok(access_token);
-        }
-
-        return refresh_spotify_dev_token_from_db(db).await;
-    }
-
-    let cookie = db.get_setting("spotify_sp_dc").unwrap_or_default();
-    let clean = cookie.trim();
-    if clean.is_empty() {
-        return Err(
-            "Spotify account is not linked. Please connect via Spotify Developer App or sp_dc."
-                .to_string(),
-        );
-    }
-    let client = crate::http::client();
-    let token_res = client
-        .get("https://open.spotify.com/get_access_token?reason=transport&productType=web_player")
-        .header("Cookie", format!("sp_dc={clean}"))
-        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-        .send()
-        .await
-        .map_err(|e| format!("Spotify token network error: {e}"))?;
-
-    if !token_res.status().is_success() {
-        return Err("Spotify token request rejected. Your sp_dc cookie may be expired.".to_string());
-    }
-
-    let token_json: serde_json::Value = token_res
-        .json()
-        .await
-        .map_err(|e| format!("Failed to parse Spotify token response: {e}"))?;
-
-    let access_token = token_json["accessToken"]
-        .as_str()
-        .or_else(|| token_json["token"].as_str())
-        .ok_or_else(|| "Could not extract access token from Spotify response".to_string())?;
-
-    Ok(access_token.to_string())
-}
-
-async fn get_spotify_token(state: &AppState) -> Result<String, String> {
-    get_spotify_token_from_db(&state.db).await
-}
-
-#[tauri::command]
-pub async fn spotify_get_playlists(state: St<'_>) -> Result<Vec<SpotifyPlaylistSummary>, String> {
-    let token = get_spotify_token(&state).await?;
-    let client = crate::http::client();
-    let mut res = client
-        .get("https://api.spotify.com/v1/me/playlists?limit=50")
-        .header("Authorization", format!("Bearer {token}"))
-        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch Spotify playlists: {e}"))?;
-
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Ok(new_token) = refresh_spotify_dev_token(&state).await {
-            if let Ok(retry_res) = client
-                .get("https://api.spotify.com/v1/me/playlists?limit=50")
-                .header("Authorization", format!("Bearer {new_token}"))
-                .header(
-                    "User-Agent",
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                )
-                .send()
-                .await
-            {
-                res = retry_res;
-            }
-        }
-    }
-
-    if !res.status().is_success() {
-        return Err(format!("Spotify API returned status {}", res.status()));
-    }
-
-    let json: serde_json::Value =
-        res.json().await.map_err(|e| format!("Failed to parse Spotify playlists: {e}"))?;
-
-    let mut playlists = Vec::new();
-    if let Some(items) = json["items"].as_array() {
-        for item in items {
-            let id = match item["id"].as_str() {
-                Some(id) if !id.is_empty() => id.to_string(),
-                _ => continue,
-            };
-            let title = item["name"].as_str().unwrap_or("Untitled Playlist").to_string();
-            let track_count = item["items"]["total"]
-                .as_u64()
-                .or_else(|| item["items"]["total"].as_str().and_then(|s| s.parse::<u64>().ok()))
-                .or_else(|| item["tracks"]["total"].as_u64())
-                .or_else(|| item["tracks"]["total"].as_str().and_then(|s| s.parse::<u64>().ok()))
-                .or_else(|| item["total_tracks"].as_u64())
-                .or_else(|| item["total_tracks"].as_str().and_then(|s| s.parse::<u64>().ok()))
-                .or_else(|| item["tracks_total"].as_u64())
-                .or_else(|| item["item_count"].as_u64())
-                .or_else(|| item["tracks"]["items"].as_array().map(|a| a.len() as u64))
-                .or_else(|| item["items"]["items"].as_array().map(|a| a.len() as u64))
-                .map(|c| c as u32);
-
-            let owner = item["owner"]["display_name"]
-                .as_str()
-                .or_else(|| item["owner"]["id"].as_str())
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("Spotify");
-
-            let subtitle = match track_count {
-                Some(count) if count > 0 => Some(format!(
-                    "{count} {} • {owner}",
-                    if count == 1 { "track" } else { "tracks" }
-                )),
-                _ => Some(owner.to_string()),
-            };
-            let thumbnail = item["images"]
-                .as_array()
-                .and_then(|arr| arr.first())
-                .and_then(|img| img["url"].as_str())
-                .map(|u| u.to_string());
-            let url = item["external_urls"]["spotify"].as_str().unwrap_or_default().to_string();
-
-            playlists.push(SpotifyPlaylistSummary {
-                id,
-                title,
-                subtitle,
-                thumbnail,
-                track_count,
-                url,
-            });
-        }
-    }
-
-    Ok(playlists)
-}
-
-pub fn clean_spotify_id(raw: &str) -> String {
-    let mut s = raw.trim();
-    if let Some(rest) = s.strip_prefix("sp_") {
-        s = rest;
-    }
-    if let Some(rest) = s.strip_prefix("spotify:playlist:") {
-        s = rest;
-    }
-    if let Some(pos) = s.find("open.spotify.com") {
-        let path = &s[pos..];
-        if let Some(pl_pos) = path.find("/playlist/") {
-            s = &path[pl_pos + "/playlist/".len()..];
-        }
-    }
-    if let Some(q_pos) = s.find('?') {
-        s = &s[..q_pos];
-    }
-    if let Some(slash_pos) = s.find('/') {
-        s = &s[..slash_pos];
-    }
-    s.trim().to_string()
-}
-
-#[derive(Debug, Clone)]
-pub struct ExtractedSpotifyTrack {
-    pub id: String,
-    pub name: String,
-    pub artists: String,
-    pub album: Option<String>,
-    pub duration_ms: u64,
-    pub thumbnail: Option<String>,
-    pub preview_url: String,
-    pub explicit: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct ExtractedSpotifyPlaylist {
-    pub title: String,
-    pub subtitle: Option<String>,
-    pub description: Option<String>,
-    pub thumbnail: Option<String>,
-    pub collaborative: bool,
-    pub tracks: Vec<ExtractedSpotifyTrack>,
-    pub owner_id: Option<String>,
-}
-
-pub async fn fetch_spotify_liked_tracks(
-    state: &Arc<AppState>,
-    offset: u32,
-    limit: u32,
-) -> Result<ExtractedSpotifyPlaylist, String> {
-    let client = crate::http::client();
-    let mut token = get_spotify_token(state).await?;
-    let lim = limit.min(50).max(1);
-
-    let mut res = client
-        .get(format!("https://api.spotify.com/v1/me/tracks?limit={lim}&offset={offset}"))
-        .header("Authorization", format!("Bearer {token}"))
-        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to request Spotify liked songs: {e}"))?;
-
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Ok(new_tok) = refresh_spotify_dev_token(state).await {
-            token = new_tok;
-            res = client
-                .get(format!("https://api.spotify.com/v1/me/tracks?limit={lim}&offset={offset}"))
-                .header("Authorization", format!("Bearer {token}"))
-                .header(
-                    "User-Agent",
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                )
-                .send()
-                .await
-                .map_err(|e| format!("Failed to request Spotify liked songs: {e}"))?;
-        }
-    }
-
-    if !res.status().is_success() {
-        let err_txt = res.text().await.unwrap_or_default();
-        return Err(format!("Spotify returned error for liked songs: {err_txt}"));
-    }
-
-    let json: serde_json::Value =
-        res.json().await.map_err(|e| format!("Failed to parse Spotify liked songs: {e}"))?;
-
-    let total = json["total"].as_u64().unwrap_or(0);
-    let mut tracks = Vec::new();
-    let mut first_thumb = None;
-
-    if let Some(items) = json["items"].as_array() {
-        for item in items {
-            let t = &item["track"];
-            let id = t["id"].as_str().unwrap_or_default().to_string();
-            if id.is_empty() {
-                continue;
-            }
-            let name = t["name"].as_str().unwrap_or("Unknown Title").to_string();
-            let artists = t["artists"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter().filter_map(|a| a["name"].as_str()).collect::<Vec<_>>().join(", ")
-                })
-                .unwrap_or_else(|| "Unknown Artist".to_string());
-            let album = t["album"]["name"].as_str().map(|s| s.to_string());
-            let thumbnail = t["album"]["images"]
-                .as_array()
-                .and_then(|arr| arr.first())
-                .and_then(|img| img["url"].as_str())
-                .map(|s| s.to_string());
-            if first_thumb.is_none() && thumbnail.is_some() {
-                first_thumb = thumbnail.clone();
-            }
-            let duration_ms = t["duration_ms"].as_u64().unwrap_or(0);
-            let preview_url = t["preview_url"].as_str().unwrap_or_default().to_string();
-            let explicit = t["explicit"].as_bool().unwrap_or(false);
-
-            tracks.push(ExtractedSpotifyTrack {
-                id,
-                name,
-                artists,
-                album,
-                duration_ms,
-                thumbnail,
-                preview_url,
-                explicit,
-            });
-        }
-    }
-
-    let my_user = state.db.get_setting("spotify_user").unwrap_or_default();
-    let subtitle = Some(format!("{total} {} • Spotify", if total == 1 { "song" } else { "songs" }));
-
-    Ok(ExtractedSpotifyPlaylist {
-        title: "Liked Songs".to_string(),
-        subtitle,
-        description: Some("Your saved and liked tracks on Spotify".to_string()),
-        thumbnail: first_thumb,
-        collaborative: false,
-        tracks,
-        owner_id: Some(my_user),
-    })
-}
-
-pub async fn fetch_spotify_playlist_info(
-    state: &Arc<AppState>,
-    raw_id: &str,
-) -> Result<ExtractedSpotifyPlaylist, String> {
-    let clean_id = clean_spotify_id(raw_id);
-    if clean_id.is_empty() {
-        return Err("Invalid Spotify playlist ID".to_string());
-    }
-    if clean_id == "liked"
-        || clean_id == "sp_liked"
-        || clean_id == "spotify:liked"
-        || clean_id == "saved"
-    {
-        return fetch_spotify_liked_tracks(state, 0, 50).await;
-    }
-
-    let client = crate::http::client();
-
-    // 1. Try Spotify Web API first if token is available
-    if let Ok(mut token) = get_spotify_token(state).await {
-        let mut pl_res = client
-            .get(format!("https://api.spotify.com/v1/playlists/{clean_id}"))
-            .header("Authorization", format!("Bearer {token}"))
-            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-            .send()
-            .await;
-
-        if let Ok(ref res) = pl_res {
-            if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-                if let Ok(new_tok) = refresh_spotify_dev_token(state).await {
-                    token = new_tok;
-                    pl_res = client
-                        .get(format!("https://api.spotify.com/v1/playlists/{clean_id}"))
-                        .header("Authorization", format!("Bearer {token}"))
-                        .header(
-                            "User-Agent",
-                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                        )
-                        .send()
-                        .await;
-                }
-            }
-        }
-
-        if let Ok(res) = pl_res {
-            if res.status().is_success() {
-                if let Ok(pl_json) = res.json::<serde_json::Value>().await {
-                    let title = pl_json["name"].as_str().unwrap_or("Spotify Playlist").to_string();
-                    let description = pl_json["description"].as_str().map(|s| s.to_string());
-                    let owner_id = pl_json["owner"]["id"].as_str().map(|s| s.to_string());
-                    let owner =
-                        pl_json["owner"]["display_name"].as_str().unwrap_or("Spotify").to_string();
-                    let thumbnail = pl_json["images"]
-                        .as_array()
-                        .and_then(|arr| arr.first())
-                        .and_then(|img| img["url"].as_str())
-                        .map(|u| u.to_string());
-                    let collaborative = pl_json["collaborative"].as_bool().unwrap_or(false);
-
-                    // Fetch playlist items via /items (Spotify's current endpoint)
-                    let mut items_res = client
-                        .get(format!(
-                            "https://api.spotify.com/v1/playlists/{clean_id}/items?limit=100"
-                        ))
-                        .header("Authorization", format!("Bearer {token}"))
-                        .header(
-                            "User-Agent",
-                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                        )
-                        .send()
-                        .await;
-
-                    if let Ok(ref ir) = items_res {
-                        if ir.status() == reqwest::StatusCode::UNAUTHORIZED {
-                            if let Ok(new_tok) = refresh_spotify_dev_token(state).await {
-                                token = new_tok;
-                                items_res = client
-                                    .get(format!("https://api.spotify.com/v1/playlists/{clean_id}/items?limit=100"))
-                                    .header("Authorization", format!("Bearer {token}"))
-                                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                                    .send()
-                                    .await;
-                            }
-                        }
-                    }
-
-                    let mut tracks = Vec::new();
-                    if let Ok(ir) = items_res {
-                        if ir.status().is_success() {
-                            if let Ok(items_json) = ir.json::<serde_json::Value>().await {
-                                if let Some(items_arr) = items_json["items"].as_array() {
-                                    for entry in items_arr {
-                                        let track = if entry["item"].is_object() {
-                                            &entry["item"]
-                                        } else {
-                                            &entry["track"]
-                                        };
-                                        let track_id =
-                                            track["id"].as_str().unwrap_or_default().to_string();
-                                        let name =
-                                            track["name"].as_str().unwrap_or_default().to_string();
-                                        if name.is_empty() {
-                                            continue;
-                                        }
-                                        let mut artists_vec = Vec::new();
-                                        if let Some(arr) = track["artists"].as_array() {
-                                            for a in arr {
-                                                if let Some(aname) = a["name"].as_str() {
-                                                    artists_vec.push(aname);
-                                                }
-                                            }
-                                        }
-                                        let artists = artists_vec.join(", ");
-                                        let album =
-                                            track["album"]["name"].as_str().map(|s| s.to_string());
-                                        let duration_ms =
-                                            track["duration_ms"].as_u64().unwrap_or(0);
-                                        let track_thumb = track["album"]["images"]
-                                            .as_array()
-                                            .and_then(|arr| arr.first())
-                                            .and_then(|img| img["url"].as_str())
-                                            .map(|u| u.to_string());
-                                        let preview_url = track["preview_url"]
-                                            .as_str()
-                                            .unwrap_or_default()
-                                            .to_string();
-                                        let explicit = track["explicit"].as_bool().unwrap_or(false);
-
-                                        tracks.push(ExtractedSpotifyTrack {
-                                            id: track_id,
-                                            name,
-                                            artists,
-                                            album,
-                                            duration_ms,
-                                            thumbnail: track_thumb,
-                                            preview_url,
-                                            explicit,
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if !tracks.is_empty() {
-                        let subtitle = Some(format!("{} songs • {owner} (Spotify)", tracks.len()));
-                        return Ok(ExtractedSpotifyPlaylist {
-                            title,
-                            subtitle,
-                            description,
-                            thumbnail,
-                            collaborative,
-                            tracks,
-                            owner_id,
-                        });
-                    }
-                }
-            }
-        }
-    }
-
-    // 2. Fallback: Fetch via Spotify embed scraper (works for public, editorial, followed, & shared playlists without API 403 restrictions)
-    let embed_url = format!("https://open.spotify.com/embed/playlist/{clean_id}");
-    let embed_res = client
-        .get(&embed_url)
-        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-        .send()
-        .await;
-
-    if let Ok(res) = embed_res {
-        if res.status().is_success() {
-            if let Ok(html) = res.text().await {
-                if let Some(start) =
-                    html.find("<script id=\"__NEXT_DATA__\" type=\"application/json\">")
-                {
-                    let json_start =
-                        start + "<script id=\"__NEXT_DATA__\" type=\"application/json\">".len();
-                    if let Some(end) = html[json_start..].find("</script>") {
-                        let json_str = &html[json_start..json_start + end];
-                        if let Ok(json) = serde_json::from_str::<serde_json::Value>(json_str) {
-                            let entity = &json["props"]["pageProps"]["state"]["data"]["entity"];
-                            let title = entity["name"]
-                                .as_str()
-                                .or_else(|| entity["title"].as_str())
-                                .unwrap_or("Spotify Playlist")
-                                .to_string();
-                            let subtitle = entity["subtitle"].as_str().map(|s| s.to_string());
-                            let thumbnail = entity["coverArt"]["sources"]
-                                .as_array()
-                                .and_then(|arr| arr.first())
-                                .and_then(|img| img["url"].as_str())
-                                .map(|u| u.to_string());
-
-                            let mut tracks = Vec::new();
-                            if let Some(track_list) = entity["trackList"].as_array() {
-                                for t in track_list {
-                                    let uri = t["uri"].as_str().unwrap_or_default();
-                                    let track_id = uri
-                                        .strip_prefix("spotify:track:")
-                                        .unwrap_or(uri)
-                                        .to_string();
-                                    let name = t["title"].as_str().unwrap_or_default().to_string();
-                                    if name.is_empty() {
-                                        continue;
-                                    }
-                                    let artists =
-                                        t["subtitle"].as_str().unwrap_or_default().to_string();
-                                    let duration_ms = t["duration"].as_u64().unwrap_or(0);
-                                    let preview_url = t["audioPreview"]["url"]
-                                        .as_str()
-                                        .unwrap_or_default()
-                                        .to_string();
-                                    let explicit = t["isExplicit"].as_bool().unwrap_or(false);
-
-                                    tracks.push(ExtractedSpotifyTrack {
-                                        id: track_id,
-                                        name,
-                                        artists,
-                                        album: None,
-                                        duration_ms,
-                                        thumbnail: thumbnail.clone(),
-                                        preview_url,
-                                        explicit,
-                                    });
-                                }
-                            }
-
-                            if !tracks.is_empty() || !title.is_empty() {
-                                let subtitle_text = subtitle
-                                    .map(|s| format!("{} songs • {s} (Spotify)", tracks.len()))
-                                    .unwrap_or_else(|| format!("{} songs • Spotify", tracks.len()));
-                                return Ok(ExtractedSpotifyPlaylist {
-                                    title,
-                                    subtitle: Some(subtitle_text),
-                                    description: None,
-                                    thumbnail,
-                                    collaborative: false,
-                                    tracks,
-                                    owner_id: None,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    Err(format!(
-        "Unable to fetch Spotify playlist '{clean_id}'. Please make sure the playlist is public or your Spotify account is connected."
-    ))
-}
-
-pub async fn get_spotify_playlist_page(
-    state: &Arc<AppState>,
-    spotify_playlist_id: &str,
-) -> Result<PlaylistPage, String> {
-    let playlist_info = fetch_spotify_playlist_info(state, spotify_playlist_id).await?;
-
-    let mut items = Vec::new();
-    for t in playlist_info.tracks {
-        let duration = if t.duration_ms > 0 {
-            let total_secs = t.duration_ms / 1000;
-            let mins = total_secs / 60;
-            let secs = total_secs % 60;
-            Some(format!("{mins}:{secs:02}"))
-        } else {
-            None
-        };
-
-        let search_query = format!("{} {}", t.name, t.artists);
-        let video_id = format!(
-            "SP:{}:{}:{}",
-            t.id,
-            urlencoding::encode(&search_query),
-            urlencoding::encode(&t.preview_url)
-        );
-
-        items.push(SongItem {
-            video_id,
-            title: t.name,
-            artists: t.artists,
-            artist_id: None,
-            artist_runs: Vec::new(),
-            album: t.album,
-            album_id: None,
-            duration,
-            play_count: None,
-            thumbnail: t.thumbnail,
-            set_video_id: None,
-            added_by: None,
-            added_by_avatar: None,
-            rating: None,
-            queued_by: None,
-            queued: false,
-            queued_end: false,
-            queued_from: None,
-            autoplay: false,
-            is_video: false,
-            is_upload: false,
-            explicit: t.explicit,
-        });
-    }
-
-    let clean_id = clean_spotify_id(spotify_playlist_id);
-    let is_liked = clean_id == "liked" || clean_id == "sp_liked";
-    let my_user = state.db.get_setting("spotify_user").unwrap_or_default();
-    let is_owned = is_liked
-        || (!my_user.is_empty() && playlist_info.owner_id.as_deref() == Some(&my_user))
-        || playlist_info.collaborative;
-
-    Ok(PlaylistPage {
-        title: Some(playlist_info.title),
-        subtitle: playlist_info.subtitle,
-        thumbnail: playlist_info.thumbnail.clone(),
-        description: playlist_info.description,
-        privacy: Some(if is_liked { "PRIVATE".into() } else { "PUBLIC".into() }),
-        cover: playlist_info.thumbnail,
-        items,
-        continuation: None,
-        owned: is_owned,
-        collaborative: playlist_info.collaborative,
-        sort_menu: None,
-    })
-}
-
-#[tauri::command]
-pub async fn spotify_get_playlist(
-    state: St<'_>,
-    spotify_playlist_id: String,
-) -> Result<PlaylistPage, String> {
-    get_spotify_playlist_page(&state, &spotify_playlist_id).await
-}
-
-#[tauri::command]
-pub async fn spotify_get_liked_songs(
-    state: St<'_>,
-    _offset: Option<u32>,
-    _limit: Option<u32>,
-) -> Result<PlaylistPage, String> {
-    get_spotify_playlist_page(&state, "liked").await
-}
-
-#[tauri::command]
-pub async fn spotify_transfer_to_ytm(
-    app: tauri::AppHandle,
-    state: St<'_>,
-    spotify_playlist_id: String,
-) -> Result<String, String> {
-    let playlist_info = fetch_spotify_playlist_info(&state, &spotify_playlist_id).await?;
-
-    let title = if playlist_info.title.is_empty() {
-        "Imported Spotify Playlist".to_string()
-    } else {
-        playlist_info.title
-    };
-    let desc = playlist_info
-        .description
-        .unwrap_or_else(|| "Transferred from Spotify to Nocturne / YouTube Music".to_string());
-
-    if playlist_info.tracks.is_empty() {
-        return Err(format!("No tracks could be found in Spotify playlist \"{}\"", title));
-    }
-
-    let ytm_client = require_login(&state)?;
-    let new_ytm_playlist_id = state
-        .it
-        .create_playlist(ytm_client, &format!("{} (Spotify)", title), Some(&desc), Some("PRIVATE"))
-        .await
-        .map_err(|e| format!("Failed to create playlist on YouTube Music: {e}"))?;
-
-    let mut added_count = 0;
-    for t in playlist_info.tracks {
-        let search_query = format!("{} {}", t.name, t.artists);
-        if let Ok(results) = state.it.search_songs(ytm_client, &search_query).await {
-            if let Some(first) = results.items.first() {
-                let _ =
-                    state.it.playlist_add(ytm_client, &new_ytm_playlist_id, &first.video_id).await;
-                state.db.add_playlist_track(&new_ytm_playlist_id, &first.video_id);
-                added_count += 1;
-            }
-        }
-    }
-
-    let _ = app.emit("library-changed", ());
-    Ok(format!(
-        "Successfully created \"{} (Spotify)\" with {} tracks transferred!",
-        title, added_count
-    ))
-}
-
-pub async fn spotify_add_to_playlist(
-    state: &Arc<AppState>,
-    spotify_playlist_id: &str,
-    video_id: &str,
-) -> Result<bool, String> {
-    let mut token = get_spotify_token(state).await?;
-    let http_client = crate::http::client();
-    let clean_id = clean_spotify_id(spotify_playlist_id);
-
-    let (uri, track_id) = if video_id.starts_with("SP:") {
-        let parts: Vec<&str> = video_id.split(':').collect();
-        let track_id = parts.get(1).copied().unwrap_or(video_id);
-        (format!("spotify:track:{track_id}"), track_id.to_string())
-    } else {
-        let mut query = String::new();
-        if let Some(dl) = state.db.get_downloaded_track(video_id) {
-            query = format!("{} {}", dl.title, dl.artist);
-        } else if let Ok(ytm_client) = metadata_client(state) {
-            if let Ok(next) = state.it.next(ytm_client, Some(video_id), None).await {
-                if let Some(curr) = next.items.iter().find(|i| i.video_id == video_id) {
-                    query = format!("{} {}", curr.title, curr.artists);
-                }
-            }
-        }
-        if query.is_empty() {
-            query = video_id.to_string();
-        }
-
-        let mut search_res = http_client
-            .get("https://api.spotify.com/v1/search")
-            .query(&[("q", query.as_str()), ("type", "track"), ("limit", "1")])
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
-            .await
-            .map_err(|e| format!("Spotify search error: {e}"))?;
-
-        if search_res.status() == reqwest::StatusCode::UNAUTHORIZED {
-            if let Ok(new_tok) = refresh_spotify_dev_token(state).await {
-                token = new_tok;
-                search_res = http_client
-                    .get("https://api.spotify.com/v1/search")
-                    .query(&[("q", query.as_str()), ("type", "track"), ("limit", "1")])
-                    .header("Authorization", format!("Bearer {token}"))
-                    .send()
-                    .await
-                    .map_err(|e| format!("Spotify search error: {e}"))?;
-            }
-        }
-
-        let s_json: serde_json::Value = search_res.json().await.map_err(|e| e.to_string())?;
-        let matched = s_json["tracks"]["items"]
-            .as_array()
-            .and_then(|a| a.first())
-            .ok_or_else(|| format!("Could not find matching track for \"{query}\" on Spotify"))?;
-        let u = matched["uri"].as_str().unwrap_or_default().to_string();
-        let tid = matched["id"].as_str().unwrap_or_default().to_string();
-        (u, tid)
-    };
-
-    if clean_id == "liked" || clean_id == "sp_liked" || clean_id == "spotify:liked" {
-        let put_url = format!("https://api.spotify.com/v1/me/tracks?ids={track_id}");
-        let mut res = http_client
-            .put(&put_url)
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Content-Length", "0")
-            .send()
-            .await
-            .map_err(|e| format!("Network error saving track to Spotify Liked Songs: {e}"))?;
-
-        if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-            if let Ok(new_tok) = refresh_spotify_dev_token(state).await {
-                token = new_tok;
-                res = http_client
-                    .put(&put_url)
-                    .header("Authorization", format!("Bearer {token}"))
-                    .header("Content-Length", "0")
-                    .send()
-                    .await
-                    .map_err(|e| {
-                        format!("Network error saving track to Spotify Liked Songs: {e}")
-                    })?;
-            }
-        }
-        if !res.status().is_success() {
-            let err_txt = res.text().await.unwrap_or_default();
-            return Err(format!("Spotify rejected saving to Liked Songs: {err_txt}"));
-        }
-        return Ok(true);
-    }
-
-    let body = serde_json::json!({ "uris": [uri] });
-    let mut res = http_client
-        .post(format!("https://api.spotify.com/v1/playlists/{clean_id}/tracks"))
-        .header("Authorization", format!("Bearer {token}"))
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to add track to Spotify: {e}"))?;
-
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Ok(new_tok) = refresh_spotify_dev_token(state).await {
-            token = new_tok;
-            res = http_client
-                .post(format!("https://api.spotify.com/v1/playlists/{clean_id}/tracks"))
-                .header("Authorization", format!("Bearer {token}"))
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to add track to Spotify: {e}"))?;
-        }
-    }
-
-    if res.status() == reqwest::StatusCode::FORBIDDEN {
-        let err_txt = res.text().await.unwrap_or_default();
-        return Err(format!(
-            "Spotify rejected write permission (403). Make sure you own this playlist and are linked via Spotify Developer API: {err_txt}"
-        ));
-    }
-
-    if !res.status().is_success() {
-        let err_txt = res.text().await.unwrap_or_default();
-        return Err(format!("Spotify add track failed: {err_txt}"));
-    }
-
-    Ok(true)
-}
-
-pub async fn spotify_remove_from_playlist(
-    state: &Arc<AppState>,
-    spotify_playlist_id: &str,
-    video_id: &str,
-) -> Result<(), String> {
-    let mut token = get_spotify_token(state).await?;
-    let http_client = crate::http::client();
-    let clean_id = clean_spotify_id(spotify_playlist_id);
-
-    let (uri, track_id) = if video_id.starts_with("SP:") {
-        let parts: Vec<&str> = video_id.split(':').collect();
-        let track_id = parts.get(1).copied().unwrap_or(video_id);
-        (format!("spotify:track:{track_id}"), track_id.to_string())
-    } else {
-        (format!("spotify:track:{video_id}"), video_id.to_string())
-    };
-
-    if clean_id == "liked" || clean_id == "sp_liked" || clean_id == "spotify:liked" {
-        let del_url = format!("https://api.spotify.com/v1/me/tracks?ids={track_id}");
-        let mut res = http_client
-            .delete(&del_url)
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Content-Length", "0")
-            .send()
-            .await
-            .map_err(|e| format!("Network error removing track from Spotify Liked Songs: {e}"))?;
-
-        if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-            if let Ok(new_tok) = refresh_spotify_dev_token(state).await {
-                token = new_tok;
-                res = http_client
-                    .delete(&del_url)
-                    .header("Authorization", format!("Bearer {token}"))
-                    .header("Content-Length", "0")
-                    .send()
-                    .await
-                    .map_err(|e| {
-                        format!("Network error removing track from Spotify Liked Songs: {e}")
-                    })?;
-            }
-        }
-        if !res.status().is_success() {
-            let err_txt = res.text().await.unwrap_or_default();
-            return Err(format!("Spotify rejected removing from Liked Songs: {err_txt}"));
-        }
-        return Ok(());
-    }
-
-    let body = serde_json::json!({
-        "tracks": [{ "uri": uri }]
-    });
-
-    let mut res = http_client
-        .delete(format!("https://api.spotify.com/v1/playlists/{clean_id}/tracks"))
-        .header("Authorization", format!("Bearer {token}"))
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to remove track from Spotify: {e}"))?;
-
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Ok(new_tok) = refresh_spotify_dev_token(state).await {
-            token = new_tok;
-            res = http_client
-                .delete(format!("https://api.spotify.com/v1/playlists/{clean_id}/tracks"))
-                .header("Authorization", format!("Bearer {token}"))
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to remove track from Spotify: {e}"))?;
-        }
-    }
-
-    if res.status() == reqwest::StatusCode::FORBIDDEN {
-        let err_txt = res.text().await.unwrap_or_default();
-        return Err(format!("Spotify rejected track removal (403): {err_txt}"));
-    }
-
-    if !res.status().is_success() {
-        let err_txt = res.text().await.unwrap_or_default();
-        return Err(format!("Spotify track removal failed: {err_txt}"));
-    }
-
-    Ok(())
-}
-
-pub async fn spotify_remove_many_from_playlist(
-    state: &Arc<AppState>,
-    spotify_playlist_id: &str,
-    tracks: &[(String, String)],
-) -> Result<(), String> {
-    let mut token = get_spotify_token(state).await?;
-    let http_client = crate::http::client();
-    let clean_id = clean_spotify_id(spotify_playlist_id);
-
-    if clean_id == "liked" || clean_id == "sp_liked" || clean_id == "spotify:liked" {
-        let ids: Vec<String> = tracks
-            .iter()
-            .map(|(video_id, _)| {
-                if video_id.starts_with("SP:") {
-                    let parts: Vec<&str> = video_id.split(':').collect();
-                    parts.get(1).copied().unwrap_or(video_id.as_str()).to_string()
-                } else {
-                    video_id.clone()
-                }
-            })
-            .collect();
-
-        for chunk in ids.chunks(50) {
-            let ids_param = chunk.join(",");
-            let del_url = format!("https://api.spotify.com/v1/me/tracks?ids={ids_param}");
-            let mut res = http_client
-                .delete(&del_url)
-                .header("Authorization", format!("Bearer {token}"))
-                .header("Content-Length", "0")
-                .send()
-                .await
-                .map_err(|e| format!("Failed to remove tracks from Spotify Liked Songs: {e}"))?;
-            if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-                if let Ok(new_tok) = refresh_spotify_dev_token(state).await {
-                    token = new_tok;
-                    res = http_client
-                        .delete(&del_url)
-                        .header("Authorization", format!("Bearer {token}"))
-                        .header("Content-Length", "0")
-                        .send()
-                        .await
-                        .map_err(|e| {
-                            format!("Failed to remove tracks from Spotify Liked Songs: {e}")
-                        })?;
-                }
-            }
-            if !res.status().is_success() {
-                let err_txt = res.text().await.unwrap_or_default();
-                return Err(format!("Spotify batch removal from Liked Songs failed: {err_txt}"));
-            }
-        }
-        return Ok(());
-    }
-
-    let uris: Vec<serde_json::Value> = tracks
-        .iter()
-        .map(|(video_id, _)| {
-            let uri = if video_id.starts_with("SP:") {
-                let parts: Vec<&str> = video_id.split(':').collect();
-                let track_id = parts.get(1).copied().unwrap_or(video_id.as_str());
-                format!("spotify:track:{track_id}")
-            } else {
-                format!("spotify:track:{video_id}")
-            };
-            serde_json::json!({ "uri": uri })
-        })
-        .collect();
-
-    for chunk in uris.chunks(100) {
-        let body = serde_json::json!({ "tracks": chunk });
-        let mut res = http_client
-            .delete(format!("https://api.spotify.com/v1/playlists/{clean_id}/tracks"))
-            .header("Authorization", format!("Bearer {token}"))
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| format!("Failed to remove tracks from Spotify: {e}"))?;
-
-        if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-            if let Ok(new_tok) = refresh_spotify_dev_token(state).await {
-                token = new_tok;
-                res = http_client
-                    .delete(format!("https://api.spotify.com/v1/playlists/{clean_id}/tracks"))
-                    .header("Authorization", format!("Bearer {token}"))
-                    .json(&body)
-                    .send()
-                    .await
-                    .map_err(|e| format!("Failed to remove tracks from Spotify: {e}"))?;
-            }
-        }
-
-        if !res.status().is_success() {
-            let err_txt = res.text().await.unwrap_or_default();
-            return Err(format!("Spotify batch removal failed: {err_txt}"));
-        }
-    }
-
-    Ok(())
-}
-
-pub async fn spotify_edit_playlist_details(
-    state: &Arc<AppState>,
-    spotify_playlist_id: &str,
-    name: Option<String>,
-    description: Option<String>,
-) -> Result<(), String> {
-    let clean_id = clean_spotify_id(spotify_playlist_id);
-    if clean_id == "liked" || clean_id == "sp_liked" || clean_id == "spotify:liked" {
-        return Err("Cannot edit details of Liked Songs collection".to_string());
-    }
-
-    let mut token = get_spotify_token(state).await?;
-    let http_client = crate::http::client();
-    let clean_id = clean_spotify_id(spotify_playlist_id);
-
-    let mut body = serde_json::Map::new();
-    if let Some(n) = name {
-        body.insert("name".to_string(), serde_json::Value::String(n));
-    }
-    if let Some(d) = description {
-        body.insert("description".to_string(), serde_json::Value::String(d));
-    }
-
-    let mut res = http_client
-        .put(format!("https://api.spotify.com/v1/playlists/{clean_id}"))
-        .header("Authorization", format!("Bearer {token}"))
-        .json(&serde_json::Value::Object(body.clone()))
-        .send()
-        .await
-        .map_err(|e| format!("Failed to edit Spotify playlist: {e}"))?;
-
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Ok(new_tok) = refresh_spotify_dev_token(state).await {
-            token = new_tok;
-            res = http_client
-                .put(format!("https://api.spotify.com/v1/playlists/{clean_id}"))
-                .header("Authorization", format!("Bearer {token}"))
-                .json(&serde_json::Value::Object(body))
-                .send()
-                .await
-                .map_err(|e| format!("Failed to edit Spotify playlist: {e}"))?;
-        }
-    }
-
-    if res.status() == reqwest::StatusCode::FORBIDDEN {
-        let err_txt = res.text().await.unwrap_or_default();
-        return Err(format!(
-            "Spotify rejected playlist edit (403). Make sure you own this playlist and are linked via Developer API: {err_txt}"
-        ));
-    }
-
-    if !res.status().is_success() {
-        let err_txt = res.text().await.unwrap_or_default();
-        return Err(format!("Spotify playlist edit failed: {err_txt}"));
-    }
-
-    Ok(())
-}
-
-pub async fn spotify_delete_playlist(
-    state: &Arc<AppState>,
-    spotify_playlist_id: &str,
-) -> Result<(), String> {
-    let clean_id = clean_spotify_id(spotify_playlist_id);
-    if clean_id == "liked" || clean_id == "sp_liked" || clean_id == "spotify:liked" {
-        return Err("Cannot delete Liked Songs collection".to_string());
-    }
-
-    let mut token = get_spotify_token(state).await?;
-    let http_client = crate::http::client();
-
-    let mut res = http_client
-        .delete(format!("https://api.spotify.com/v1/playlists/{clean_id}/followers"))
-        .header("Authorization", format!("Bearer {token}"))
-        .send()
-        .await
-        .map_err(|e| format!("Failed to delete/unfollow Spotify playlist: {e}"))?;
-
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Ok(new_tok) = refresh_spotify_dev_token(state).await {
-            token = new_tok;
-            res = http_client
-                .delete(format!("https://api.spotify.com/v1/playlists/{clean_id}/followers"))
-                .header("Authorization", format!("Bearer {token}"))
-                .send()
-                .await
-                .map_err(|e| format!("Failed to delete/unfollow Spotify playlist: {e}"))?;
-        }
-    }
-
-    if res.status() == reqwest::StatusCode::FORBIDDEN {
-        let err_txt = res.text().await.unwrap_or_default();
-        return Err(format!("Spotify rejected playlist deletion (403): {err_txt}"));
-    }
-
-    if !res.status().is_success() {
-        let err_txt = res.text().await.unwrap_or_default();
-        return Err(format!("Spotify playlist delete failed: {err_txt}"));
-    }
-
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn ytm_transfer_to_spotify(
-    state: St<'_>,
-    ytm_playlist_id: String,
-) -> Result<String, String> {
-    let mut token = get_spotify_token(&state).await?;
-    let http_client = crate::http::client();
-    let ytm_client = metadata_client(&state)?;
-
-    let page = state
-        .it
-        .playlist(ytm_client, &ytm_playlist_id, None)
-        .await
-        .map_err(|e| format!("Failed to fetch YouTube Music playlist: {e}"))?;
-
-    let title = page.title.as_deref().unwrap_or("Playlist");
-
-    let create_body = serde_json::json!({
-        "name": format!("{} (YTM)", title),
-        "description": "Transferred from YouTube Music to Spotify via Nocturne",
-        "public": false
-    });
-
-    let mut create_res = http_client
-        .post("https://api.spotify.com/v1/me/playlists")
-        .header("Authorization", format!("Bearer {token}"))
-        .header("Content-Type", "application/json")
-        .json(&create_body)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to create playlist on Spotify: {e}"))?;
-
-    if create_res.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Ok(new_tok) = refresh_spotify_dev_token(&state).await {
-            token = new_tok;
-            create_res = http_client
-                .post("https://api.spotify.com/v1/me/playlists")
-                .header("Authorization", format!("Bearer {token}"))
-                .header("Content-Type", "application/json")
-                .json(&create_body)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to create playlist on Spotify: {e}"))?;
-        }
-    }
-
-    if !create_res.status().is_success() {
-        let err_txt = create_res.text().await.unwrap_or_default();
-        return Err(format!("Spotify create playlist failed: {err_txt}"));
-    }
-
-    let created_json: serde_json::Value = create_res
-        .json()
-        .await
-        .map_err(|e| format!("Failed to parse created Spotify playlist: {e}"))?;
-
-    let spotify_pl_id = created_json["id"].as_str().ok_or("Missing created playlist id")?;
-
-    let mut uris = Vec::new();
-    let mut matched_count = 0;
-    for track in &page.items {
-        let query = format!("{} {}", track.title, track.artists);
-
-        let search_res = http_client
-            .get("https://api.spotify.com/v1/search")
-            .query(&[("q", query.as_str()), ("type", "track"), ("limit", "1")])
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
-            .await;
-
-        if let Ok(s_res) = search_res {
-            if let Ok(s_json) = s_res.json::<serde_json::Value>().await {
-                if let Some(uri) = s_json["tracks"]["items"]
-                    .as_array()
-                    .and_then(|a| a.first())
-                    .and_then(|t| t["uri"].as_str())
-                {
-                    uris.push(uri.to_string());
-                    matched_count += 1;
-                }
-            }
-        }
-
-        if uris.len() >= 100 {
-            let add_body = serde_json::json!({ "uris": uris });
-            let _ = http_client
-                .post(format!("https://api.spotify.com/v1/playlists/{spotify_pl_id}/tracks"))
-                .header("Authorization", format!("Bearer {token}"))
-                .json(&add_body)
-                .send()
-                .await;
-            uris.clear();
-        }
-    }
-
-    if !uris.is_empty() {
-        let add_body = serde_json::json!({ "uris": uris });
-        let _ = http_client
-            .post(format!("https://api.spotify.com/v1/playlists/{spotify_pl_id}/tracks"))
-            .header("Authorization", format!("Bearer {token}"))
-            .json(&add_body)
-            .send()
-            .await;
-    }
-
-    Ok(format!(
-        "Successfully transferred \"{}\" to Spotify ({matched_count}/{} tracks matched)!",
-        title,
-        page.items.len()
-    ))
-}
-
-#[tauri::command]
-pub async fn spotify_get_sync_mode(state: St<'_>) -> Result<String, String> {
-    let mode = state
-        .db
-        .get_setting("spotify_playlist_sync_mode")
-        .unwrap_or_else(|| "seperate".to_string());
-    if mode.is_empty() {
-        Ok("seperate".to_string())
-    } else {
-        Ok(mode)
-    }
-}
-
-#[tauri::command]
-pub async fn spotify_set_sync_mode(
-    app: tauri::AppHandle,
-    state: St<'_>,
-    mode: String,
-) -> Result<(), String> {
-    let valid_mode = match mode.as_str() {
-        "sync" => "sync",
-        "transfer" => "transfer",
-        _ => "seperate",
-    };
-    let _ = state.db.set_setting("spotify_playlist_sync_mode", valid_mode);
-    let _ = app.emit("spotify-sync-mode-changed", valid_mode);
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn spotify_connect_status(
-    state: St<'_>,
-) -> Result<crate::spotify_connect::SpotifyConnectStatus, String> {
-    let enabled = state.db.get_setting("spotify_connect_enabled").as_deref() != Some("false");
-    let scrobble_enabled =
-        state.db.get_setting("spotify_scrobble_enabled").as_deref() != Some("false");
-    let device_name = state
-        .db
-        .get_setting("spotify_connect_device_name")
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "Nocturne".to_string());
-    let device_id = state.db.get_setting("spotify_connect_device_id").unwrap_or_default();
-    let total_scrobbles = state.db.get_spotify_scrobble_count();
-    let active = state.spotify_connect.is_active();
-
-    Ok(crate::spotify_connect::SpotifyConnectStatus {
-        enabled,
-        device_name,
-        device_id,
-        active,
-        scrobble_enabled,
-        total_scrobbles,
-    })
-}
-
-#[tauri::command]
-pub async fn spotify_connect_set_enabled(state: St<'_>, enabled: bool) -> Result<(), String> {
-    state.spotify_connect.set_enabled(enabled);
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn spotify_connect_set_device_name(state: St<'_>, name: String) -> Result<(), String> {
-    state.spotify_connect.set_device_name(name);
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn spotify_connect_set_scrobble_enabled(
-    state: St<'_>,
-    enabled: bool,
-) -> Result<(), String> {
-    state.spotify_connect.set_scrobble_enabled(enabled);
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn spotify_connect_get_scrobbles(
-    state: St<'_>,
-    limit: Option<u32>,
-) -> Result<Vec<crate::db::SpotifyScrobbleRecord>, String> {
-    let lim = limit.unwrap_or(50).clamp(1, 200);
-    state
-        .db
-        .get_spotify_scrobbles(lim)
-        .map_err(|e| format!("Failed to read Spotify scrobbles: {e}"))
-}
-
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub struct SpotifyDevice {
-    pub id: Option<String>,
-    pub is_active: bool,
-    pub is_private_session: bool,
-    pub is_restricted: bool,
-    pub name: String,
-    pub device_type: String,
-    pub volume_percent: Option<u32>,
-    pub supports_volume: bool,
-}
-
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub struct SpotifyPlaybackTrack {
-    pub id: Option<String>,
-    pub name: String,
-    pub artists: String,
-    pub album_name: Option<String>,
-    pub album_cover_url: Option<String>,
-    pub duration_ms: u64,
-}
-
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub struct SpotifyPlaybackState {
-    pub is_playing: bool,
-    pub progress_ms: Option<u64>,
-    pub device: Option<SpotifyDevice>,
-    pub item: Option<SpotifyPlaybackTrack>,
-    pub shuffle_state: bool,
-    pub repeat_state: String,
-}
-
-#[tauri::command]
-pub async fn spotify_get_devices(state: St<'_>) -> Result<Vec<SpotifyDevice>, String> {
-    let mut devices = Vec::new();
-
-    if let Ok(token) = get_spotify_token(&state).await {
-        let client = crate::http::client();
-        let mut res = client
-            .get("https://api.spotify.com/v1/me/player/devices")
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
-            .await;
-
-        if let Ok(r) = &res {
-            if r.status() == reqwest::StatusCode::UNAUTHORIZED {
-                if let Ok(new_token) = refresh_spotify_dev_token(&state).await {
-                    res = client
-                        .get("https://api.spotify.com/v1/me/player/devices")
-                        .header("Authorization", format!("Bearer {new_token}"))
-                        .send()
-                        .await;
-                }
-            }
-        }
-
-        if let Ok(r) = res {
-            if r.status().is_success() {
-                if let Ok(json) = r.json::<serde_json::Value>().await {
-                    if let Some(devs) = json["devices"].as_array() {
-                        for d in devs {
-                            devices.push(SpotifyDevice {
-                                id: d["id"].as_str().map(String::from),
-                                is_active: d["is_active"].as_bool().unwrap_or(false),
-                                is_private_session: d["is_private_session"]
-                                    .as_bool()
-                                    .unwrap_or(false),
-                                is_restricted: d["is_restricted"].as_bool().unwrap_or(false),
-                                name: d["name"].as_str().unwrap_or("Unknown").to_string(),
-                                device_type: d["type"].as_str().unwrap_or("Speaker").to_string(),
-                                volume_percent: d["volume_percent"].as_u64().map(|v| v as u32),
-                                supports_volume: d["supports_volume"].as_bool().unwrap_or(true),
-                            });
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    let local_name = state
-        .db
-        .get_setting("spotify_connect_device_name")
-        .unwrap_or_else(|| "Nocturne".to_string());
-    let local_id = state.db.get_setting("spotify_connect_device_id");
-    let is_active = state.spotify_connect.is_active();
-
-    let has_local = devices
-        .iter()
-        .any(|d| d.name.eq_ignore_ascii_case(&local_name) || (d.id.is_some() && d.id == local_id));
-
-    if !has_local {
-        let enabled = state.db.get_setting("spotify_connect_enabled").as_deref() != Some("false");
-        if enabled || is_active {
-            devices.insert(
-                0,
-                SpotifyDevice {
-                    id: local_id,
-                    is_active,
-                    is_private_session: false,
-                    is_restricted: false,
-                    name: format!("{local_name} (This PC)"),
-                    device_type: "Computer".to_string(),
-                    volume_percent: Some(100),
-                    supports_volume: true,
-                },
-            );
-        }
-    }
-
-    Ok(devices)
-}
-
-#[tauri::command]
-pub async fn spotify_get_playback(state: St<'_>) -> Result<Option<SpotifyPlaybackState>, String> {
-    if let Ok(token) = get_spotify_token(&state).await {
-        let client = crate::http::client();
-        let mut res = client
-            .get("https://api.spotify.com/v1/me/player")
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
-            .await;
-
-        if let Ok(r) = &res {
-            if r.status() == reqwest::StatusCode::UNAUTHORIZED {
-                if let Ok(new_token) = refresh_spotify_dev_token(&state).await {
-                    res = client
-                        .get("https://api.spotify.com/v1/me/player")
-                        .header("Authorization", format!("Bearer {new_token}"))
-                        .send()
-                        .await;
-                }
-            }
-        }
-
-        if let Ok(r) = res {
-            if r.status() == reqwest::StatusCode::OK {
-                if let Ok(json) = r.json::<serde_json::Value>().await {
-                    let is_playing = json["is_playing"].as_bool().unwrap_or(false);
-                    let progress_ms = json["progress_ms"].as_u64();
-                    let shuffle_state = json["shuffle_state"].as_bool().unwrap_or(false);
-                    let repeat_state = json["repeat_state"].as_str().unwrap_or("off").to_string();
-
-                    let device = if json["device"].is_object() {
-                        let d = &json["device"];
-                        Some(SpotifyDevice {
-                            id: d["id"].as_str().map(String::from),
-                            is_active: d["is_active"].as_bool().unwrap_or(false),
-                            is_private_session: d["is_private_session"].as_bool().unwrap_or(false),
-                            is_restricted: d["is_restricted"].as_bool().unwrap_or(false),
-                            name: d["name"].as_str().unwrap_or("Unknown").to_string(),
-                            device_type: d["type"].as_str().unwrap_or("Speaker").to_string(),
-                            volume_percent: d["volume_percent"].as_u64().map(|v| v as u32),
-                            supports_volume: d["supports_volume"].as_bool().unwrap_or(true),
-                        })
-                    } else {
-                        None
-                    };
-
-                    let item = if json["item"].is_object() {
-                        let it = &json["item"];
-                        let artists = it["artists"]
-                            .as_array()
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(|a| a["name"].as_str())
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            })
-                            .unwrap_or_default();
-
-                        let cover_url = it["album"]["images"]
-                            .as_array()
-                            .and_then(|imgs| imgs.first())
-                            .and_then(|img| img["url"].as_str())
-                            .map(String::from);
-
-                        Some(SpotifyPlaybackTrack {
-                            id: it["id"].as_str().map(String::from),
-                            name: it["name"].as_str().unwrap_or("Unknown Track").to_string(),
-                            artists,
-                            album_name: it["album"]["name"].as_str().map(String::from),
-                            album_cover_url: cover_url,
-                            duration_ms: it["duration_ms"].as_u64().unwrap_or(0),
-                        })
-                    } else {
-                        None
-                    };
-
-                    return Ok(Some(SpotifyPlaybackState {
-                        is_playing,
-                        progress_ms,
-                        device,
-                        item,
-                        shuffle_state,
-                        repeat_state,
-                    }));
-                }
-            }
-        }
-    }
-
-    if let Some(connect_state) = state.spotify_connect.get_current_state() {
-        if connect_state.active {
-            let local_name = state
-                .db
-                .get_setting("spotify_connect_device_name")
-                .unwrap_or_else(|| "Nocturne".to_string());
-            let local_id = state.db.get_setting("spotify_connect_device_id");
-
-            return Ok(Some(SpotifyPlaybackState {
-                is_playing: connect_state.is_playing,
-                progress_ms: Some(connect_state.position_ms),
-                device: Some(SpotifyDevice {
-                    id: local_id,
-                    is_active: true,
-                    is_private_session: false,
-                    is_restricted: false,
-                    name: format!("{local_name} (This PC)"),
-                    device_type: "Computer".to_string(),
-                    volume_percent: Some(100),
-                    supports_volume: true,
-                }),
-                item: connect_state.title.map(|t| SpotifyPlaybackTrack {
-                    id: None,
-                    name: t,
-                    artists: connect_state.artist.unwrap_or_default(),
-                    album_name: connect_state.album,
-                    album_cover_url: connect_state.cover_url,
-                    duration_ms: connect_state.duration_ms,
-                }),
-                shuffle_state: false,
-                repeat_state: "off".to_string(),
-            }));
-        }
-    }
-
-    Ok(None)
-}
-
-#[tauri::command]
-pub async fn spotify_transfer_playback(
-    state: St<'_>,
-    device_id: String,
-    play: Option<bool>,
-) -> Result<(), String> {
-    let token = get_spotify_token(&state).await?;
-    let local_id = state.db.get_setting("spotify_connect_device_id");
-    let is_local = local_id.as_deref() == Some(&device_id);
-
-    if is_local && !state.spotify_connect.is_active() {
-        state.spotify_connect.start_with_token(token.clone());
-        for _ in 0..15 {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            if state.spotify_connect.is_active() {
-                break;
-            }
-        }
-    }
-
-    let mut target_id = device_id;
-    if is_local {
-        let local_name = state
-            .db
-            .get_setting("spotify_connect_device_name")
-            .unwrap_or_else(|| "Nocturne".to_string());
-        if let Ok(devs) = spotify_get_devices(state.clone()).await {
-            if let Some(matched) = devs
-                .iter()
-                .find(|d| d.is_active && (d.name.contains(&local_name) || d.id == local_id))
-            {
-                if let Some(ref mid) = matched.id {
-                    target_id = mid.clone();
-                }
-            }
-        }
-    }
-
-    let client = crate::http::client();
-    let body = serde_json::json!({
-        "device_ids": [target_id],
-        "play": play.unwrap_or(true),
-    });
-
-    let mut res = client
-        .put("https://api.spotify.com/v1/me/player")
-        .header("Authorization", format!("Bearer {token}"))
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Spotify transfer error: {e}"))?;
-
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Ok(new_token) = refresh_spotify_dev_token(&state).await {
-            res = client
-                .put("https://api.spotify.com/v1/me/player")
-                .header("Authorization", format!("Bearer {new_token}"))
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| format!("Spotify transfer error: {e}"))?;
-        }
-    }
-
-    if res.status().is_success() || res.status() == reqwest::StatusCode::NO_CONTENT {
-        Ok(())
-    } else {
-        Err(format!("Spotify transfer failed: status {}", res.status()))
-    }
-}
-
-#[tauri::command]
-pub async fn spotify_play_pause(state: St<'_>, play: bool) -> Result<(), String> {
-    spotify_play_pause_impl(&state, play).await
-}
-
-pub async fn spotify_play_pause_impl(state: &AppState, play: bool) -> Result<(), String> {
-    let token = get_spotify_token(state).await?;
-    let client = crate::http::client();
-    let endpoint = if play { "play" } else { "pause" };
-    let url = format!("https://api.spotify.com/v1/me/player/{endpoint}");
-
-    let mut res = client
-        .put(&url)
-        .header("Authorization", format!("Bearer {token}"))
-        .send()
-        .await
-        .map_err(|e| format!("Spotify play/pause error: {e}"))?;
-
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Ok(new_token) = refresh_spotify_dev_token(state).await {
-            res = client
-                .put(&url)
-                .header("Authorization", format!("Bearer {new_token}"))
-                .send()
-                .await
-                .map_err(|e| format!("Spotify play/pause error: {e}"))?;
-        }
-    }
-
-    if res.status().is_success() || res.status() == reqwest::StatusCode::NO_CONTENT {
-        state.media_set_playing(play);
-        crate::tray::set_playing(&state.app, play);
-        let _ = state.app.emit("playback-state", if play { "playing" } else { "paused" });
-        Ok(())
-    } else {
-        Err(format!("Spotify control error: status {}", res.status()))
-    }
-}
-
-#[tauri::command]
-pub async fn spotify_next_track(state: St<'_>) -> Result<(), String> {
-    spotify_next_track_impl(&state).await
-}
-
-pub async fn spotify_next_track_impl(state: &AppState) -> Result<(), String> {
-    let token = get_spotify_token(state).await?;
-    let client = crate::http::client();
-    let url = "https://api.spotify.com/v1/me/player/next";
-
-    let mut res = client
-        .post(url)
-        .header("Authorization", format!("Bearer {token}"))
-        .send()
-        .await
-        .map_err(|e| format!("Spotify next track error: {e}"))?;
-
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Ok(new_token) = refresh_spotify_dev_token(state).await {
-            res = client
-                .post(url)
-                .header("Authorization", format!("Bearer {new_token}"))
-                .send()
-                .await
-                .map_err(|e| format!("Spotify next track error: {e}"))?;
-        }
-    }
-
-    if res.status().is_success() || res.status() == reqwest::StatusCode::NO_CONTENT {
-        Ok(())
-    } else {
-        Err(format!("Spotify next error: status {}", res.status()))
-    }
-}
-
-#[tauri::command]
-pub async fn spotify_previous_track(state: St<'_>) -> Result<(), String> {
-    spotify_previous_track_impl(&state).await
-}
-
-pub async fn spotify_previous_track_impl(state: &AppState) -> Result<(), String> {
-    let token = get_spotify_token(state).await?;
-    let client = crate::http::client();
-    let url = "https://api.spotify.com/v1/me/player/previous";
-
-    let mut res = client
-        .post(url)
-        .header("Authorization", format!("Bearer {token}"))
-        .send()
-        .await
-        .map_err(|e| format!("Spotify previous track error: {e}"))?;
-
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Ok(new_token) = refresh_spotify_dev_token(state).await {
-            res = client
-                .post(url)
-                .header("Authorization", format!("Bearer {new_token}"))
-                .send()
-                .await
-                .map_err(|e| format!("Spotify previous track error: {e}"))?;
-        }
-    }
-
-    if res.status().is_success() || res.status() == reqwest::StatusCode::NO_CONTENT {
-        Ok(())
-    } else {
-        Err(format!("Spotify previous error: status {}", res.status()))
-    }
-}
-
-#[tauri::command]
-pub async fn spotify_seek(state: St<'_>, position_ms: u64) -> Result<(), String> {
-    spotify_seek_impl(&state, position_ms).await
-}
-
-pub async fn spotify_seek_impl(state: &AppState, position_ms: u64) -> Result<(), String> {
-    let token = get_spotify_token(state).await?;
-    let client = crate::http::client();
-    let url = format!("https://api.spotify.com/v1/me/player/seek?position_ms={position_ms}");
-
-    let mut res = client
-        .put(&url)
-        .header("Authorization", format!("Bearer {token}"))
-        .send()
-        .await
-        .map_err(|e| format!("Spotify seek error: {e}"))?;
-
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Ok(new_token) = refresh_spotify_dev_token(state).await {
-            res = client
-                .put(&url)
-                .header("Authorization", format!("Bearer {new_token}"))
-                .send()
-                .await
-                .map_err(|e| format!("Spotify seek error: {e}"))?;
-        }
-    }
-
-    if res.status().is_success() || res.status() == reqwest::StatusCode::NO_CONTENT {
-        let _ = state
-            .app
-            .emit("position", serde_json::json!({ "position": position_ms as f64 / 1000.0 }));
-        Ok(())
-    } else {
-        Err(format!("Spotify seek error: status {}", res.status()))
-    }
-}
-
-pub async fn spotify_set_volume_impl(state: &AppState, volume_percent: u8) -> Result<(), String> {
-    let token = match get_spotify_token(state).await {
-        Ok(t) => t,
-        Err(_) => return Ok(()),
-    };
-    let client = crate::http::client();
-    let url =
-        format!("https://api.spotify.com/v1/me/player/volume?volume_percent={volume_percent}");
-
-    let res = match client.put(&url).header("Authorization", format!("Bearer {token}")).send().await
-    {
-        Ok(r) => r,
-        Err(_) => return Ok(()),
-    };
-
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Ok(new_token) = refresh_spotify_dev_token(state).await {
-            let _ = client
-                .put(&url)
-                .header("Authorization", format!("Bearer {new_token}"))
-                .send()
-                .await;
-        }
-    }
-    Ok(())
 }
 
 // --- Song downloader ------------------------------------------------------------------------
@@ -5494,6 +2925,72 @@ pub async fn fetch_image_data_url(url: String) -> Result<String, String> {
     }
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
     Ok(format!("data:{};base64,{}", content_type, b64))
+}
+
+// --- Hybrid Spotify Engine (Soloist Lossless + librespot 320 kbps) --------------------------
+
+type SpotifySt<'a> = tauri::State<'a, Arc<crate::spotify_hybrid::SpotifyHybridManager>>;
+
+#[tauri::command]
+pub fn spotify_hybrid_get_config(
+    spotify: SpotifySt<'_>,
+) -> crate::spotify_hybrid::SpotifyHybridConfig {
+    spotify.get_config()
+}
+
+#[tauri::command]
+pub async fn spotify_hybrid_save_config(
+    spotify: SpotifySt<'_>,
+    config: crate::spotify_hybrid::SpotifyHybridConfig,
+) -> Result<crate::spotify_hybrid::SpotifyHybridStatus, String> {
+    Ok(spotify.save_config(config).await)
+}
+
+#[tauri::command]
+pub async fn spotify_hybrid_status(
+    spotify: SpotifySt<'_>,
+) -> Result<crate::spotify_hybrid::SpotifyHybridStatus, String> {
+    Ok(spotify.status().await)
+}
+
+#[tauri::command]
+pub async fn spotify_hybrid_refresh(
+    spotify: SpotifySt<'_>,
+) -> Result<crate::spotify_hybrid::SpotifyHybridStatus, String> {
+    Ok(spotify.refresh_detection().await)
+}
+
+#[tauri::command]
+pub async fn spotify_hybrid_start(
+    spotify: SpotifySt<'_>,
+) -> Result<crate::spotify_hybrid::SpotifyHybridStatus, String> {
+    spotify.start().await
+}
+
+#[tauri::command]
+pub async fn spotify_hybrid_stop(spotify: SpotifySt<'_>) -> Result<(), String> {
+    spotify.stop().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn spotify_hybrid_pair_soloist(spotify: SpotifySt<'_>) -> Result<String, String> {
+    spotify.pair_soloist().await
+}
+
+#[tauri::command]
+pub async fn spotify_hybrid_download_soloist(
+    spotify: SpotifySt<'_>,
+) -> Result<crate::spotify_hybrid::SpotifyHybridStatus, String> {
+    spotify.download_soloist().await
+}
+
+#[tauri::command]
+pub async fn spotify_hybrid_command(
+    spotify: SpotifySt<'_>,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    spotify.send_command(payload).await
 }
 
 #[cfg(test)]

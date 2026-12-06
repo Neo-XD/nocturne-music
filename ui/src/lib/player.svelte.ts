@@ -36,6 +36,8 @@ export const playback = $state({
 	// 1.0 / 0 every launch and so does this, so the two can't drift apart.
 	speed: 1,
 	semitones: 0,
+	reverb: 0,
+	vocalReduction: 0,
 	// Rating of the current track — seeded from its real `likeStatus` on each change, then
 	// optimistic on toggle. Owned here rather than in `ratings` below because the mini player is a
 	// separate webview with its own module instance: the backend reseed is what keeps them agreeing.
@@ -205,8 +207,6 @@ export const prefs = $state({
 	waveformSeekbar: browser ? localStorage.getItem('waveform_seekbar') === 'true' : false,
 	automix: browser ? localStorage.getItem('automix') === 'true' : false,
 	dolbyAtmos: browser ? localStorage.getItem('dolby_atmos') === 'true' : false,
-	audioStreamSource: (browser ? (localStorage.getItem('audio_stream_source') as 'ytm' | 'spotify') : null) || 'ytm',
-	listeningHistoryTarget: (browser ? (localStorage.getItem('listening_history_target') as 'both' | 'ytm' | 'spotify') : null) || 'both',
 	pcAudioRecognition: browser ? localStorage.getItem('pc_audio_recognition') !== 'false' : true,
 	downloadQuality: (() => {
 		if (!browser) return 'HIGH';
@@ -330,22 +330,6 @@ export function setDolbyAtmos(enabled: boolean) {
 	}
 }
 
-export function setAudioStreamSource(source: 'ytm' | 'spotify') {
-	prefs.audioStreamSource = source;
-	if (browser) {
-		localStorage.setItem('audio_stream_source', source);
-		api.setSetting('audio_stream_source', source).catch(() => {});
-	}
-}
-
-export function setListeningHistoryTarget(target: 'both' | 'ytm' | 'spotify') {
-	prefs.listeningHistoryTarget = target;
-	if (browser) {
-		localStorage.setItem('listening_history_target', target);
-		api.setSetting('listening_history_target', target).catch(() => {});
-	}
-}
-
 export function setHideChineseTranslationsForEnglish(enabled: boolean) {
 	prefs.hideChineseTranslationsForEnglish = enabled;
 	if (browser) localStorage.setItem('hide_chinese_translations', enabled ? 'true' : 'false');
@@ -375,169 +359,14 @@ export function setDownloadAlwaysAsk(enabled: boolean) {
 	}
 }
 
-// --- Spotify Store & Sync Mode -------------------------------------------------------------
-export const spotify = $state<{
-	status: api.SpotifyAccountStatus;
-	syncMode: api.SpotifyPlaylistSyncMode;
-	playlists: api.SpotifyPlaylistSummary[];
-	loadingPlaylists: boolean;
-}>({
-	status: { linked: false },
-	syncMode: 'seperate',
-	playlists: [],
-	loadingPlaylists: false
-});
-
-export async function refreshSpotify() {
-	try {
-		const [st, mode] = await Promise.all([
-			api.spotifyStatus(),
-			api.spotifyGetSyncMode().catch(() => 'seperate' as const)
-		]);
-		spotify.status = st;
-		spotify.syncMode = mode;
-		if (st.linked) {
-			void loadSpotifyPlaylists();
-		} else {
-			spotify.playlists = [];
-		}
-	} catch {}
-}
-
-export async function setSpotifySyncMode(mode: api.SpotifyPlaylistSyncMode) {
-	try {
-		spotify.syncMode = mode;
-		await api.spotifySetSyncMode(mode);
-		toast.success(`Playlist mode set to ${mode}`);
-	} catch (e) {
-		toast.error(String(e));
-	}
-}
-
-export async function loadSpotifyPlaylists() {
-	if (!spotify.status.linked) return;
-	spotify.loadingPlaylists = true;
-	try {
-		spotify.playlists = await api.spotifyGetPlaylists();
-	} catch (e) {
-		console.warn('Failed to load Spotify playlists:', e);
-	} finally {
-		spotify.loadingPlaylists = false;
-	}
-}
-
-function formatDurationSecs(secs: number): string {
-	const t = Math.max(0, Math.floor(secs));
-	const h = Math.floor(t / 3600);
-	const m = Math.floor((t % 3600) / 60);
-	const s = t % 60;
-	const mm = h ? m.toString().padStart(2, '0') : `${m}`;
-	return `${h ? `${h}:` : ''}${mm}:${s.toString().padStart(2, '0')}`;
-}
-
-let spotifySyncTimer: any = null;
-let spotifyTickTimer: any = null;
-
-export async function syncSpotifyPlayback(force = false) {
-	if (!spotify.status.linked) {
-		const conn = await api.spotifyConnectStatus().catch(() => null);
-		if (!conn?.active && !conn?.enabled) return;
-	}
-
-	try {
-		const pb = await api.spotifyGetPlayback();
-		if (!pb || !pb.item) {
-			if (playback.now?.streamClient === 'Spotify') {
-				playback.paused = true;
-			}
-			return;
-		}
-
-		if (playback.now?.streamClient !== 'Spotify' && !pb.is_playing && !force) {
-			return;
-		}
-
-		const spId = pb.item.id ? `SP:${pb.item.id}` : `SP:${pb.item.name}`;
-		const isSameTrack = playback.now?.videoId === spId;
-		const durSec = pb.item.duration_ms ? pb.item.duration_ms / 1000 : 0;
-		const posSec = (pb.progress_ms ?? 0) / 1000;
-
-		if (!isSameTrack || force || playback.now?.streamClient !== 'Spotify') {
-			playback.now = {
-				videoId: spId,
-				title: pb.item.name,
-				artists: pb.item.artists,
-				album: pb.item.album_name,
-				thumbnail: pb.item.album_cover_url || undefined,
-				duration: durSec ? formatDurationSecs(durSec) : undefined,
-				streamClient: 'Spotify',
-				audioQuality: 'Spotify Connect'
-			};
-			playback.duration = durSec;
-			playback.position = posSec;
-			playback.positionAt = performance.now();
-			playback.paused = !pb.is_playing;
-			playback.rating = 'indifferent';
-		} else {
-			playback.duration = durSec;
-			playback.paused = !pb.is_playing;
-
-			const elapsed = (performance.now() - playback.positionAt) / 1000;
-			const estimatedPos = playback.position + (playback.paused ? 0 : elapsed);
-			const drift = Math.abs(estimatedPos - posSec);
-
-			if (playback.paused || drift > 0.8) {
-				playback.position = posSec;
-				playback.positionAt = performance.now();
-			}
-		}
-	} catch {
-		// Ignore transient errors
-	}
-}
-
-export function startSpotifyPlaybackSync() {
-	if (spotifyTickTimer) return;
-	spotifyTickTimer = setInterval(() => {
-		if (playback.now?.streamClient === 'Spotify' && !playback.paused) {
-			const now = performance.now();
-			const dt = (now - playback.positionAt) / 1000;
-			if (dt >= 0.2) {
-				playback.position = Math.min(playback.duration, playback.position + dt);
-				playback.positionAt = now;
-			}
-		}
-	}, 250);
-
-	if (!spotifySyncTimer) {
-		spotifySyncTimer = setInterval(() => {
-			void syncSpotifyPlayback();
-		}, 1500);
-	}
-	void syncSpotifyPlayback();
-}
-
 export function handleTogglePause() {
-	if (playback.now?.streamClient === 'Spotify') {
-		const nextPaused = !playback.paused;
-		playback.paused = nextPaused;
-		playback.positionAt = performance.now();
-		void api.spotifyPlayPause(!nextPaused);
-		setTimeout(() => void syncSpotifyPlayback(true), 300);
-	} else {
-		api.togglePause();
-	}
+	api.togglePause();
 }
 
 export function handleSeek(positionSecs: number) {
 	playback.position = positionSecs;
 	playback.positionAt = performance.now();
-	if (playback.now?.streamClient === 'Spotify') {
-		void api.spotifySeek(Math.round(positionSecs * 1000));
-		setTimeout(() => void syncSpotifyPlayback(true), 350);
-	} else {
-		api.seek(positionSecs);
-	}
+	api.seek(positionSecs);
 }
 
 export function skipBy(deltaSecs: number) {
@@ -548,21 +377,11 @@ export function skipBy(deltaSecs: number) {
 }
 
 export function handleNextTrack() {
-	if (playback.now?.streamClient === 'Spotify') {
-		void api.spotifyNextTrack();
-		setTimeout(() => void syncSpotifyPlayback(true), 400);
-	} else {
-		api.nextTrack();
-	}
+	api.nextTrack();
 }
 
 export function handlePrevTrack() {
-	if (playback.now?.streamClient === 'Spotify') {
-		void api.spotifyPreviousTrack();
-		setTimeout(() => void syncSpotifyPlayback(true), 400);
-	} else {
-		api.prevTrack();
-	}
+	api.prevTrack();
 }
 
 
@@ -728,9 +547,6 @@ export const openPlayer = () => {
 /** Play one track (a search row, a song card, a shelf), and show it. */
 export function playSong(song: SongItem) {
 	openPlayer();
-	if (playback.now?.streamClient === 'Spotify') {
-		void api.spotifyPlayPause(false);
-	}
 	return api.play(song);
 }
 
@@ -826,14 +642,9 @@ export async function createLibraryPlaylist(
 	title: string,
 	description?: string,
 	isPublic?: boolean,
-	coverPath?: string | null,
-	platform?: 'ytm' | 'spotify'
+	coverPath?: string | null
 ): Promise<string> {
-	const id = await api.createPlaylist(title, description, isPublic, coverPath ?? undefined, platform);
-	if (platform === 'spotify' || id.startsWith('sp_')) {
-		void loadSpotifyPlaylists();
-		return id;
-	}
+	const id = await api.createPlaylist(title, description, isPublic, coverPath ?? undefined);
 	// YouTube's library browse is eventually-consistent and won't include a brand-new playlist for a
 	// few seconds, so surface it immediately instead of refetching.
 	const browseId = id.startsWith('VL') ? id : `VL${id}`;
@@ -1615,10 +1426,30 @@ export function wheelVolume(e: WheelEvent) {
  * leaves neither of them set.
  */
 export function setTempoPitch(speed: number, semitones: number) {
-	const previous = { speed: playback.speed, semitones: playback.semitones };
+	setAudioFx(speed, semitones, playback.reverb, playback.vocalReduction);
+}
+
+/**
+ * Full Audio FX (Tempo, Pitch, Reverb, Karaoke Vocal Remover).
+ * Applies locally on mpv, or routes to the active Play Anywhere device when mirroring.
+ */
+export function setAudioFx(
+	speed: number,
+	semitones: number,
+	reverb: number,
+	vocalReduction: number
+) {
+	const previous = {
+		speed: playback.speed,
+		semitones: playback.semitones,
+		reverb: playback.reverb,
+		vocalReduction: playback.vocalReduction
+	};
 	playback.speed = speed;
 	playback.semitones = semitones;
-	api.setPlaybackParams(speed, semitones).catch((e) => {
+	playback.reverb = reverb;
+	playback.vocalReduction = vocalReduction;
+	api.setAudioFx(speed, semitones, reverb, vocalReduction).catch((e) => {
 		Object.assign(playback, previous);
 		toast.error(String(e));
 	});
@@ -1709,9 +1540,6 @@ export function playFrom(
 	pl.touchPick(personal, source.id);
 	savePersonal();
 	openPlayer();
-	if (playback.now?.streamClient === 'Spotify') {
-		void api.spotifyPlayPause(false);
-	}
 	return api.playPlaylist(items, start, sourceId, source.title, shuffle, continuation);
 }
 
@@ -2083,42 +1911,7 @@ export function initApp(mini = false): () => void {
 			applyLtState(s);
 		}),
 		api.onLtNotice((msg) => toast(msg)),
-		api.onLinkState((s) => applyLinkState(s)),
-		api.onSpotifyConnectState((event) => {
-			if (event.active && event.title) {
-				if (playback.now?.streamClient !== 'Spotify' && !event.is_playing) {
-					return;
-				}
-				const spId = `SP:${event.title}:${event.artist || ''}`;
-				const isSame = playback.now?.title === event.title;
-				const durSec = event.duration_ms / 1000;
-				const posSec = event.position_ms / 1000;
-
-				if (!isSame || playback.now?.streamClient !== 'Spotify') {
-					playback.now = {
-						videoId: spId,
-						title: event.title,
-						artists: event.artist || '',
-						album: event.album,
-						thumbnail: event.cover_url || undefined,
-						duration: durSec ? formatDurationSecs(durSec) : undefined,
-						streamClient: 'Spotify',
-						audioQuality: 'Spotify Connect'
-					};
-					playback.duration = durSec;
-					playback.position = posSec;
-					playback.positionAt = performance.now();
-					playback.paused = !event.is_playing;
-					playback.rating = 'indifferent';
-				} else {
-					playback.duration = durSec;
-					playback.paused = !event.is_playing;
-					playback.position = posSec;
-					playback.positionAt = performance.now();
-				}
-				void syncSpotifyPlayback();
-			}
-		})
+		api.onLinkState((s) => applyLinkState(s))
 	];
 	// Advance seekbar and synced lyrics smoothly while mirroring a remote Play Anywhere device.
 	const remoteTickTimer = browser
@@ -2136,8 +1929,6 @@ export function initApp(mini = false): () => void {
 	const teardown = () => {
 		subs.forEach((u) => u.then((f) => f()));
 		if (remoteTickTimer) clearInterval(remoteTickTimer);
-		if (spotifySyncTimer) clearInterval(spotifySyncTimer);
-		if (spotifyTickTimer) clearInterval(spotifyTickTimer);
 	};
 	api.getQueue()
 		.then((q) => (playback.queue = q))
@@ -2204,8 +1995,6 @@ export function initApp(mini = false): () => void {
 		}
 	};
 	document.addEventListener('visibilitychange', onVisRefresh);
-	void refreshSpotify();
-	startSpotifyPlaybackSync();
 	return () => {
 		clearInterval(remotePosTimer);
 		document.removeEventListener('visibilitychange', onVisRefresh);

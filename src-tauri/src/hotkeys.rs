@@ -181,30 +181,13 @@ pub fn execute_action(app: &AppHandle, action: HotkeyAction) {
         let state = state.inner().clone();
         match action {
             HotkeyAction::PlayPause => {
-                if state.spotify_connect.is_active() {
-                    let is_playing = state
-                        .spotify_connect
-                        .get_current_state()
-                        .map(|s| s.is_playing)
-                        .unwrap_or(false);
-                    let _ = crate::commands::spotify_play_pause_impl(&state, !is_playing).await;
-                } else {
-                    state.resume_or_toggle().await;
-                }
+                state.resume_or_toggle().await;
             }
             HotkeyAction::NextTrack => {
-                if state.spotify_connect.is_active() {
-                    let _ = crate::commands::spotify_next_track_impl(&state).await;
-                } else {
-                    state.next_in_queue().await;
-                }
+                state.next_in_queue().await;
             }
             HotkeyAction::PrevTrack => {
-                if state.spotify_connect.is_active() {
-                    let _ = crate::commands::spotify_previous_track_impl(&state).await;
-                } else {
-                    state.prev_in_queue().await;
-                }
+                state.prev_in_queue().await;
             }
             HotkeyAction::VolumeUp => change_volume(&state, &app, |v| v + 5),
             HotkeyAction::VolumeDown => change_volume(&state, &app, |v| v - 5),
@@ -217,34 +200,12 @@ pub fn execute_action(app: &AppHandle, action: HotkeyAction) {
                 }
             }),
             HotkeyAction::SeekForward => {
-                if state.spotify_connect.is_active() {
-                    let cur_pos = state
-                        .spotify_connect
-                        .get_current_state()
-                        .map(|s| s.position_ms as f64 / 1000.0)
-                        .unwrap_or(0.0);
-                    let target = (cur_pos + 10.0).max(0.0);
-                    let _ =
-                        crate::commands::spotify_seek_impl(&state, (target * 1000.0) as u64).await;
-                } else {
-                    let pos = state.current_position();
-                    let _ = state.user_seek((pos + 10.0).max(0.0)).await;
-                }
+                let pos = state.current_position();
+                let _ = state.user_seek((pos + 10.0).max(0.0)).await;
             }
             HotkeyAction::SeekBackward => {
-                if state.spotify_connect.is_active() {
-                    let cur_pos = state
-                        .spotify_connect
-                        .get_current_state()
-                        .map(|s| s.position_ms as f64 / 1000.0)
-                        .unwrap_or(0.0);
-                    let target = (cur_pos - 10.0).max(0.0);
-                    let _ =
-                        crate::commands::spotify_seek_impl(&state, (target * 1000.0) as u64).await;
-                } else {
-                    let pos = state.current_position();
-                    let _ = state.user_seek((pos - 10.0).max(0.0)).await;
-                }
+                let pos = state.current_position();
+                let _ = state.user_seek((pos - 10.0).max(0.0)).await;
             }
             HotkeyAction::ToggleShuffle => {
                 state.toggle_shuffle().await;
@@ -272,14 +233,6 @@ pub(crate) fn change_volume(state: &AppState, app: &AppHandle, f: impl FnOnce(i6
         }
         state.db.set_setting("volume", &volume.to_string());
         let _ = app.emit("volume", volume);
-        if state.spotify_connect.is_active() {
-            let app_clone = app.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Some(st) = app_clone.try_state::<Arc<AppState>>() {
-                    let _ = crate::commands::spotify_set_volume_impl(&st, volume as u8).await;
-                }
-            });
-        }
     }
 }
 
