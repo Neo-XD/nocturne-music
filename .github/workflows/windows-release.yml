@@ -348,7 +348,15 @@ jobs:
           # There is no compare-and-swap on release assets, so: merge, upload, read back, and retry
           # if the other job clobbered us in between. Whoever loses a round re-merges onto the
           # winner's copy, so it converges — normally on the first attempt, worst case the second.
-          URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$(basename "$EXE")"
+          # GitHub normalizes spaces in uploaded release asset names to dots
+          # (e.g. "Nocturne Music_1.0.1_x64-setup.exe" -> "Nocturne.Music_1.0.1_x64-setup.exe").
+          # Query the real browser_download_url from the release so latest.json never 404s.
+          SAFE_NAME="$(basename "$EXE" | tr ' ' '.')"
+          URL="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[] | select(.name | endswith("-setup.exe")) | .url' | head -1 || true)"
+          if [ -z "$URL" ]; then
+            URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$SAFE_NAME"
+          fi
           for attempt in 1 2 3 4 5; do
             retry 3 fetch_manifest manifest
             MANIFEST_VERSION="$(jq -r .version manifest/latest.json)"

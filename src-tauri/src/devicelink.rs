@@ -483,6 +483,28 @@ impl LinkSession {
         self.emit_state();
     }
 
+    /// Temporarily disconnect Play Anywhere (e.g. while Spotify Mode is active) without erasing pairing.
+    pub fn suspend(&self) {
+        {
+            let mut inner = self.lock();
+            inner.send(ClientMessage::LeaveRoom);
+            inner.outbound = None;
+            inner.connecting = false;
+            inner.joined = false;
+            inner.showing_remote = false;
+            inner.room.users.clear();
+        }
+        self.gen.fetch_add(1, Ordering::SeqCst);
+        self.emit_state();
+    }
+
+    /// Reconnect Play Anywhere if this desktop is linked.
+    pub fn resume(self: &Arc<Self>) {
+        if self.linked() {
+            self.connect();
+        }
+    }
+
     /// The UI's view (the `link-state` event).
     pub fn snapshot(&self) -> serde_json::Value {
         let inner = self.lock();

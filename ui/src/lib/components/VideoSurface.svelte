@@ -1,6 +1,14 @@
 <script lang="ts">
 	import { forgetVideoUrl, playback, videoUrlFor } from '$lib/player.svelte';
-	import { canVideo, hasVideo, registerVideo, showVideo, video, view } from '$lib/video.svelte';
+	import {
+		canVideo,
+		hasVideo,
+		registerVideo,
+		registerVideoSeekHandler,
+		showVideo,
+		video,
+		view
+	} from '$lib/video.svelte';
 
 	// --- Music videos (plan 031) -------------------------------------------------------------
 	// When the track *is* a music video, the player view draws the video instead of the artwork.
@@ -224,6 +232,21 @@
 		trimSpeed = playback.speed;
 		el.playbackRate = trimFor(drift);
 	}
+
+	$effect(() => {
+		registerVideoSeekHandler((targetSec: number) => {
+			if (!el || !hasVideo() || el.readyState < 1) return;
+			lastSeek = performance.now();
+			trimming = false;
+			outOfBand = 0;
+			el.playbackRate = playback.speed;
+			el.currentTime = Math.max(0, targetSec);
+			if (!playback.paused && !dormant && synced) {
+				el.play().catch(() => {});
+			}
+		});
+		return () => registerVideoSeekHandler(null);
+	});
 
 	$effect(() => {
 		playback.position; // the tick this runs on

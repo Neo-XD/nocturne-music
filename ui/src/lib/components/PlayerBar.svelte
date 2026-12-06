@@ -180,7 +180,7 @@
 	onpointerdown={(e) => (pressedControl = isControl(e.target))}
 	onclick={onBarClick}
 	class="transition-all duration-200 select-none {prefs.appLayout === 'applemusic'
-		? 'relative flex items-center justify-between gap-3 px-5 py-2.5 min-h-[58px] rounded-full border border-border/80 bg-card/85 dark:bg-[#1c1c1e]/90 shadow-[0_12px_40px_rgba(0,0,0,0.35)] backdrop-blur-2xl ring-1 ring-white/10 overflow-hidden w-full ' + (playback.now ? 'max-w-2xl' : 'max-w-md')
+		? 'relative flex items-center justify-between gap-3 px-5 py-2.5 min-h-[58px] rounded-full border border-border/80 bg-card/85 dark:bg-[#1c1c1e]/90 shadow-[0_12px_40px_rgba(0,0,0,0.35)] backdrop-blur-2xl ring-1 ring-white/10 overflow-hidden w-full ' + (playback.now ? 'max-w-4xl' : 'max-w-lg')
 		: prefs.floatingPlayerBar
 			? 'app-floating-panel mx-2 mb-2 rounded-2xl border border-border/70 bg-card/80 shadow-2xl backdrop-blur-xl flex items-center gap-2 px-2 py-2.5 sm:gap-4 sm:px-4 sm:py-3'
 			: 'border-t border-border/60 bg-card flex items-center gap-2 px-2 py-2.5 sm:gap-4 sm:px-4 sm:py-3'}"

@@ -189,8 +189,44 @@
 		{ tab: 'lyrics', title: 'Hide Chinese Translations', keywords: 'english translation filter' },
 		{ tab: 'keybindings', title: 'Keyboard Shortcuts & Global Hotkeys', keywords: 'keys bind media controls' },
 		{ tab: 'data', title: 'Caches, Downloads & Storage', keywords: 'clear cache audio disk proxy' },
-		{ tab: 'about', title: 'Version & Check for Updates', keywords: 'changelog github release' }
+		{ tab: 'about', title: 'Version & Check for Updates', keywords: 'changelog github release' },
+		{ tab: 'about', title: 'App Logs & Diagnostics', keywords: 'logs copy debug crash trace' }
 	];
+
+	let appLogsOpen = $state(false);
+	let appLogsText = $state('');
+	let appLogsPath = $state('');
+	let appLogsLoading = $state(false);
+	let appLogsCopied = $state(false);
+
+	async function loadAppLogs() {
+		appLogsLoading = true;
+		try {
+			const res = await api.getAppLogs(400);
+			appLogsPath = res.path;
+			appLogsText = res.content || '(Log file is empty)';
+		} catch (e) {
+			appLogsText = `Failed to read logs: ${e}`;
+		} finally {
+			appLogsLoading = false;
+		}
+	}
+
+	async function toggleAppLogs() {
+		appLogsOpen = !appLogsOpen;
+		if (appLogsOpen) await loadAppLogs();
+	}
+
+	async function copyAppLogs() {
+		if (!appLogsText) await loadAppLogs();
+		try {
+			await navigator.clipboard.writeText(appLogsText);
+			appLogsCopied = true;
+			setTimeout(() => (appLogsCopied = false), 2000);
+		} catch {
+			// Fallback ignored if clipboard permission denied
+		}
+	}
 
 	let settingsSearch = $state('');
 	const settingsSearchMatches = $derived.by(() => {
@@ -3668,6 +3704,21 @@
 						</section>
 
 						<section class={GROUP}>
+							<h3 class={LABEL}>Diagnostics</h3>
+
+							<div class={CARD}>
+								{@render row({
+									title: 'App logs',
+									desc: appLogsPath
+										? `Showing latest 400 lines from ${appLogsPath}`
+										: 'View or copy recent runtime logs to troubleshoot issues.',
+									control: appLogsControls,
+									below: appLogsOpen ? appLogsViewer : undefined
+								})}
+							</div>
+						</section>
+
+						<section class={GROUP}>
 							<h3 class={LABEL}>What's new</h3>
 
 							<div class={CARD}>
@@ -5166,4 +5217,34 @@
 
 {#snippet changelog()}
 	<Changelog current={version} />
+{/snippet}
+
+{#snippet appLogsControls()}
+	<div class="flex items-center gap-2">
+		<Button variant="outline" size="sm" onclick={toggleAppLogs} disabled={appLogsLoading}>
+			{appLogsOpen ? 'Hide logs' : 'View logs'}
+		</Button>
+		<Button variant="secondary" size="sm" onclick={copyAppLogs} disabled={appLogsLoading}>
+			{appLogsCopied ? 'Copied!' : 'Copy logs'}
+		</Button>
+	</div>
+{/snippet}
+
+{#snippet appLogsViewer()}
+	<div class="mt-2 space-y-2">
+		<div class="flex items-center justify-between text-[11px] text-muted-foreground">
+			<span class="truncate">{appLogsPath}</span>
+			<button
+				type="button"
+				class="shrink-0 font-medium text-primary hover:underline"
+				onclick={loadAppLogs}
+				disabled={appLogsLoading}
+			>
+				{appLogsLoading ? 'Refreshing…' : 'Refresh'}
+			</button>
+		</div>
+		<pre
+			class="max-h-64 overflow-auto rounded-lg border border-border/60 bg-background/80 p-3 font-mono text-[11px] leading-relaxed text-foreground/90 whitespace-pre-wrap break-all select-text"
+		>{appLogsText}</pre>
+	</div>
 {/snippet}

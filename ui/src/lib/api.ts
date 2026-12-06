@@ -1314,6 +1314,14 @@ export const onSpotifyHybridState = (
 ): Promise<UnlistenFn> =>
 	listen<SpotifyHybridStatus>('spotify-hybrid-state', (e) => cb(e.payload));
 
+export interface AppLogsPayload {
+	path: string;
+	content: string;
+}
+
+export const getAppLogs = (maxLines = 400) =>
+	invoke<AppLogsPayload>('get_app_logs', { maxLines });
+
 
 
 

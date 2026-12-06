@@ -22,6 +22,40 @@
 	let anchor = $state(NO_ANCHOR);
 	let savedAccounts = $state<SavedAccount[]>([]);
 	let loadingAccounts = $state(false);
+	let spotifyRunning = $state(false);
+	let switchingMode = $state(false);
+
+	async function loadSpotifyMode() {
+		try {
+			const s = await api.spotifyHybridStatus();
+			spotifyRunning = Boolean(s?.running);
+		} catch {
+			spotifyRunning = false;
+		}
+	}
+
+	async function setAppMode(target: 'ytm' | 'spotify') {
+		if (switchingMode) return;
+		if ((target === 'spotify') === spotifyRunning) return;
+		switchingMode = true;
+		try {
+			if (target === 'spotify') {
+				const st = await api.spotifyHybridStart();
+				spotifyRunning = Boolean(st.running);
+				toast.success('Switched to Spotify Mode (Play Anywhere paused; using Spotify Connect)');
+			} else {
+				await api.spotifyHybridStop();
+				spotifyRunning = false;
+				toast.info('Switched to YouTube Music Mode');
+			}
+		} catch (e) {
+			toast.error(`Spotify Mode not ready: ${e}`);
+			menuOpen = false;
+			ui.settingsOpen = true;
+		} finally {
+			switchingMode = false;
+		}
+	}
 
 	async function loadAccounts() {
 		try {
@@ -40,6 +74,7 @@
 		menuOpen = !menuOpen;
 		if (menuOpen) {
 			loadAccounts();
+			loadSpotifyMode();
 		}
 	}
 
@@ -126,6 +161,38 @@
 		{@attach toBody}
 		{@attach fitMenu(anchor)}
 	>
+		<div class="mb-3">
+			<div class="mb-1.5 flex items-center justify-between">
+				<span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">App Mode</span>
+				<span class="text-[10px] text-muted-foreground/80">
+					{spotifyRunning ? 'Spotify Connect' : 'YouTube Music'}
+				</span>
+			</div>
+			<div class="grid grid-cols-2 gap-1 rounded-lg border border-border/60 bg-muted/40 p-1">
+				<button
+					type="button"
+					disabled={switchingMode}
+					onclick={() => setAppMode('ytm')}
+					class="cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium transition {!spotifyRunning
+						? 'bg-background text-foreground shadow-xs'
+						: 'text-muted-foreground hover:text-foreground'}"
+				>
+					YouTube Music
+				</button>
+				<button
+					type="button"
+					disabled={switchingMode}
+					onclick={() => setAppMode('spotify')}
+					class="cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium transition {spotifyRunning
+						? 'bg-[#1DB954]/20 text-[#1DB954] shadow-xs'
+						: 'text-muted-foreground hover:text-foreground'}"
+				>
+					Spotify <span class="text-[9px] opacity-80">Exp</span>
+				</button>
+			</div>
+		</div>
+		<div class="mb-3 h-px bg-border/60"></div>
+
 		{#if savedAccounts.length > 0}
 			<div class="mb-2 flex items-center justify-between">
 				<span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Google Accounts</span>

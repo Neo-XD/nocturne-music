@@ -729,6 +729,7 @@ pub fn run() {
             commands::spotify_hybrid_download_soloist,
             commands::spotify_hybrid_command,
             commands::fetch_image_data_url,
+            commands::get_app_logs,
         ])
         .on_window_event(|window, event| {
             // Close-to-tray: ✕ hides the main window and playback keeps running; real quit is

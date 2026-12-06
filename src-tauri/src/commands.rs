@@ -2962,14 +2962,20 @@ pub async fn spotify_hybrid_refresh(
 
 #[tauri::command]
 pub async fn spotify_hybrid_start(
+    state: St<'_>,
     spotify: SpotifySt<'_>,
 ) -> Result<crate::spotify_hybrid::SpotifyHybridStatus, String> {
-    spotify.start().await
+    let status = spotify.start().await?;
+    // Spotify Mode uses Spotify Connect instead of Nocturne Play Anywhere and pauses YTM playback.
+    let _ = state.player.pause();
+    state.link.suspend();
+    Ok(status)
 }
 
 #[tauri::command]
-pub async fn spotify_hybrid_stop(spotify: SpotifySt<'_>) -> Result<(), String> {
+pub async fn spotify_hybrid_stop(state: St<'_>, spotify: SpotifySt<'_>) -> Result<(), String> {
     spotify.stop().await;
+    state.link.resume();
     Ok(())
 }
 
@@ -2991,6 +2997,29 @@ pub async fn spotify_hybrid_command(
     payload: serde_json::Value,
 ) -> Result<(), String> {
     spotify.send_command(payload).await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppLogsPayload {
+    pub path: String,
+    pub content: String,
+}
+
+#[tauri::command]
+pub async fn get_app_logs(
+    app: tauri::AppHandle,
+    max_lines: Option<usize>,
+) -> Result<AppLogsPayload, String> {
+    use tauri::Manager;
+    let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir());
+    let log_path = data_dir.join("nocturne.log");
+    let limit = max_lines.unwrap_or(400).clamp(50, 2000);
+    let raw = std::fs::read_to_string(&log_path).unwrap_or_default();
+    let lines: Vec<&str> = raw.lines().collect();
+    let start = lines.len().saturating_sub(limit);
+    let content = lines[start..].join("\n");
+    Ok(AppLogsPayload { path: log_path.display().to_string(), content })
 }
 
 #[cfg(test)]

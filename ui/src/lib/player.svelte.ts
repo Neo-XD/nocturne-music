@@ -20,6 +20,7 @@ import type { Personal } from './personal';
 import { appearance } from './theme.svelte';
 import { thumb } from './thumb';
 import { parseScrobbleConfig } from './scrobble';
+import { notifyVideoSeek } from './video.svelte';
 
 export const playback = $state({
 	now: null as NowPlaying | null,
@@ -366,6 +367,7 @@ export function handleTogglePause() {
 export function handleSeek(positionSecs: number) {
 	playback.position = positionSecs;
 	playback.positionAt = performance.now();
+	notifyVideoSeek(positionSecs);
 	api.seek(positionSecs);
 }
 

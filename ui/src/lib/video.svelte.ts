@@ -44,3 +44,14 @@ export function claimVideo(box: HTMLElement) {
 export function parkVideo() {
 	if (node && parking) parking.appendChild(node);
 }
+
+let seekHandler: ((targetSec: number) => void) | null = null;
+
+export function registerVideoSeekHandler(fn: ((targetSec: number) => void) | null) {
+	seekHandler = fn;
+}
+
+/** Called immediately when the user commits a seekbar drag so video snaps to audio without waiting for drift cooldown. */
+export function notifyVideoSeek(targetSec: number) {
+	seekHandler?.(targetSec);
+}
