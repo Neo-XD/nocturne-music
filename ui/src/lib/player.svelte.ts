@@ -212,7 +212,7 @@ export const prefs = $state({
 	downloadQuality: (() => {
 		if (!browser) return 'HIGH';
 		const saved = localStorage.getItem('download_quality');
-		if (!saved || ['LOSSLESS', 'HI_RES_LOSSLESS', 'DOLBY_ATMOS', 'VERY_HIGH'].includes(saved.toUpperCase())) {
+		if (!saved || ['MAX', 'LOSSLESS', 'HI_RES_LOSSLESS', 'DOLBY_ATMOS', 'VERY_HIGH'].includes(saved.toUpperCase())) {
 			return 'HIGH';
 		}
 		return saved;
@@ -342,7 +342,7 @@ export function setPcAudioRecognition(enabled: boolean) {
 }
 
 export function setDownloadQuality(quality: string) {
-	const clamped = ['LOSSLESS', 'HI_RES_LOSSLESS', 'DOLBY_ATMOS', 'VERY_HIGH'].includes(quality.toUpperCase())
+	const clamped = ['MAX', 'LOSSLESS', 'HI_RES_LOSSLESS', 'DOLBY_ATMOS', 'VERY_HIGH'].includes(quality.toUpperCase())
 		? 'HIGH'
 		: quality;
 	prefs.downloadQuality = clamped;
@@ -1592,6 +1592,7 @@ export async function startRadio(
 // Transient UI state for write actions.
 export const ui = $state({
 	epoch: 0,
+	musicSource: 'ytm' as api.MusicSource,
 	addSongs: null as SongItem[] | null, // add-to-playlist picker target(s), full items for optimistic appends
 	share: null as BrowseItem | null, // the share modal's target
 	toast: null as Toast | null,
@@ -1626,6 +1627,33 @@ export const ui = $state({
 export function refreshView() {
 	clearCached();
 	ui.epoch++;
+}
+
+export function isSpotifyMode(): boolean {
+	return ui.musicSource === 'spotify';
+}
+
+export async function initMusicSource() {
+	try {
+		ui.musicSource = await api.getMusicSource();
+	} catch {
+		ui.musicSource = 'ytm';
+	}
+	api.onMusicSourceChanged(({ source }) => {
+		if (ui.musicSource !== source) {
+			ui.musicSource = source;
+			refreshView();
+			loadLibrary(true).catch(() => {});
+		}
+	}).catch(() => {});
+}
+
+export async function switchMusicSource(target: api.MusicSource) {
+	const applied = await api.setMusicSource(target);
+	ui.musicSource = applied;
+	refreshView();
+	loadLibrary(true).catch(() => {});
+	return applied;
 }
 
 export function setSidebarWidth(width: number) {
@@ -1684,7 +1712,7 @@ export function openAddManyToPlaylist(songs: SongItem[]) {
 }
 
 export function openDownloadSongPicker(song: SongItem) {
-	const currentPref = ['LOSSLESS', 'HI_RES_LOSSLESS', 'DOLBY_ATMOS', 'VERY_HIGH'].includes((prefs.downloadQuality || '').toUpperCase())
+	const currentPref = ['MAX', 'LOSSLESS', 'HI_RES_LOSSLESS', 'DOLBY_ATMOS', 'VERY_HIGH'].includes((prefs.downloadQuality || '').toUpperCase())
 		? 'HIGH'
 		: (prefs.downloadQuality || 'HIGH');
 	if (!prefs.downloadAlwaysAsk) {
@@ -1705,7 +1733,7 @@ export function openDownloadPlaylistPicker(options: {
 	playlistName: string;
 	thumbnail?: string;
 }) {
-	const currentPref = ['LOSSLESS', 'HI_RES_LOSSLESS', 'DOLBY_ATMOS', 'VERY_HIGH'].includes((prefs.downloadQuality || '').toUpperCase())
+	const currentPref = ['MAX', 'LOSSLESS', 'HI_RES_LOSSLESS', 'DOLBY_ATMOS', 'VERY_HIGH'].includes((prefs.downloadQuality || '').toUpperCase())
 		? 'HIGH'
 		: (prefs.downloadQuality || 'HIGH');
 	if (!prefs.downloadAlwaysAsk) {
@@ -1736,7 +1764,7 @@ export function closeUpgradeQuality() {
 
 export async function executeDownloadSong(song: SongItem, quality: string) {
 	try {
-		const effectiveQuality = ['LOSSLESS', 'HI_RES_LOSSLESS', 'DOLBY_ATMOS', 'VERY_HIGH'].includes(quality.toUpperCase())
+		const effectiveQuality = ['MAX', 'LOSSLESS', 'HI_RES_LOSSLESS', 'DOLBY_ATMOS', 'VERY_HIGH'].includes(quality.toUpperCase())
 			? 'HIGH'
 			: quality;
 		toast.info(`Downloading "${song.title}"...`);
@@ -1760,7 +1788,7 @@ export async function executeDownloadSong(song: SongItem, quality: string) {
 
 export async function executeDownloadPlaylist(items: SongItem[], playlistName: string, quality: string) {
 	try {
-		const effectiveQuality = ['LOSSLESS', 'HI_RES_LOSSLESS', 'DOLBY_ATMOS', 'VERY_HIGH'].includes(quality.toUpperCase())
+		const effectiveQuality = ['MAX', 'LOSSLESS', 'HI_RES_LOSSLESS', 'DOLBY_ATMOS', 'VERY_HIGH'].includes(quality.toUpperCase())
 			? 'HIGH'
 			: quality;
 		toast.info(`Downloading ${items.length} tracks from "${playlistName}"...`);
@@ -1811,6 +1839,7 @@ let started = false;
 export function initApp(mini = false): () => void {
 	if (started) return () => {};
 	started = true;
+	initMusicSource();
 	const subs = [
 		api.onNowPlaying((n) => {
 			playback.now = n;

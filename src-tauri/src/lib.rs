@@ -27,6 +27,7 @@ mod orchestrator;
 mod potoken;
 pub mod recognition;
 mod session;
+pub mod spotify_catalog;
 pub mod spotify_hybrid;
 mod state;
 #[cfg(target_os = "windows")]
@@ -404,7 +405,33 @@ pub fn run() {
                 handle.clone(),
                 app_state.db.clone(),
             ));
-            app.manage(spotify_mgr);
+            app.manage(spotify_mgr.clone());
+            let spotify_cat = Arc::new(spotify_catalog::SpotifyCatalog::new(app_state.db.clone()));
+            app.manage(spotify_cat.clone());
+            // On boot in Spotify Mode: check for active audio on other Spotify Connect devices first,
+            // then auto-start Soloist or bundled librespot in the background.
+            if app_state.music_source() == state::MusicSource::Spotify {
+                let mgr = spotify_mgr.clone();
+                let cat = spotify_cat.clone();
+                let st = app_state.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = cat.valid_access_token().await;
+                    if let Ok(Some(remote)) = cat.web_current_playback().await {
+                        st.sync_spotify_remote_playback(remote).await;
+                    }
+                    if let Err(e) = mgr.check_and_update_soloist(false).await {
+                        tracing::debug!(error = %e, "Soloist 24h update check skipped");
+                    }
+                    if mgr.can_autostart() {
+                        if let Err(e) = mgr.start().await {
+                            tracing::warn!(error = %e, "Spotify engine autostart failed");
+                        }
+                    }
+                });
+            }
+            if app_state.music_source() == state::MusicSource::Spotify {
+                spotify_hybrid::set_mode_active(true);
+            }
             let reg_res = hotkeys_mgr.apply_config(&handle, hotkeys_cfg);
             if !reg_res.success {
                 tracing::warn!(errors = ?reg_res.errors, "some global hotkeys could not be registered on startup");
@@ -726,8 +753,18 @@ pub fn run() {
             commands::spotify_hybrid_start,
             commands::spotify_hybrid_stop,
             commands::spotify_hybrid_pair_soloist,
+            commands::spotify_hybrid_login_librespot,
             commands::spotify_hybrid_download_soloist,
             commands::spotify_hybrid_command,
+            commands::get_music_source,
+            commands::set_music_source,
+            commands::spotify_auth_status,
+            commands::spotify_save_credentials,
+            commands::spotify_pkce_login,
+            commands::spotify_logout,
+            commands::spotify_connect_devices,
+            commands::spotify_transfer_playback,
+            commands::spotify_sync_remote_playback,
             commands::fetch_image_data_url,
             commands::get_app_logs,
         ])
@@ -800,6 +837,12 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = &event {
                 tray::show_main(handle);
+            }
+
+            if let tauri::RunEvent::Exit = &event {
+                if let Some(mgr) = handle.try_state::<Arc<spotify_hybrid::SpotifyHybridManager>>() {
+                    tauri::async_runtime::block_on(mgr.stop());
+                }
             }
 
             // The hidden cipher/PoToken webviews are windows too, so closing the main window no
@@ -896,6 +939,9 @@ fn spawn_event_pump(
                 }
                 PlayerEvent::CrossfadeCompleted => {
                     state.on_crossfade_completed().await;
+                }
+                PlayerEvent::AudioStreamInfo(info) => {
+                    state.on_audio_stream_info(info).await;
                 }
                 PlayerEvent::TrackFailed(msg) => {
                     // The track died (dead/403 URL etc). on_track_failed records a WEB_REMIX 403

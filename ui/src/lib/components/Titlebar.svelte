@@ -266,7 +266,7 @@
 		</button>
 
 		<!-- Opens the same modal as the home hero's button (one dialog, mounted in +layout). -->
-		{#if prefs.visibleIcons.titlebar.listenTogether}
+		{#if prefs.visibleIcons.titlebar.listenTogether && ui.musicSource !== 'spotify'}
 			<button
 				class="flex h-full w-8 items-center justify-center text-muted-foreground transition-colors hover:bg-accent/10 hover:text-foreground {lt.role !==
 				'none'

@@ -1008,10 +1008,22 @@
 	const crossfadeSecs = $derived(parseInt(settings.crossfade_seconds || '0', 10) || 0);
 	const automixOn = $derived(settings.automix === 'true');
 	const normalizeOn = $derived(settings.normalize_volume !== 'false');
+	const directAddonStreamingOn = $derived(settings.direct_addon_streaming === 'true');
 
 	async function setNormalize(on: boolean) {
 		settings.normalize_volume = on ? 'true' : 'false';
 		await api.setSetting('normalize_volume', settings.normalize_volume);
+	}
+
+	async function setDirectAddonStreaming(on: boolean) {
+		settings.direct_addon_streaming = on ? 'true' : 'false';
+		await api.setSetting('direct_addon_streaming', settings.direct_addon_streaming);
+		await api.clearCaches();
+		toast.success(
+			on
+				? 'Direct addon streaming enabled'
+				: 'Opus-first with background HQ upgrade enabled'
+		);
 	}
 
 	async function setCrossfade(secs: number) {
@@ -1269,6 +1281,7 @@
 	}
 
 	const QUALITIES = [
+		{ id: 'MAX', label: 'Max Audio Quality (Opus → Hi-Res / Atmos)' },
 		{ id: 'DOLBY_ATMOS', label: 'Dolby Atmos' },
 		{ id: 'HI_RES_LOSSLESS', label: 'Hi-Res Lossless (24-bit / up to 192 kHz)' },
 		{ id: 'LOSSLESS', label: 'Lossless (16-bit / 44.1 kHz)' },
@@ -1303,7 +1316,7 @@
 	async function setDolbyAtmosSetting(on: boolean) {
 		settings.dolby_atmos = on ? 'true' : 'false';
 		setDolbyAtmos(on);
-		if (on && settings.quality !== 'HI_RES_LOSSLESS') {
+		if (on && settings.quality !== 'HI_RES_LOSSLESS' && settings.quality !== 'MAX') {
 			settings.quality = 'DOLBY_ATMOS';
 			await api.setSetting('quality', 'DOLBY_ATMOS');
 		} else if (!on && settings.quality === 'DOLBY_ATMOS') {
@@ -1316,7 +1329,7 @@
 	}
 
 	async function setDownloadQuality(q: string) {
-		const clamped = ['LOSSLESS', 'HI_RES_LOSSLESS', 'DOLBY_ATMOS', 'VERY_HIGH'].includes(q.toUpperCase()) ? 'HIGH' : q;
+		const clamped = ['MAX', 'LOSSLESS', 'HI_RES_LOSSLESS', 'DOLBY_ATMOS', 'VERY_HIGH'].includes(q.toUpperCase()) ? 'HIGH' : q;
 		settings.download_quality = clamped;
 		prefs.downloadQuality = clamped;
 		if (typeof window !== 'undefined') localStorage.setItem('download_quality', clamped);
@@ -2621,8 +2634,16 @@
 									title: 'Dolby Atmos',
 									badge: 'Spatial Audio',
 									badgeVariant: 'info',
-									desc: 'When on, prioritize Dolby Atmos spatial streams over standard lossless. If Hi-Res Lossless is selected, Dolby Atmos is ignored.',
+									desc: 'When on, prioritize Dolby Atmos spatial streams over Hi-Res / Lossless. Ignored when Hi-Res Lossless is chosen directly.',
 									control: dolbyAtmosSwitch,
+									tall: true
+								})}
+								{@render row({
+									title: 'Direct addon streaming',
+									badge: 'YTM Addons',
+									badgeVariant: 'info',
+									desc: 'Wait for enabled addons before playback starts instead of starting instantly on Opus and upgrading to Hi-Res / Lossless in the background.',
+									control: directAddonStreamingSwitch,
 									tall: true
 								})}
 								{@render row({
@@ -5004,6 +5025,14 @@
 		disabled={settings.quality === 'HI_RES_LOSSLESS'}
 		onCheckedChange={(on) => setDolbyAtmosSetting(on)}
 		aria-label="Dolby Atmos"
+	/>
+{/snippet}
+
+{#snippet directAddonStreamingSwitch()}
+	<Switch
+		checked={directAddonStreamingOn}
+		onCheckedChange={setDirectAddonStreaming}
+		aria-label="Direct addon streaming"
 	/>
 {/snippet}
 

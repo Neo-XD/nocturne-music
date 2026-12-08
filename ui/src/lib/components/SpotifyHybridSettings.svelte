@@ -16,8 +16,14 @@
 	let status = $state<api.SpotifyHybridStatus | null>(null);
 	let busy = $state(false);
 	let pairing = $state(false);
+	let loggingInLibrespot = $state(false);
 	let downloading = $state(false);
 	let showAdvanced = $state(false);
+	let authStatus = $state<api.SpotifyAuthStatus | null>(null);
+	let clientId = $state('');
+	let loggingIn = $state(false);
+	let connectDevices = $state<api.SpotifyConnectDevice[]>([]);
+	let loadingDevices = $state(false);
 
 	onMount(() => {
 		let unlisten: (() => void) | null = null;
@@ -25,6 +31,10 @@
 			try {
 				config = await api.spotifyHybridGetConfig();
 				status = await api.spotifyHybridRefresh();
+				authStatus = await api.spotifyAuthStatus();
+				if (authStatus?.loggedIn) {
+					connectDevices = await api.spotifyConnectDevices().catch(() => []);
+				}
 				unlisten = await api.onSpotifyHybridState((s) => {
 					status = s;
 				});
@@ -36,6 +46,58 @@
 			unlisten?.();
 		};
 	});
+
+	async function saveSpotifyClientId() {
+		try {
+			authStatus = await api.spotifySaveCredentials(clientId);
+			toast.success('Spotify Client ID saved');
+		} catch (e) {
+			toast.error(String(e));
+		}
+	}
+
+	async function signInSpotifyPkce() {
+		loggingIn = true;
+		try {
+			if (clientId.trim()) {
+				authStatus = await api.spotifySaveCredentials(clientId);
+			}
+			authStatus = await api.spotifyPkceLogin();
+			connectDevices = await api.spotifyConnectDevices().catch(() => []);
+			toast.success(`Signed in to Spotify${authStatus.displayName ? ` as ${authStatus.displayName}` : ''}`);
+		} catch (e) {
+			toast.error(String(e));
+		} finally {
+			loggingIn = false;
+		}
+	}
+
+	async function signOutSpotify() {
+		authStatus = await api.spotifyLogout();
+		connectDevices = [];
+		toast.info('Signed out of Spotify');
+	}
+
+	async function refreshConnectDevices() {
+		loadingDevices = true;
+		try {
+			connectDevices = await api.spotifyConnectDevices();
+		} catch (e) {
+			toast.error(String(e));
+		} finally {
+			loadingDevices = false;
+		}
+	}
+
+	async function transferToDevice(deviceId: string, name: string) {
+		try {
+			await api.spotifyTransferPlayback(deviceId, true);
+			connectDevices = await api.spotifyConnectDevices().catch(() => connectDevices);
+			toast.success(`Transferred Spotify playback to ${name}`);
+		} catch (e) {
+			toast.error(String(e));
+		}
+	}
 
 	async function save() {
 		busy = true;
@@ -86,6 +148,18 @@
 			toast(String(e));
 		} finally {
 			busy = false;
+		}
+	}
+
+	async function loginLibrespot() {
+		loggingInLibrespot = true;
+		try {
+			status = await api.spotifyHybridLoginLibrespot();
+			toast.success('Built-in librespot engine signed in and connected!');
+		} catch (e) {
+			toast.error(String(e));
+		} finally {
+			loggingInLibrespot = false;
 		}
 	}
 
@@ -140,6 +214,69 @@
 	<div class="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-300">
 		<span class="font-semibold uppercase tracking-wide">Experimental</span> — Spotify Mode is still experimental and may interfere with Nocturne Sync / Play Anywhere while active.
 	</div>
+
+	<!-- Spotify Account (PKCE OAuth + Connect Devices) -->
+	<section class="space-y-2.5 rounded-xl border border-border/60 bg-muted/20 p-3.5">
+		<div class="flex items-center justify-between">
+			<h3 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+				Spotify Account & Connect
+			</h3>
+			{#if authStatus?.loggedIn}
+				<span class="text-xs font-medium text-[#1DB954]">
+					Connected{authStatus.displayName ? ` · ${authStatus.displayName}` : ''}
+				</span>
+			{:else}
+				<span class="text-xs text-muted-foreground">Not signed in</span>
+			{/if}
+		</div>
+		<p class="text-xs text-muted-foreground">
+			Register a free app in the Spotify Developer Dashboard with redirect URI
+			<code class="rounded bg-muted px-1 py-0.5 text-[11px]">http://127.0.0.1:8888/callback</code>
+			and paste its Client ID below for Spotify Home, Search, Library, and Connect devices.
+		</p>
+		<div class="flex items-center gap-2">
+			<Input
+				bind:value={clientId}
+				placeholder={authStatus?.clientIdConfigured ? 'Client ID saved (enter new to replace)' : 'Spotify Developer App Client ID'}
+				class="h-8 flex-1 text-xs"
+			/>
+			<Button variant="outline" size="sm" onclick={saveSpotifyClientId} disabled={!clientId.trim()}>
+				Save
+			</Button>
+			<Button variant="outline" size="sm" onclick={openSpotifyDashboard}>Dashboard</Button>
+		</div>
+		<div class="flex flex-wrap items-center gap-2">
+			{#if authStatus?.loggedIn}
+				<Button variant="outline" size="sm" onclick={refreshConnectDevices} disabled={loadingDevices}>
+					{loadingDevices ? 'Refreshing…' : 'Refresh Connect Devices'}
+				</Button>
+				<Button variant="ghost" size="sm" onclick={signOutSpotify}>Sign out</Button>
+			{:else}
+				<Button size="sm" onclick={signInSpotifyPkce} disabled={loggingIn}>
+					{loggingIn ? 'Waiting for browser sign-in…' : 'Sign in with Spotify'}
+				</Button>
+			{/if}
+		</div>
+		{#if connectDevices.length > 0}
+			<div class="space-y-1 pt-1">
+				<div class="text-[11px] font-medium text-muted-foreground">Spotify Connect Devices</div>
+				{#each connectDevices as dev (dev.id)}
+					<div class="flex items-center justify-between rounded-lg border border-border/50 bg-background/60 px-2.5 py-1.5 text-xs">
+						<span class="truncate">
+							{dev.name} <span class="text-muted-foreground">({dev.deviceType})</span>
+						</span>
+						{#if dev.isActive}
+							<span class="text-[11px] font-semibold text-[#1DB954]">Active</span>
+						{:else}
+							<Button variant="ghost" size="sm" class="h-6 px-2 text-xs" onclick={() => transferToDevice(dev.id, dev.name)}>
+								Transfer
+							</Button>
+						{/if}
+					</div>
+				{/each}
+			</div>
+		{/if}
+	</section>
 
 	<!-- Guided 3-step setup card -->
 	<section class="space-y-2.5">
@@ -213,19 +350,28 @@
 				<div>
 					<div class="text-sm font-semibold">
 						3. {status?.running
-							? `Running (${status.activeBackend === 'soloist' ? 'Soloist Lossless' : 'librespot 320 kbps'})`
+							? `Running (${status.activeBackend === 'soloist' ? 'Soloist Lossless' : 'Built-in librespot 320 kbps'})`
 							: 'Pair & Start Engine'}
 					</div>
 					<div class="text-xs text-muted-foreground">
 						{status?.qualityTier ?? 'Offline'}
+						{#if status?.soloistPaired}
+							• Soloist paired (credentials saved)
+						{/if}
+						{#if status?.librespotPaired}
+							• Built-in librespot signed in
+						{/if}
 						{#if status?.wsConnected && status?.wsPort}
 							• Live WS connected (127.0.0.1:{status.wsPort})
 						{/if}
 					</div>
 				</div>
-				<div class="flex items-center gap-2">
+				<div class="flex flex-wrap items-center gap-2">
+					<Button size="sm" variant="outline" disabled={loggingInLibrespot || busy} onclick={loginLibrespot}>
+						{loggingInLibrespot ? 'Signing in…' : status?.librespotPaired ? 'Re-auth Built-in' : 'Sign in Built-in Engine'}
+					</Button>
 					<Button size="sm" variant="outline" disabled={pairing || busy} onclick={pairSoloist}>
-						{pairing ? 'Pairing…' : 'Pair Spotify'}
+						{pairing ? 'Pairing…' : status?.soloistPaired ? 'Re-pair Soloist' : 'Pair Soloist'}
 					</Button>
 					<Button
 						size="sm"

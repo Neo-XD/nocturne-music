@@ -854,25 +854,193 @@ fn claim_heal() -> bool {
     true
 }
 
-/// Generate a user-friendly quality badge (e.g. "OPUS 160 kbps", "AAC 256 kbps").
-pub fn format_quality_label(mime: &str, bitrate: i64) -> String {
-    let codec = if mime.contains("opus") {
-        "OPUS"
-    } else if mime.contains("mp4a") || mime.contains("aac") {
-        "AAC"
-    } else if mime.contains("flac") {
-        "FLAC"
-    } else if mime.contains("mp3") {
-        "MP3"
-    } else {
-        "AUDIO"
-    };
-    if bitrate > 0 {
-        let kbps = (bitrate as f64 / 1000.0).round() as i64;
-        format!("{codec} {kbps} kbps")
-    } else {
-        codec.to_string()
+/// Classify a live or resolved audio stream into a uniform compact quality badge.
+pub fn classify_stream_badge(
+    codec: &str,
+    sample_rate: Option<u32>,
+    bit_depth: Option<u32>,
+    bitrate_kbps: Option<u32>,
+    raw_hint: Option<&str>,
+) -> String {
+    let c = codec.trim().to_ascii_lowercase();
+    let h = raw_hint.unwrap_or("").to_ascii_lowercase();
+    let has_atmos = h.contains("atmos") || h.contains("joc") || h.contains("spatial");
+    let has_ddp = c.contains("eac3")
+        || c.contains("e-ac-3")
+        || c == "ec3"
+        || h.contains("dd+")
+        || h.contains("ddp")
+        || h.contains("digital plus")
+        || h.contains("eac3")
+        || h.contains("e-ac-3");
+
+    if has_atmos || c.contains("truehd") || c.contains("mlp") {
+        return "ATMOS".to_string();
     }
+    if has_ddp {
+        return "DD+".to_string();
+    }
+
+    let is_lossless_codec = c.contains("flac")
+        || c.contains("alac")
+        || c.contains("wav")
+        || c.contains("aiff")
+        || c.starts_with("pcm")
+        || c.contains("ape")
+        || c.contains("wavpack")
+        || c.contains("dsd");
+    if is_lossless_codec {
+        let is_hires = sample_rate.is_some_and(|sr| sr > 48_000)
+            || bit_depth.is_some_and(|b| b > 16)
+            || h.contains("hires")
+            || h.contains("hi-res")
+            || h.contains("hi_res");
+        return if is_hires { "HIRES".to_string() } else { "LOSSLESS".to_string() };
+    }
+
+    if c.contains("opus") {
+        return match bitrate_kbps {
+            Some(b) if b >= 128 => "OPUS HIGH",
+            Some(b) if b >= 64 => "OPUS MED",
+            Some(b) if b > 0 => "OPUS LOW",
+            _ => "OPUS HIGH",
+        }
+        .to_string();
+    }
+    if c.contains("aac") || c.contains("mp4a") || c.contains("m4a") {
+        return match bitrate_kbps {
+            Some(b) if b >= 192 => "AAC HIGH",
+            Some(b) if b >= 96 => "AAC MED",
+            Some(b) if b > 0 => "AAC LOW",
+            _ => "AAC MED",
+        }
+        .to_string();
+    }
+    if c.contains("vorbis") || c.contains("ogg") {
+        return match bitrate_kbps {
+            Some(b) if b >= 256 => "OGG HIGH",
+            Some(b) if b >= 128 => "OGG MED",
+            Some(b) if b > 0 => "OGG LOW",
+            _ => "OGG HIGH",
+        }
+        .to_string();
+    }
+    if c.contains("mp3") || c.contains("mpeg") {
+        return match bitrate_kbps {
+            Some(b) if b >= 256 => "MP3 HIGH",
+            Some(b) if b >= 128 => "MP3 MED",
+            Some(b) if b > 0 => "MP3 LOW",
+            _ => "MP3 HIGH",
+        }
+        .to_string();
+    }
+
+    if !h.is_empty() {
+        return normalize_quality_badge(&h);
+    }
+    "AUDIO".to_string()
+}
+
+/// Extract a kbps integer from a raw quality string like `"OPUS 160 kbps"` or `"320 kbps Ogg"`.
+pub fn parse_kbps_hint(raw: &str) -> Option<u32> {
+    let lower = raw.to_ascii_lowercase();
+    let idx = lower.find("kbps")?;
+    let before = lower[..idx].trim_end();
+    let digits: String = before.chars().rev().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    digits.chars().rev().collect::<String>().parse::<u32>().ok().filter(|&b| b > 0)
+}
+
+/// Normalize any quality string (addon, local, Spotify, or itag label) to a uniform badge tier.
+pub fn normalize_quality_badge(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    if upper.contains("ATMOS") || upper.contains("JOC") || upper.contains("SPATIAL") {
+        return "ATMOS".to_string();
+    }
+    if upper.contains("DD+")
+        || upper.contains("DDP")
+        || upper.contains("DIGITAL PLUS")
+        || upper.contains("EAC3")
+        || upper.contains("E-AC-3")
+    {
+        return "DD+".to_string();
+    }
+    if upper.contains("HIRES") || upper.contains("HI-RES") || upper.contains("HI_RES") {
+        return "HIRES".to_string();
+    }
+    if upper.contains("LOSSLESS")
+        || upper.contains("FLAC")
+        || upper.contains("ALAC")
+        || upper.contains("WAV")
+        || upper.contains("AIFF")
+    {
+        return "LOSSLESS".to_string();
+    }
+    let kbps = parse_kbps_hint(trimmed);
+    if upper.contains("OPUS") {
+        if upper.contains("HIGH") {
+            return "OPUS HIGH".to_string();
+        }
+        if upper.contains("MED") {
+            return "OPUS MED".to_string();
+        }
+        if upper.contains("LOW") {
+            return "OPUS LOW".to_string();
+        }
+        return classify_stream_badge("opus", None, None, kbps, None);
+    }
+    if upper.contains("AAC") || upper.contains("M4A") || upper.contains("MP4A") {
+        if upper.contains("HIGH") {
+            return "AAC HIGH".to_string();
+        }
+        if upper.contains("MED") {
+            return "AAC MED".to_string();
+        }
+        if upper.contains("LOW") {
+            return "AAC LOW".to_string();
+        }
+        return classify_stream_badge("aac", None, None, kbps, None);
+    }
+    if upper.contains("OGG") || upper.contains("VORBIS") {
+        if upper.contains("HIGH") {
+            return "OGG HIGH".to_string();
+        }
+        if upper.contains("MED") {
+            return "OGG MED".to_string();
+        }
+        if upper.contains("LOW") {
+            return "OGG LOW".to_string();
+        }
+        return classify_stream_badge("vorbis", None, None, kbps, None);
+    }
+    if upper.contains("MP3") {
+        if upper.contains("HIGH") {
+            return "MP3 HIGH".to_string();
+        }
+        if upper.contains("MED") {
+            return "MP3 MED".to_string();
+        }
+        if upper.contains("LOW") {
+            return "MP3 LOW".to_string();
+        }
+        return classify_stream_badge("mp3", None, None, kbps, None);
+    }
+    if upper.contains("SPOTIFY") {
+        return "SPOTIFY".to_string();
+    }
+    upper
+}
+
+/// Generate a uniform quality badge (e.g. "OPUS HIGH", "AAC MED", "LOSSLESS").
+pub fn format_quality_label(mime: &str, bitrate: i64) -> String {
+    let kbps = if bitrate > 0 { Some((bitrate as f64 / 1000.0).round() as u32) } else { None };
+    classify_stream_badge(mime, None, None, kbps, None)
 }
 
 /// A format's byte length, when it reported one. `"0"` (an RSS-feed enclosure, #294) reads as
@@ -1136,5 +1304,36 @@ mod tests {
             !claim_heal(),
             "a burst of identical probe failures must cost one heal, not one heal per track"
         );
+    }
+
+    #[test]
+    fn quality_badges_classify_and_normalize_uniformly() {
+        use super::{classify_stream_badge, normalize_quality_badge};
+        assert_eq!(
+            classify_stream_badge("flac", Some(96_000), Some(24), Some(3100), None),
+            "HIRES"
+        );
+        assert_eq!(
+            classify_stream_badge("flac", Some(44_100), Some(16), Some(950), None),
+            "LOSSLESS"
+        );
+        assert_eq!(classify_stream_badge("opus", Some(48_000), None, Some(160), None), "OPUS HIGH");
+        assert_eq!(classify_stream_badge("opus", Some(48_000), None, Some(70), None), "OPUS MED");
+        assert_eq!(classify_stream_badge("opus", Some(48_000), None, Some(48), None), "OPUS LOW");
+        assert_eq!(classify_stream_badge("aac", Some(44_100), None, Some(256), None), "AAC HIGH");
+        assert_eq!(classify_stream_badge("aac", Some(44_100), None, Some(128), None), "AAC MED");
+        assert_eq!(classify_stream_badge("aac", Some(44_100), None, Some(48), None), "AAC LOW");
+        assert_eq!(
+            classify_stream_badge("eac3", Some(48_000), None, Some(768), Some("Dolby Atmos")),
+            "ATMOS"
+        );
+        assert_eq!(classify_stream_badge("eac3", Some(48_000), None, Some(384), None), "DD+");
+
+        assert_eq!(normalize_quality_badge("HI-RES LOSSLESS 24-bit / 96 kHz · 3100 kbps"), "HIRES");
+        assert_eq!(normalize_quality_badge("LOSSLESS (FLAC 16-bit 44.1 kHz 950 kbps)"), "LOSSLESS");
+        assert_eq!(normalize_quality_badge("Lossless (up to 24-bit/44.1 kHz)"), "LOSSLESS");
+        assert_eq!(normalize_quality_badge("Ogg Vorbis 320 kbps"), "OGG HIGH");
+        assert_eq!(normalize_quality_badge("OPUS 160 kbps"), "OPUS HIGH");
+        assert_eq!(normalize_quality_badge("AAC 128 kbps"), "AAC MED");
     }
 }

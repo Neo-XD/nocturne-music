@@ -18,11 +18,12 @@
 	const SEMITONES = { min: -12, max: 12 };
 
 	const PRESETS = [
-		{ label: 'Original', speed: 1.0, semitones: 0, reverb: 0 },
-		{ label: 'Slowed + Reverb', speed: 0.85, semitones: -1, reverb: 0.55 },
-		{ label: 'Sped Up', speed: 1.25, semitones: 4, reverb: 0 },
-		{ label: 'Deep Slowed', speed: 0.8, semitones: -3, reverb: 0.65 },
-		{ label: 'Nightcore', speed: 1.25, semitones: 3, reverb: 0 }
+		{ label: 'Original', speed: 1.0, semitones: 0, reverb: 0, vocalReduction: 0 },
+		{ label: 'Slowed + Reverb', speed: 0.85, semitones: -1, reverb: 0.55, vocalReduction: 0 },
+		{ label: 'Sped Up', speed: 1.25, semitones: 4, reverb: 0, vocalReduction: 0 },
+		{ label: 'Deep Slowed', speed: 0.8, semitones: -3, reverb: 0.65, vocalReduction: 0 },
+		{ label: 'Nightcore', speed: 1.25, semitones: 3, reverb: 0, vocalReduction: 0 },
+		{ label: 'Karaoke', speed: 1.0, semitones: 0, reverb: 0.15, vocalReduction: 0.9 }
 	];
 
 	let speedIndex = $derived(Math.max(0, SPEEDS.indexOf(playback.speed)));
@@ -77,7 +78,8 @@
 				{@const active =
 					Math.abs(playback.speed - preset.speed) < 0.02 &&
 					playback.semitones === preset.semitones &&
-					Math.abs(playback.reverb - preset.reverb) < 0.04}
+					Math.abs(playback.reverb - preset.reverb) < 0.04 &&
+					Math.abs(playback.vocalReduction - preset.vocalReduction) < 0.04}
 				<button
 					type="button"
 					onclick={() =>
@@ -85,7 +87,7 @@
 							inRoom() ? playback.speed : preset.speed,
 							preset.semitones,
 							preset.reverb,
-							playback.vocalReduction
+							preset.vocalReduction
 						)}
 					class="rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer {active
 						? 'border-primary bg-primary text-primary-foreground'

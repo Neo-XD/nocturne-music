@@ -243,14 +243,24 @@ pub fn find_format(data: &StreamingData, quality: AudioQuality) -> Option<&Forma
                 .then(a.bitrate.cmp(&b.bitrate))
         }),
         AudioQuality::Low => {
-            let capped: Vec<&&Format> = audio.iter().filter(|f| f.bitrate <= 128_000).collect();
-            let pool = if capped.is_empty() { audio.iter().collect() } else { capped };
-            // Prefer original (non-dubbed), then highest bitrate under the cap.
-            pool.into_iter()
-                .max_by(|a, b| {
-                    a.is_original().cmp(&b.is_original()).then(a.bitrate.cmp(&b.bitrate))
-                })
-                .copied()
+            // Cap at 64 kbps so Low genuinely picks data-saver streams (~48-50 kbps Opus/AAC);
+            // if none exist under the cap, fall back to the lowest bitrate original stream.
+            let capped: Vec<&&Format> = audio.iter().filter(|f| f.bitrate <= 64_000).collect();
+            if !capped.is_empty() {
+                capped
+                    .into_iter()
+                    .max_by(|a, b| {
+                        a.is_original().cmp(&b.is_original()).then(a.bitrate.cmp(&b.bitrate))
+                    })
+                    .copied()
+            } else {
+                audio
+                    .iter()
+                    .max_by(|a, b| {
+                        a.is_original().cmp(&b.is_original()).then(b.bitrate.cmp(&a.bitrate))
+                    })
+                    .copied()
+            }
         }
     }
 }

@@ -24,7 +24,10 @@ const SETTING_LIBRESPOT_PATH: &str = "spotify_librespot_path";
 const SETTING_DEVICE_NAME: &str = "spotify_device_name";
 const SETTING_API_KEY: &str = "spotify_soloist_api_key";
 const SETTING_SOLOIST_BUILD_TS: &str = "spotify_soloist_build_ts";
+const SETTING_SOLOIST_LAST_MODIFIED: &str = "spotify_soloist_last_modified";
+const SETTING_SOLOIST_CHECKED_AT: &str = "spotify_soloist_checked_at";
 const SOLOIST_LIFETIME_DAYS: i64 = 90;
+const SOLOIST_CHECK_EVERY_SECS: i64 = 24 * 60 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,6 +95,8 @@ pub struct SpotifyHybridStatus {
     pub expired_binary: bool,
     pub soloist_days_left: Option<i64>,
     pub soloist_key_configured: bool,
+    pub soloist_paired: bool,
+    pub librespot_paired: bool,
     pub last_error: Option<String>,
     pub volume: u8,
     pub shuffle: bool,
@@ -111,6 +116,8 @@ impl Default for SpotifyHybridStatus {
             expired_binary: false,
             soloist_days_left: None,
             soloist_key_configured: false,
+            soloist_paired: false,
+            librespot_paired: false,
             last_error: None,
             volume: 80,
             shuffle: false,
@@ -119,11 +126,19 @@ impl Default for SpotifyHybridStatus {
     }
 }
 
+struct EmbeddedLibrespot {
+    session: librespot_core::session::Session,
+    spirc: librespot_connect::Spirc,
+    spirc_task: tauri::async_runtime::JoinHandle<()>,
+    events_task: tauri::async_runtime::JoinHandle<()>,
+}
+
 pub struct SpotifyHybridManager {
     app: AppHandle,
     db: Arc<Db>,
     status: Arc<RwLock<SpotifyHybridStatus>>,
     child: Arc<Mutex<Option<Child>>>,
+    embedded: Arc<Mutex<Option<EmbeddedLibrespot>>>,
     ws_tx: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
 }
 
@@ -131,16 +146,20 @@ impl SpotifyHybridManager {
     pub fn new(app: AppHandle, db: Arc<Db>) -> Self {
         let mut initial = SpotifyHybridStatus::default();
         initial.soloist_detected = detect_binary(&app, &db, "soloist", SETTING_SOLOIST_PATH);
-        initial.librespot_detected = detect_binary(&app, &db, "librespot", SETTING_LIBRESPOT_PATH);
+        initial.librespot_detected = detect_binary(&app, &db, "librespot", SETTING_LIBRESPOT_PATH)
+            .or_else(|| Some("built-in (librespot 0.8)".to_string()));
         initial.soloist_days_left =
             compute_soloist_days_left(&db, initial.soloist_detected.as_deref());
         initial.soloist_key_configured =
             db.get_setting(SETTING_API_KEY).map(|k| !k.trim().is_empty()).unwrap_or(false);
+        initial.soloist_paired = has_saved_soloist_creds(&app);
+        initial.librespot_paired = has_saved_librespot_creds(&app);
         Self {
             app,
             db,
             status: Arc::new(RwLock::new(initial)),
             child: Arc::new(Mutex::new(None)),
+            embedded: Arc::new(Mutex::new(None)),
             ws_tx: Arc::new(Mutex::new(None)),
         }
     }
@@ -202,16 +221,21 @@ impl SpotifyHybridManager {
 
     pub async fn refresh_detection(&self) -> SpotifyHybridStatus {
         let soloist = detect_binary(&self.app, &self.db, "soloist", SETTING_SOLOIST_PATH);
-        let librespot = detect_binary(&self.app, &self.db, "librespot", SETTING_LIBRESPOT_PATH);
+        let librespot = detect_binary(&self.app, &self.db, "librespot", SETTING_LIBRESPOT_PATH)
+            .or_else(|| Some("built-in (librespot 0.8)".to_string()));
         let days_left = compute_soloist_days_left(&self.db, soloist.as_deref());
         let key_configured =
             self.db.get_setting(SETTING_API_KEY).map(|k| !k.trim().is_empty()).unwrap_or(false);
+        let paired = has_saved_soloist_creds(&self.app);
+        let librespot_paired = has_saved_librespot_creds(&self.app);
         let snap = {
             let mut st = self.status.write().await;
             st.soloist_detected = soloist;
             st.librespot_detected = librespot;
             st.soloist_days_left = days_left;
             st.soloist_key_configured = key_configured;
+            st.soloist_paired = paired;
+            st.librespot_paired = librespot_paired;
             st.clone()
         };
         self.emit_status(&snap);
@@ -220,6 +244,66 @@ impl SpotifyHybridManager {
 
     pub async fn status(&self) -> SpotifyHybridStatus {
         self.status.read().await.clone()
+    }
+
+    /// Square-style 24h `If-Modified-Since` check against Spotify CDN; auto-updates when a newer build exists.
+    pub async fn check_and_update_soloist(&self, force: bool) -> Result<bool, String> {
+        let soloist_bin = detect_binary(&self.app, &self.db, "soloist", SETTING_SOLOIST_PATH);
+        let have = soloist_bin.is_some();
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let last_checked = self
+            .db
+            .get_setting(SETTING_SOLOIST_CHECKED_AT)
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
+        if have && !force && (now_secs - last_checked) < SOLOIST_CHECK_EVERY_SECS {
+            return Ok(false);
+        }
+        let url = soloist_download_url()?;
+        let client = reqwest::Client::builder()
+            .user_agent("Nocturne-Music/1.0")
+            .build()
+            .map_err(|e| format!("HTTP client error: {e}"))?;
+        let mut req = client.head(url);
+        let stored_lm =
+            self.db.get_setting(SETTING_SOLOIST_LAST_MODIFIED).filter(|s| !s.trim().is_empty());
+        if have {
+            if let Some(ref since) = stored_lm {
+                req = req.header(reqwest::header::IF_MODIFIED_SINCE, since);
+            }
+        }
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| format!("Failed to check Soloist build on Spotify CDN: {e}"))?;
+        self.db.set_setting(SETTING_SOLOIST_CHECKED_AT, &now_secs.to_string());
+        if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
+            let _ = self.refresh_detection().await;
+            return Ok(false);
+        }
+        if resp.status().is_success() {
+            if let Some(lm) =
+                resp.headers().get(reqwest::header::LAST_MODIFIED).and_then(|v| v.to_str().ok())
+            {
+                if have && stored_lm.as_deref() == Some(lm) {
+                    let _ = self.refresh_detection().await;
+                    return Ok(false);
+                }
+                if let Some(ts) = parse_http_date_unix_secs(lm) {
+                    self.db.set_setting(SETTING_SOLOIST_LAST_MODIFIED, lm);
+                    self.db.set_setting(SETTING_SOLOIST_BUILD_TS, &ts.to_string());
+                }
+            }
+            if !have || stored_lm.is_some() {
+                self.download_soloist().await?;
+                return Ok(true);
+            }
+            let _ = self.refresh_detection().await;
+        }
+        Ok(false)
     }
 
     /// Downloads and extracts the latest official Spotify Soloist build from Spotify's CDN
@@ -251,11 +335,12 @@ impl SpotifyHybridManager {
         }
         // Soloist builds expire 90 days from their original build date (HTTP Last-Modified),
         // not from the date the user downloaded or first ran the binary.
-        let last_modified_ts = resp
+        let last_modified_hdr = resp
             .headers()
             .get(reqwest::header::LAST_MODIFIED)
             .and_then(|v| v.to_str().ok())
-            .and_then(parse_http_date_unix_secs);
+            .map(String::from);
+        let last_modified_ts = last_modified_hdr.as_deref().and_then(parse_http_date_unix_secs);
         let bytes =
             resp.bytes().await.map_err(|e| format!("Failed to read Soloist archive: {e}"))?;
 
@@ -331,7 +416,11 @@ impl SpotifyHybridManager {
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let build_ts = last_modified_ts.unwrap_or(now_secs);
+        if let Some(ref lm) = last_modified_hdr {
+            self.db.set_setting(SETTING_SOLOIST_LAST_MODIFIED, lm);
+        }
         self.db.set_setting(SETTING_SOLOIST_BUILD_TS, &build_ts.to_string());
+        self.db.set_setting(SETTING_SOLOIST_CHECKED_AT, &now_secs.to_string());
         let days_left =
             Some((SOLOIST_LIFETIME_DAYS - ((now_secs - build_ts).max(0) / 86_400)).max(0));
 
@@ -347,17 +436,70 @@ impl SpotifyHybridManager {
         Ok(snap)
     }
 
-    /// Launches `soloist --pair` to authenticate and persist credentials locally.
+    /// True when the configured Spotify backend (Soloist or bundled librespot) has credentials ready.
+    pub fn can_autostart(&self) -> bool {
+        let cfg = self.get_config();
+        let soloist_ready = detect_binary(&self.app, &self.db, "soloist", SETTING_SOLOIST_PATH)
+            .is_some()
+            && !cfg.soloist_api_key.trim().is_empty();
+        let librespot_ready = self.has_embedded_librespot_creds();
+        match cfg.mode {
+            SpotifyEngineMode::SoloistOnly => soloist_ready,
+            SpotifyEngineMode::LibrespotOnly => librespot_ready,
+            SpotifyEngineMode::Hybrid => soloist_ready || librespot_ready,
+        }
+    }
+
+    fn librespot_dirs(&self) -> (PathBuf, PathBuf) {
+        let base_dir = self
+            .app
+            .path()
+            .app_data_dir()
+            .unwrap_or_else(|_| std::env::temp_dir())
+            .join("librespot");
+        let creds_dir = base_dir.join("credentials");
+        let cache_dir = base_dir.join("cache");
+        let _ = std::fs::create_dir_all(&creds_dir);
+        let _ = std::fs::create_dir_all(&cache_dir);
+        (creds_dir, cache_dir)
+    }
+
+    fn has_embedded_librespot_creds(&self) -> bool {
+        let (creds_dir, _) = self.librespot_dirs();
+        creds_dir.join("reusable").join("credentials.json").is_file()
+            || creds_dir.join("credentials.json").is_file()
+    }
+
+    fn soloist_dirs(&self) -> (PathBuf, PathBuf) {
+        let base_dir =
+            self.app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir()).join("soloist");
+        let data_dir = base_dir.join("data");
+        let cache_dir = base_dir.join("cache");
+        let _ = std::fs::create_dir_all(&data_dir);
+        let _ = std::fs::create_dir_all(&cache_dir);
+        migrate_legacy_soloist_creds(&data_dir);
+        (data_dir, cache_dir)
+    }
+
+    /// Launches `soloist --pair` using the same persistent data/cache dirs as `start_soloist`.
     pub async fn pair_soloist(&self) -> Result<String, String> {
         let soloist_bin = detect_binary(&self.app, &self.db, "soloist", SETTING_SOLOIST_PATH)
             .ok_or_else(|| {
                 "Spotify Soloist binary not found. Set its path in Settings → Spotify.".to_string()
             })?;
         let cfg = self.get_config();
+        let (data_dir, cache_dir) = self.soloist_dirs();
+        cleanup_stale_soloist(&data_dir).await;
         let mut cmd = Command::new(&soloist_bin);
-        cmd.arg("--pair").arg("--device-name").arg(&cfg.device_name);
+        cmd.arg("--pair")
+            .arg("-n")
+            .arg(&cfg.device_name)
+            .arg("-D")
+            .arg(&data_dir)
+            .arg("-C")
+            .arg(&cache_dir);
         if !cfg.soloist_api_key.trim().is_empty() {
-            cmd.arg("--api-key").arg(cfg.soloist_api_key.trim());
+            cmd.arg("-k").arg(cfg.soloist_api_key.trim());
         }
         let output = cmd
             .stdout(Stdio::piped())
@@ -387,20 +529,21 @@ impl SpotifyHybridManager {
                 err
             });
         }
-        Ok("Paired with Spotify Soloist! Credentials saved locally.".to_string())
+        let _ = self.refresh_detection().await;
+        Ok("Paired with Spotify Soloist! Credentials saved in Nocturne's data folder.".to_string())
     }
 
-    /// Starts the hybrid engine: prefers Soloist (Lossless), falls back to librespot (320 kbps Ogg).
+    /// Starts the hybrid engine: prefers Soloist (Lossless) when configured, falls back to bundled in-process librespot (320 kbps Ogg).
     pub async fn start(&self) -> Result<SpotifyHybridStatus, String> {
         self.stop().await;
         let cfg = self.get_config();
         let soloist_bin = detect_binary(&self.app, &self.db, "soloist", SETTING_SOLOIST_PATH);
-        let librespot_bin = detect_binary(&self.app, &self.db, "librespot", SETTING_LIBRESPOT_PATH);
+        let soloist_ready = soloist_bin.is_some() && !cfg.soloist_api_key.trim().is_empty();
 
         let use_soloist = match cfg.mode {
             SpotifyEngineMode::SoloistOnly => true,
             SpotifyEngineMode::LibrespotOnly => false,
-            SpotifyEngineMode::Hybrid => soloist_bin.is_some(),
+            SpotifyEngineMode::Hybrid => soloist_ready,
         };
 
         if use_soloist {
@@ -409,11 +552,208 @@ impl SpotifyHybridManager {
             })?;
             self.start_soloist(&bin, &cfg).await
         } else {
-            let bin = librespot_bin.ok_or_else(|| {
-                "Neither Spotify Soloist nor librespot binary was found. Set a binary path in Settings → Spotify.".to_string()
-            })?;
-            self.start_librespot(&bin, &cfg).await
+            self.start_embedded_librespot(&cfg, None).await
         }
+    }
+
+    /// Runs `librespot-oauth` (`streaming` scope) in the browser and persists reusable credentials.
+    pub async fn login_librespot(&self) -> Result<SpotifyHybridStatus, String> {
+        let client_id = librespot_core::config::SessionConfig::default().client_id;
+        let oauth = librespot_oauth::OAuthClientBuilder::new(
+            &client_id,
+            "http://127.0.0.1:8898/login",
+            vec!["streaming"],
+        )
+        .open_in_browser()
+        .with_custom_message("Nocturne built-in Spotify engine connected! You can close this tab.")
+        .build()
+        .map_err(|e| format!("Failed to initialize librespot OAuth: {e}"))?;
+
+        let token = oauth
+            .get_access_token_async()
+            .await
+            .map_err(|e| format!("librespot OAuth sign-in failed: {e}"))?;
+
+        self.stop().await;
+        let cfg = self.get_config();
+        self.start_embedded_librespot(&cfg, Some(token.access_token)).await
+    }
+
+    async fn start_embedded_librespot(
+        &self,
+        cfg: &SpotifyHybridConfig,
+        streaming_token: Option<String>,
+    ) -> Result<SpotifyHybridStatus, String> {
+        use librespot_connect::{ConnectConfig, Spirc};
+        use librespot_core::{
+            authentication::Credentials,
+            cache::Cache,
+            config::{DeviceType, SessionConfig},
+            session::Session,
+        };
+        use librespot_playback::{
+            audio_backend,
+            config::{AudioFormat, Bitrate, PlayerConfig},
+            mixer::{softmixer::SoftMixer, Mixer, MixerConfig},
+            player::{Player, PlayerEvent},
+        };
+
+        let (creds_dir, audio_cache_dir) = self.librespot_dirs();
+        let kept_dir = creds_dir.join("reusable");
+        let _ = std::fs::create_dir_all(&kept_dir);
+
+        let cache =
+            Cache::new(Some(&creds_dir), None, Some(&audio_cache_dir), Some(512 * 1024 * 1024))
+                .map_err(|e| format!("Failed to open librespot cache: {e}"))?;
+        let kept = Cache::new(Some(&kept_dir), None, None, None)
+            .map_err(|e| format!("Failed to open librespot credentials store: {e}"))?;
+
+        let mut attempts: Vec<(&str, Credentials)> = Vec::new();
+        if let Some(tok) = streaming_token.filter(|t| !t.trim().is_empty()) {
+            attempts.push(("librespot OAuth streaming token", Credentials::with_access_token(tok)));
+        }
+        if let Some(c) = kept.credentials() {
+            attempts.push(("saved credentials", c));
+        }
+        if attempts.is_empty() {
+            return Err(
+                "Built-in librespot needs one-time sign-in — click \"Sign in Built-in Engine\" in Settings → Spotify."
+                    .to_string(),
+            );
+        }
+
+        let sink_builder = audio_backend::find(Some("rodio".to_string()))
+            .or_else(|| audio_backend::find(None))
+            .ok_or_else(|| {
+                "No audio output backend available for built-in librespot.".to_string()
+            })?;
+        let mixer = Arc::new(
+            SoftMixer::open(MixerConfig::default())
+                .map_err(|e| format!("Failed to open librespot mixer: {e}"))?,
+        );
+        let player_config = PlayerConfig { bitrate: Bitrate::Bitrate320, ..Default::default() };
+        let connect_config = ConnectConfig {
+            name: cfg.device_name.clone(),
+            device_type: DeviceType::Computer,
+            initial_volume: 52_428, // ~80%
+            ..ConnectConfig::default()
+        };
+
+        let mut connected: Option<(Session, Arc<Player>, Spirc, _)> = None;
+        let mut last_err = String::new();
+        for (idx, (label, creds)) in attempts.iter().enumerate() {
+            let attempt_cache = cache.clone();
+            attempt_cache.save_credentials(creds);
+            let session = Session::new(SessionConfig::default(), Some(attempt_cache));
+            let mixer_dyn: Arc<dyn Mixer> = mixer.clone();
+            let player = Player::new(
+                player_config.clone(),
+                session.clone(),
+                mixer.get_soft_volume(),
+                move || sink_builder(None, AudioFormat::default()),
+            );
+            match Spirc::new(
+                connect_config.clone(),
+                session.clone(),
+                creds.clone(),
+                player.clone(),
+                mixer_dyn,
+            )
+            .await
+            {
+                Ok((spirc, spirc_task)) => {
+                    if let Some(c) = session.cache().and_then(|c| c.credentials()) {
+                        kept.save_credentials(&c);
+                    }
+                    tracing::info!(auth = label, "built-in librespot connected to Spotify Connect");
+                    connected = Some((session, player, spirc, spirc_task));
+                    break;
+                }
+                Err(e) => {
+                    session.shutdown();
+                    last_err = format!("librespot connect failed ({label}): {e}");
+                    tracing::warn!(%last_err);
+                    if idx == 0 && attempts.len() > 1 {
+                        let _ = std::fs::remove_dir_all(&kept_dir);
+                        let _ = std::fs::create_dir_all(&kept_dir);
+                    }
+                }
+            }
+        }
+
+        let Some((session, player, spirc, spirc_task)) = connected else {
+            return Err(last_err);
+        };
+
+        let mut ev_rx = player.get_player_event_channel();
+        let status_arc = Arc::clone(&self.status);
+        let app = self.app.clone();
+        let events_task = tauri::async_runtime::spawn(async move {
+            while let Some(ev) = ev_rx.recv().await {
+                match ev {
+                    PlayerEvent::Playing { position_ms, .. } => {
+                        let _ = app.emit(
+                            "position",
+                            serde_json::json!({ "position": position_ms as f64 / 1000.0 }),
+                        );
+                        let _ = app.emit("playback-state", "playing");
+                    }
+                    PlayerEvent::Paused { position_ms, .. } => {
+                        let _ = app.emit(
+                            "position",
+                            serde_json::json!({ "position": position_ms as f64 / 1000.0 }),
+                        );
+                        let _ = app.emit("playback-state", "paused");
+                    }
+                    PlayerEvent::PositionCorrection { position_ms, .. } => {
+                        let _ = app.emit(
+                            "position",
+                            serde_json::json!({ "position": position_ms as f64 / 1000.0 }),
+                        );
+                    }
+                    PlayerEvent::TrackChanged { audio_item } => {
+                        let dur_secs = audio_item.duration_ms as f64 / 1000.0;
+                        if dur_secs > 0.0 {
+                            let _ =
+                                app.emit("duration", serde_json::json!({ "duration": dur_secs }));
+                        }
+                    }
+                    PlayerEvent::VolumeChanged { volume } => {
+                        let pct = ((volume as f64 / u16::MAX as f64) * 100.0)
+                            .round()
+                            .clamp(0.0, 100.0) as u8;
+                        let mut st = status_arc.write().await;
+                        st.volume = pct;
+                        let snap = st.clone();
+                        drop(st);
+                        let _ = app.emit("spotify-hybrid-state", &snap);
+                    }
+                    PlayerEvent::Stopped { .. } => {
+                        let _ = app.emit("playback-state", "paused");
+                    }
+                    _ => {}
+                }
+            }
+        });
+
+        let spirc_handle = tauri::async_runtime::spawn(spirc_task);
+        *self.embedded.lock().await =
+            Some(EmbeddedLibrespot { session, spirc, spirc_task: spirc_handle, events_task });
+
+        let snap = {
+            let mut st = self.status.write().await;
+            st.running = true;
+            st.active_backend = "librespot".to_string();
+            st.quality_tier = "Ogg Vorbis 320 kbps".to_string();
+            st.ws_port = None;
+            st.ws_connected = true;
+            st.expired_binary = false;
+            st.librespot_paired = true;
+            st.last_error = None;
+            st.clone()
+        };
+        self.emit_status(&snap);
+        Ok(snap)
     }
 
     async fn start_soloist(
@@ -421,29 +761,83 @@ impl SpotifyHybridManager {
         bin: &str,
         cfg: &SpotifyHybridConfig,
     ) -> Result<SpotifyHybridStatus, String> {
+        let api_key = cfg.soloist_api_key.trim();
+        if api_key.is_empty() {
+            return Err(
+                "Spotify Soloist requires an API key — paste your key in Settings → Spotify."
+                    .to_string(),
+            );
+        }
+
         let port =
             pick_free_port().await.map_err(|e| format!("Failed to pick WebSocket port: {e}"))?;
         let ws_addr = format!("127.0.0.1:{port}");
 
+        let (data_dir, cache_dir) = self.soloist_dirs();
+        cleanup_stale_soloist(&data_dir).await;
+
         let mut cmd = Command::new(bin);
-        cmd.arg("--device-name")
+        cmd.arg("-n")
             .arg(&cfg.device_name)
-            .arg("--ws")
-            .arg(&ws_addr)
-            .arg("--initial-volume")
+            .arg("-D")
+            .arg(&data_dir)
+            .arg("-C")
+            .arg(&cache_dir)
+            .arg("-i")
             .arg("80")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        if !cfg.soloist_api_key.trim().is_empty() {
-            cmd.arg("--api-key").arg(cfg.soloist_api_key.trim());
-        }
+            .arg("-w")
+            .arg(&ws_addr)
+            .arg("-k")
+            .arg(api_key)
+            .kill_on_drop(true)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         #[cfg(target_os = "windows")]
         {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        let child = cmd.spawn().map_err(|e| format!("Failed to start Spotify Soloist: {e}"))?;
+        let mut child = cmd.spawn().map_err(|e| format!("Failed to start Spotify Soloist: {e}"))?;
+        if let Some(pid) = child.id() {
+            if let Some(parent) = data_dir.parent() {
+                let _ = std::fs::write(parent.join("soloist.pid"), pid.to_string());
+            }
+        }
+
+        let stderr_buf = Arc::new(Mutex::new(String::new()));
+        if let Some(stderr) = child.stderr.take() {
+            let buf = Arc::clone(&stderr_buf);
+            tauri::async_runtime::spawn(async move {
+                use tokio::io::{AsyncBufReadExt, BufReader};
+                let mut lines = BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let mut b = buf.lock().await;
+                    if b.len() < 2048 {
+                        if !b.is_empty() {
+                            b.push('\n');
+                        }
+                        b.push_str(&line);
+                    }
+                }
+            });
+        }
+        if let Some(stdout) = child.stdout.take() {
+            let buf = Arc::clone(&stderr_buf);
+            tauri::async_runtime::spawn(async move {
+                use tokio::io::{AsyncBufReadExt, BufReader};
+                let mut lines = BufReader::new(stdout).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let mut b = buf.lock().await;
+                    if b.len() < 2048 {
+                        if !b.is_empty() {
+                            b.push('\n');
+                        }
+                        b.push_str(&line);
+                    }
+                }
+            });
+        }
 
         *self.child.lock().await = Some(child);
 
@@ -463,22 +857,43 @@ impl SpotifyHybridManager {
         // Spawn WebSocket client loop talking to Soloist's local WS API.
         let status_arc = Arc::clone(&self.status);
         let ws_tx_arc = Arc::clone(&self.ws_tx);
+        let child_arc = Arc::clone(&self.child);
         let app = self.app.clone();
         let ws_url = format!("ws://{ws_addr}");
 
         tauri::async_runtime::spawn(async move {
             let mut connected_stream = None;
-            for _ in 0..20 {
+            let mut exited_early: Option<String> = None;
+            for _ in 0..40 {
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                 if let Ok((stream, _)) = tokio_tungstenite::connect_async(&ws_url).await {
                     connected_stream = Some(stream);
                     break;
                 }
+                if let Some(ref mut ch) = *child_arc.lock().await {
+                    if let Ok(Some(exit_status)) = ch.try_wait() {
+                        let out = stderr_buf.lock().await.trim().to_string();
+                        exited_early = Some(if out.is_empty() {
+                            format!("Soloist exited ({exit_status}) before WebSocket API started.")
+                        } else {
+                            format!("Soloist exited ({exit_status}): {out}")
+                        });
+                        break;
+                    }
+                }
             }
             let Some(stream) = connected_stream else {
+                let reason = exited_early.unwrap_or_else(|| {
+                    "Soloist started, but WebSocket API did not respond within 10s.".to_string()
+                });
+                let is_expired = reason.to_ascii_lowercase().contains("expired");
                 let mut st = status_arc.write().await;
-                st.last_error =
-                    Some("Soloist started, but WebSocket API did not respond.".to_string());
+                if reason.starts_with("Soloist exited") {
+                    st.running = false;
+                    st.active_backend = "stopped".to_string();
+                }
+                st.expired_binary = is_expired;
+                st.last_error = Some(reason);
                 let snap = st.clone();
                 drop(st);
                 let _ = app.emit("spotify-hybrid-state", &snap);
@@ -525,11 +940,21 @@ impl SpotifyHybridManager {
         Ok(snap)
     }
 
+    #[allow(dead_code)]
     async fn start_librespot(
         &self,
         bin: &str,
         cfg: &SpotifyHybridConfig,
     ) -> Result<SpotifyHybridStatus, String> {
+        let cache_dir = self
+            .app
+            .path()
+            .app_data_dir()
+            .unwrap_or_else(|_| std::env::temp_dir())
+            .join("librespot")
+            .join("cache");
+        let _ = std::fs::create_dir_all(&cache_dir);
+
         let mut cmd = Command::new(bin);
         cmd.arg("--name")
             .arg(&cfg.device_name)
@@ -537,15 +962,42 @@ impl SpotifyHybridManager {
             .arg("320")
             .arg("--device-type")
             .arg("computer")
+            .arg("--cache")
+            .arg(&cache_dir)
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         #[cfg(target_os = "windows")]
         {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        let child = cmd.spawn().map_err(|e| format!("Failed to start librespot: {e}"))?;
+        let mut child = cmd.spawn().map_err(|e| format!("Failed to start librespot: {e}"))?;
+        if let Some(stderr) = child.stderr.take() {
+            let status_arc = Arc::clone(&self.status);
+            let app = self.app.clone();
+            tauri::async_runtime::spawn(async move {
+                use tokio::io::{AsyncBufReadExt, BufReader};
+                let mut lines = BufReader::new(stderr).lines();
+                let mut last_err = String::new();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        last_err = trimmed.to_string();
+                    }
+                }
+                if !last_err.is_empty() {
+                    tracing::warn!(stderr = %last_err, "librespot stderr closed");
+                    let mut st = status_arc.write().await;
+                    if st.active_backend == "librespot" && st.last_error.is_none() {
+                        st.last_error = Some(last_err);
+                        let snap = st.clone();
+                        drop(st);
+                        let _ = app.emit("spotify-hybrid-state", &snap);
+                    }
+                }
+            });
+        }
 
         *self.child.lock().await = Some(child);
 
@@ -566,9 +1018,18 @@ impl SpotifyHybridManager {
 
     pub async fn stop(&self) {
         *self.ws_tx.lock().await = None;
+        if let Some(emb) = self.embedded.lock().await.take() {
+            let _ = emb.spirc.shutdown();
+            emb.session.shutdown();
+            emb.events_task.abort();
+            emb.spirc_task.abort();
+        }
         if let Some(mut child) = self.child.lock().await.take() {
             let _ = child.kill().await;
             let _ = child.wait().await;
+        }
+        if let Ok(app_dir) = self.app.path().app_data_dir() {
+            let _ = std::fs::remove_file(app_dir.join("soloist").join("soloist.pid"));
         }
         let snap = {
             let mut st = self.status.write().await;
@@ -583,15 +1044,39 @@ impl SpotifyHybridManager {
         self.emit_status(&snap);
     }
 
-    /// Sends a documented Soloist WebSocket command (`play`, `pause`, `seek`, `volume`, `skip_next`, `skip_prev`, `set_shuffle`).
+    /// Sends a playback command to the active Spotify engine (bundled librespot or Soloist WS).
     pub async fn send_command(&self, payload: serde_json::Value) -> Result<(), String> {
+        if let Some(emb) = self.embedded.lock().await.as_ref() {
+            let cmd = payload.get("command").and_then(|v| v.as_str()).unwrap_or("");
+            let res = match cmd {
+                "play" => emb.spirc.play(),
+                "pause" => emb.spirc.pause(),
+                "skip_next" => emb.spirc.next(),
+                "skip_prev" => emb.spirc.prev(),
+                "seek" => {
+                    let ms =
+                        payload.get("position_ms").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    emb.spirc.set_position_ms(ms)
+                }
+                "set_volume" => {
+                    let pct = payload.get("volume").and_then(|v| v.as_u64()).unwrap_or(80).min(100);
+                    let vol = ((pct as f64 / 100.0) * u16::MAX as f64).round() as u16;
+                    emb.spirc.set_volume(vol)
+                }
+                "set_shuffle" => {
+                    let on = payload.get("shuffle").and_then(|v| v.as_bool()).unwrap_or(false);
+                    emb.spirc.shuffle(on)
+                }
+                _ => return Err(format!("Unsupported librespot command: {cmd}")),
+            };
+            return res.map_err(|e| format!("Built-in librespot command failed: {e}"));
+        }
         let guard = self.ws_tx.lock().await;
-        let tx = guard.as_ref().ok_or_else(|| "Soloist WebSocket is not connected.".to_string())?;
+        let tx = guard.as_ref().ok_or_else(|| "Spotify engine is not connected.".to_string())?;
         tx.send(payload.to_string()).map_err(|e| format!("Failed to send Soloist command: {e}"))
     }
 
     fn emit_status(&self, snap: &SpotifyHybridStatus) {
-        SPOTIFY_MODE_ACTIVE.store(snap.running, std::sync::atomic::Ordering::SeqCst);
         let _ = self.app.emit("spotify-hybrid-state", snap);
     }
 }
@@ -599,9 +1084,13 @@ impl SpotifyHybridManager {
 static SPOTIFY_MODE_ACTIVE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// True while the Spotify Hybrid engine (Soloist or librespot) is running.
+/// True while Spotify Mode is active (or the Spotify Hybrid engine is running).
 pub fn is_active() -> bool {
     SPOTIFY_MODE_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn set_mode_active(active: bool) {
+    SPOTIFY_MODE_ACTIVE.store(active, std::sync::atomic::Ordering::SeqCst);
 }
 
 async fn apply_soloist_event(
@@ -677,6 +1166,19 @@ async fn apply_soloist_event(
         let snap = st.clone();
         drop(st);
         let _ = app.emit("spotify-hybrid-state", &snap);
+        if let Some(ref track) = snap.track {
+            let _ = app.emit(
+                "position",
+                serde_json::json!({ "position": track.position_ms as f64 / 1000.0 }),
+            );
+            if track.duration_ms > 0 {
+                let _ = app.emit(
+                    "duration",
+                    serde_json::json!({ "duration": track.duration_ms as f64 / 1000.0 }),
+                );
+            }
+            let _ = app.emit("playback-state", if track.is_playing { "playing" } else { "paused" });
+        }
     }
 }
 
@@ -741,9 +1243,14 @@ fn compute_soloist_days_left(db: &Db, binary_path: Option<&str>) -> Option<i64> 
     let now_secs =
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
     let build_ts = db
-        .get_setting(SETTING_SOLOIST_BUILD_TS)
-        .and_then(|s| s.parse::<i64>().ok())
-        .filter(|&ts| ts > 0)
+        .get_setting(SETTING_SOLOIST_LAST_MODIFIED)
+        .as_deref()
+        .and_then(parse_http_date_unix_secs)
+        .or_else(|| {
+            db.get_setting(SETTING_SOLOIST_BUILD_TS)
+                .and_then(|s| s.parse::<i64>().ok())
+                .filter(|&ts| ts > 0)
+        })
         .or_else(|| {
             std::fs::metadata(path)
                 .ok()?
@@ -817,6 +1324,103 @@ fn soloist_download_url() -> Result<&'static str, String> {
             Ok("https://soloist-builds.spotifycdn.com/soloist_release_arm32.tar.gz")
         }
         (os, arch) => Err(format!("No prebuilt Spotify Soloist binary available for {os}/{arch}.")),
+    }
+}
+
+/// Terminates any orphaned Nocturne-owned Soloist instance holding `data_dir`'s lock.
+async fn cleanup_stale_soloist(data_dir: &Path) {
+    let mut killed = false;
+    if let Some(parent) = data_dir.parent() {
+        let pid_file = parent.join("soloist.pid");
+        if let Ok(raw) = std::fs::read_to_string(&pid_file) {
+            if let Ok(pid) = raw.trim().parse::<u32>() {
+                #[cfg(unix)]
+                {
+                    let _ = Command::new("kill").arg("-TERM").arg(pid.to_string()).status().await;
+                    killed = true;
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    let mut c = Command::new("taskkill");
+                    c.args(["/PID", &pid.to_string(), "/F"]).creation_flags(CREATE_NO_WINDOW);
+                    let _ = c.status().await;
+                    killed = true;
+                }
+            }
+            let _ = std::fs::remove_file(&pid_file);
+        }
+    }
+    // Also clean up any older orphaned Soloist launched with this exact Nocturne data_dir.
+    let needle = data_dir.to_string_lossy().to_string();
+    if !needle.is_empty() {
+        #[cfg(unix)]
+        {
+            if let Ok(st) = Command::new("pkill").arg("-f").arg(&needle).status().await {
+                if st.success() {
+                    killed = true;
+                }
+            }
+        }
+    }
+    if killed {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+}
+
+fn has_saved_librespot_creds(app: &AppHandle) -> bool {
+    let Ok(data_dir) = app.path().app_data_dir() else {
+        return false;
+    };
+    let base = data_dir.join("librespot").join("credentials");
+    base.join("reusable").join("credentials.json").is_file()
+        || base.join("credentials.json").is_file()
+}
+
+fn has_saved_soloist_creds(app: &AppHandle) -> bool {
+    let Ok(data_dir) = app.path().app_data_dir() else {
+        return false;
+    };
+    let dir = data_dir.join("soloist").join("data");
+    std::fs::read_dir(dir).ok().is_some_and(|mut it| it.next().is_some())
+}
+
+fn migrate_legacy_soloist_creds(target_data_dir: &Path) {
+    let already_populated =
+        std::fs::read_dir(target_data_dir).ok().is_some_and(|mut it| it.next().is_some());
+    if already_populated {
+        return;
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(d) = dirs::data_local_dir() {
+        candidates.push(d.join("soloist"));
+        candidates.push(d.join("soloist").join("data"));
+    }
+    if let Some(c) = dirs::config_dir() {
+        candidates.push(c.join("soloist"));
+    }
+    for src in candidates {
+        if src == target_data_dir || !src.is_dir() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&src) else {
+            continue;
+        };
+        let mut copied = false;
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                if let Some(name) = p.file_name() {
+                    if std::fs::copy(&p, target_data_dir.join(name)).is_ok() {
+                        copied = true;
+                    }
+                }
+            }
+        }
+        if copied {
+            tracing::info!(from = %src.display(), to = %target_data_dir.display(), "migrated legacy Soloist credentials");
+            break;
+        }
     }
 }
 

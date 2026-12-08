@@ -41,7 +41,7 @@ fn get_cached_addon_stream(key: &str) -> Option<PlaybackData> {
     None
 }
 
-fn cache_addon_stream(key: String, video_id: Option<&str>, data: PlaybackData) {
+fn cache_addon_stream(key: String, video_id: Option<&str>, quality_pref: &str, data: PlaybackData) {
     if let Ok(mut cache) = get_addon_cache().lock() {
         if cache.len() >= 500 {
             cache.retain(|_, (t, _)| t.elapsed() < Duration::from_secs(7200));
@@ -49,16 +49,49 @@ fn cache_addon_stream(key: String, video_id: Option<&str>, data: PlaybackData) {
         cache.insert(key, (Instant::now(), data.clone()));
         if let Some(vid) = video_id {
             if !vid.is_empty() {
-                cache.insert(format!("vid:{}", vid), (Instant::now(), data));
+                cache.insert(format!("vid:{}:{}", vid, quality_pref), (Instant::now(), data));
             }
         }
     }
 }
 
+pub fn clear_caches() {
+    if let Ok(mut cache) = get_addon_cache().lock() {
+        cache.clear();
+    }
+    if let Ok(mut mcache) = get_manifest_cache().lock() {
+        mcache.clear();
+    }
+}
+
 pub const ADDONS_KEY: &str = "streaming_addons";
 pub const ADDONS_ENABLED_KEY: &str = "streaming_addons_enabled";
-/// BitChord-grade addon network timeout (15s to tolerate cold-cache FLAC providers).
-pub const ADDON_TIMEOUT_MS: u64 = 15000;
+/// BitChord-grade addon network timeout (45s to tolerate cold-cache FLAC providers).
+pub const ADDON_TIMEOUT_MS: u64 = 45000;
+
+type ManifestCacheMap = HashMap<String, (Instant, AddonManifest)>;
+static ADDON_MANIFEST_CACHE: OnceLock<Mutex<ManifestCacheMap>> = OnceLock::new();
+
+fn get_manifest_cache() -> &'static Mutex<ManifestCacheMap> {
+    ADDON_MANIFEST_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn get_cached_manifest(base_url: &str) -> Option<AddonManifest> {
+    let mut cache = get_manifest_cache().lock().ok()?;
+    if let Some((instant, manifest)) = cache.get(base_url) {
+        if instant.elapsed() < Duration::from_secs(600) {
+            return Some(manifest.clone());
+        }
+        cache.remove(base_url);
+    }
+    None
+}
+
+fn cache_manifest(base_url: &str, manifest: AddonManifest) {
+    if let Ok(mut cache) = get_manifest_cache().lock() {
+        cache.insert(base_url.to_string(), (Instant::now(), manifest));
+    }
+}
 
 /// BitChord addon user-agent header matching BitChord client specification.
 pub const ADDON_UA: &str = "BitChord/v1.9.0";
@@ -90,6 +123,47 @@ pub struct CommunityAddon {
     pub enabled: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonSettingOption {
+    #[serde(default)]
+    pub value: Option<serde_json::Value>,
+    #[serde(default)]
+    pub label: Option<serde_json::Value>,
+}
+
+impl AddonSettingOption {
+    pub fn string_value(&self) -> Option<String> {
+        json_query_value(self.value.as_ref()?)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonSetting {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub default: Option<serde_json::Value>,
+    #[serde(default)]
+    pub options: Vec<AddonSettingOption>,
+}
+
+impl AddonSetting {
+    pub fn default_value(&self) -> Option<String> {
+        json_query_value(self.default.as_ref()?)
+    }
+}
+
+fn json_query_value(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddonManifest {
@@ -105,6 +179,8 @@ pub struct AddonManifest {
     pub types: Option<Vec<String>>,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub settings: Vec<AddonSetting>,
     #[serde(default)]
     pub allow_downloads: Option<serde_json::Value>,
     #[serde(default)]
@@ -318,12 +394,25 @@ pub struct AddonStream {
     #[serde(default)]
     pub atmos: Option<bool>,
     #[serde(default)]
+    pub encrypted: Option<serde_json::Value>,
+    #[serde(default)]
     pub headers: Option<HashMap<String, String>>,
     #[serde(default)]
     pub error: Option<String>,
 }
 
 impl AddonStream {
+    pub fn is_encrypted(&self) -> bool {
+        match &self.encrypted {
+            Some(serde_json::Value::Bool(b)) => *b,
+            Some(serde_json::Value::String(s)) => {
+                let t = s.trim();
+                !t.is_empty() && !t.eq_ignore_ascii_case("false") && !t.eq_ignore_ascii_case("none")
+            }
+            _ => false,
+        }
+    }
+
     pub fn is_dolby_atmos(&self) -> bool {
         if self.atmos == Some(true) {
             return true;
@@ -351,14 +440,16 @@ impl AddonStream {
 }
 
 pub fn normalize_base_url(raw: &str) -> String {
-    let mut s = raw.trim().to_string();
-    if s.ends_with("/manifest.json") {
-        s.truncate(s.len() - "/manifest.json".len());
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.contains("://") {
+        if let Some(last_slash) = trimmed.rfind('/') {
+            let last_seg = &trimmed[last_slash + 1..];
+            if last_seg.to_ascii_lowercase().ends_with(".json") {
+                return trimmed[..last_slash].trim_end_matches('/').to_string();
+            }
+        }
     }
-    while s.ends_with('/') {
-        s.pop();
-    }
-    s
+    trimmed.to_string()
 }
 
 fn parse_manifest_json(val: serde_json::Value, base_url: &str) -> Result<AddonManifest, String> {
@@ -508,6 +599,7 @@ pub async fn test_addon_manifest(url: &str) -> Result<AddonManifest, String> {
                                 description: Some(
                                     "Synthesized from active search endpoint".to_string(),
                                 ),
+                                settings: Vec::new(),
                                 allow_downloads: None,
                                 check_valid_lossless: None,
                             });
@@ -592,7 +684,26 @@ const VERSION_WORDS: &[&str] = &[
     "part",
     "pt",
     "chapter",
+    "カバー",
+    "カラオケ",
+    "リミックス",
+    "ライブ",
+    "アコースティック",
+    "インスト",
+    "バージョン",
+    "歌ってみた",
+    "踊ってみた",
+    "弾いてみた",
+    "翻唱",
+    "现场",
+    "混音",
+    "커버",
+    "라이브",
+    "리믹스",
 ];
+
+const NOVOCAL_TAKES: &[&str] =
+    &["instrumental", "karaoke", "acapella", "acappella", "backing", "stems", "stem"];
 
 const NEUTRAL_SEGMENTS: &[&str] = &[
     "albumversion",
@@ -726,10 +837,65 @@ fn classify_segment(
     }
 }
 
+fn contains_cjk_char(text: &str) -> bool {
+    text.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x3040..=0x309F | 0x30A0..=0x30FF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF
+        )
+    })
+}
+
+fn has_ascii_alnum(text: &str) -> bool {
+    text.chars().any(|c| c.is_ascii_alphanumeric())
+}
+
+fn is_translation_match(wanted: &TitleParts, got: &TitleParts) -> bool {
+    let wanted_cjk = contains_cjk_char(&wanted.core) && !has_ascii_alnum(&wanted.core);
+    let got_cjk = contains_cjk_char(&got.core) && !has_ascii_alnum(&got.core);
+    let wanted_latin = has_ascii_alnum(&wanted.core);
+    let got_latin = has_ascii_alnum(&got.core);
+    if (wanted_cjk && got_latin) || (got_cjk && wanted_latin) {
+        let wanted_ctx: String = wanted.context.iter().cloned().collect();
+        let got_ctx: String = got.context.iter().cloned().collect();
+        if wanted_ctx == got.core || got_ctx == wanted.core {
+            return true;
+        }
+    }
+    false
+}
+
+fn album_version_markers(album: Option<&str>) -> BTreeSet<String> {
+    match album {
+        Some(a) if !a.trim().is_empty() => parse_title(a, "").versions,
+        _ => BTreeSet::new(),
+    }
+}
+
 pub fn parse_title(raw: &str, artist: &str) -> TitleParts {
     let mut versions = BTreeSet::new();
     let mut context = BTreeSet::new();
     let mut text = normalize_raw(raw);
+
+    // Portuguese feat. credit ("part. Artist") must not turn into the "part" version marker.
+    let re_pt_feat =
+        Regex::new(r"(?i)\bpart\.\s+[^)\]]*[)\]]?|\bpart\s+(?:esp\.?|especial)\b[^)\]]*[)\]]?")
+            .unwrap();
+    text = re_pt_feat
+        .replace_all(&text, |caps: &regex::Captures| {
+            let m = caps.get(0).map(|x| x.as_str()).unwrap_or("");
+            let after = m.trim_start().strip_prefix("part.").unwrap_or("").trim_start();
+            let first_word = after.split_whitespace().next().unwrap_or("");
+            let is_numeral = !first_word.is_empty()
+                && (first_word.chars().all(|c| c.is_ascii_digit())
+                    || first_word.chars().all(|c| matches!(c, 'i' | 'v' | 'x')));
+            if is_numeral {
+                m.to_string()
+            } else {
+                " ".to_string()
+            }
+        })
+        .to_string();
 
     // 1. Bracketed asides
     let re_bracket = Regex::new(r"[(\[]([^()\[\]]*)[)\]]").unwrap();
@@ -827,7 +993,7 @@ pub fn artist_names(artist: &str) -> Vec<Vec<String>> {
             let tokens: Vec<String> = cleaned
                 .split_whitespace()
                 .map(|t| t.to_lowercase())
-                .filter(|t| !t.is_empty())
+                .filter(|t| t.chars().count() > 1)
                 .collect();
             if tokens.is_empty() {
                 None
@@ -855,9 +1021,6 @@ pub fn shares_artist(wanted: &str, got: &str) -> bool {
                 return true;
             }
             if w.len() >= h.len() && w.windows(h.len()).any(|win| win == h.as_slice()) {
-                return true;
-            }
-            if w.iter().any(|t| t.len() >= 3 && h.contains(t)) {
                 return true;
             }
         }
@@ -909,8 +1072,13 @@ pub fn evaluate_track_match(
     // 1. Core Title Match
     let (is_title_match, exact_title) = if wanted.core == got.core {
         (true, true)
+    } else if is_translation_match(&wanted, &got) {
+        (true, true)
     } else {
-        // Multi-word wanted title cannot match a single-word candidate
+        // Short cores (<= 3 chars) and single-word candidates for multi-word targets cannot match via containment.
+        if wanted.core.chars().count() <= 3 || got.core.chars().count() <= 3 {
+            return Err("short core title requires exact match");
+        }
         if wanted.words.len() > 1 && got.words.len() <= 1 {
             return Err("multi-word wanted title cannot match single-word candidate");
         }
@@ -932,8 +1100,15 @@ pub fn evaluate_track_match(
         return Err("title mismatch");
     }
 
-    // 2. Strict Version Match (rejects unwanted remixes, live, acoustic, etc.)
-    if wanted.versions != got.versions {
+    // 2. Strict Version Match (includes no-vocal album editions like "INSTRUMENTAL EDITION").
+    let album_marks = album_version_markers(cand_album);
+    let mut effective_versions = got.versions.clone();
+    for mark in &album_marks {
+        if NOVOCAL_TAKES.contains(&mark.as_str()) || wanted.versions.contains(mark) {
+            effective_versions.insert(mark.clone());
+        }
+    }
+    if wanted.versions != effective_versions {
         return Err("version markers mismatch");
     }
 
@@ -1242,9 +1417,7 @@ fn parse_stream_response(
     };
 
     if let Ok(candidates) = serde_json::from_value::<Vec<AddonStreamCandidate>>(val.clone()) {
-        let chosen = candidates.iter().find(|c| is_candidate_acceptable(c)).or_else(|| {
-            candidates.iter().find(|c| c.url.as_ref().map_or(false, |u| is_safe_stream_url(u)))
-        });
+        let chosen = candidates.iter().find(|c| is_candidate_acceptable(c));
         if let Some(first) = chosen {
             let url = first.url.clone().unwrap();
             let mut headers = HashMap::new();
@@ -1275,6 +1448,10 @@ fn parse_stream_response(
     }
 
     let mut stream_obj: AddonStream = serde_json::from_value(val).ok()?;
+    if stream_obj.is_encrypted() {
+        tracing::debug!("addon returned DRM/encrypted stream; refusing");
+        return None;
+    }
     if let Some(err) = &stream_obj.error {
         tracing::debug!(error = %err, "addon reported stream error");
         return None;
@@ -1289,9 +1466,7 @@ fn parse_stream_response(
     }
 
     if let Some(candidates) = &stream_obj.streams {
-        let chosen = candidates.iter().find(|c| is_candidate_acceptable(c)).or_else(|| {
-            candidates.iter().find(|c| c.url.as_ref().map_or(false, |u| is_safe_stream_url(u)))
-        });
+        let chosen = candidates.iter().find(|c| is_candidate_acceptable(c));
         if let Some(first) = chosen {
             let url = first.url.clone().unwrap();
             if let Some(bh) = &first.behavior_hints {
@@ -1324,6 +1499,133 @@ fn parse_stream_response(
     None
 }
 
+const SAME_RECORDING_SEC: f64 = 3.0;
+const HIGH_TIER_WORDS: &[&str] = &["high", "320", "normal", "standard"];
+const LOW_TIER_WORDS: &[&str] = &["low", "96", "128", "min"];
+
+fn match_manifest_tier(tier: &str, options: &[String]) -> Option<String> {
+    if options.is_empty() {
+        return None;
+    }
+    if tier.eq_ignore_ascii_case("HI_RES_LOSSLESS") || tier.eq_ignore_ascii_case("MAX") {
+        if let Some(hires) = options.iter().find(|o| is_hires_text(o)) {
+            return Some(hires.clone());
+        }
+        return options.first().cloned();
+    }
+    if let Some(exact) = options.iter().find(|o| o.eq_ignore_ascii_case(tier)) {
+        return Some(exact.clone());
+    }
+    if tier.eq_ignore_ascii_case("LOSSLESS") {
+        return options.first().cloned();
+    }
+    let words = if tier.eq_ignore_ascii_case("LOW") { LOW_TIER_WORDS } else { HIGH_TIER_WORDS };
+    options
+        .iter()
+        .find(|o| {
+            let lower = o.to_ascii_lowercase();
+            words.iter().any(|w| lower.contains(w))
+        })
+        .or_else(|| options.first())
+        .cloned()
+}
+
+/// Build addon query params honoring manifest defaults, declared quality options, and atmos hint.
+pub fn settings_for_manifest(
+    manifest: Option<&AddonManifest>,
+    tier: &str,
+    wants_atmos: bool,
+) -> Vec<(String, String)> {
+    let mut params: Vec<(String, String)> = Vec::new();
+    let set_param = |params: &mut Vec<(String, String)>, k: &str, v: String| {
+        if let Some(existing) = params.iter_mut().find(|(ek, _)| ek == k) {
+            existing.1 = v;
+        } else {
+            params.push((k.to_string(), v));
+        }
+    };
+
+    if let Some(m) = manifest {
+        for s in &m.settings {
+            if !s.key.trim().is_empty() {
+                if let Some(def) = s.default_value() {
+                    set_param(&mut params, &s.key, def);
+                }
+            }
+        }
+    }
+
+    if !tier.is_empty() {
+        let options: Vec<String> = manifest
+            .and_then(|m| m.settings.iter().find(|s| s.key == "quality"))
+            .map(|s| s.options.iter().filter_map(|o| o.string_value()).collect())
+            .unwrap_or_default();
+        let chosen = match_manifest_tier(tier, &options).unwrap_or_else(|| tier.to_string());
+        set_param(&mut params, "quality", chosen);
+    }
+
+    if wants_atmos && !params.iter().any(|(k, _)| k == "atmos") {
+        params.push(("atmos".to_string(), "auto".to_string()));
+    }
+
+    params
+}
+
+fn encode_query_params(params: &[(String, String)]) -> String {
+    params
+        .iter()
+        .map(|(k, v)| format!("{}={}", urlencoding::encode(k), urlencoding::encode(v)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+async fn send_with_backoff(
+    client: &reqwest::Client,
+    url: &str,
+    timeout_ms: u64,
+) -> Option<reqwest::Response> {
+    for attempt in 0..=2u32 {
+        match browser_request(client, url, timeout_ms).send().await {
+            Ok(res) if res.status() == reqwest::StatusCode::TOO_MANY_REQUESTS && attempt < 2 => {
+                let wait_ms = res
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|h| h.to_str().ok())
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .map(|secs| (secs * 1000.0) as u64)
+                    .unwrap_or(500u64 << attempt)
+                    .clamp(500, 8000);
+                tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+            }
+            Ok(res) => return Some(res),
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+async fn fetch_manifest_cached(client: &reqwest::Client, base_url: &str) -> Option<AddonManifest> {
+    if let Some(m) = get_cached_manifest(base_url) {
+        return Some(m);
+    }
+    let url = format!("{}/manifest.json", base_url);
+    let res = send_with_backoff(client, &url, 10_000).await?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let val = res.json::<serde_json::Value>().await.ok()?;
+    let manifest = parse_manifest_json(val, base_url).ok()?;
+    cache_manifest(base_url, manifest.clone());
+    Some(manifest)
+}
+
+fn within_same_recording(target_dur: Option<f64>, cand_dur: Option<f64>) -> bool {
+    match (target_dur, cand_dur) {
+        (Some(t), Some(c)) if t > 0.0 && c > 0.0 => (t - c).abs() <= SAME_RECORDING_SEC,
+        _ => false,
+    }
+}
+
 /// Query a single addon with strict matching and latency guard.
 async fn resolve_candidate_from_addon(
     client: &reqwest::Client,
@@ -1334,17 +1636,20 @@ async fn resolve_candidate_from_addon(
     duration_secs: Option<f64>,
     quality_pref: &str,
     video_id: Option<&str>,
-) -> Option<(i32, i32, PlaybackData)> {
+) -> Option<(bool, i32, i32, PlaybackData)> {
     let addon_start = std::time::Instant::now();
     let base_url = normalize_base_url(&addon.base_url);
-    let (tier, maybe_atmos) = match quality_pref {
-        "DOLBY_ATMOS" => ("lossless", Some("auto")),
-        "HI_RES_LOSSLESS" | "LOSSLESS" | "VERY_HIGH" => ("lossless", None),
-        "HIGH" => ("high", None),
-        "LOW" => ("low", None),
-        _ => ("lossless", None),
+    let (tier, wants_atmos) = match quality_pref {
+        "DOLBY_ATMOS" => ("HI_RES_LOSSLESS", true),
+        "HI_RES_LOSSLESS" | "MAX" => ("HI_RES_LOSSLESS", false),
+        "LOSSLESS" | "VERY_HIGH" => ("LOSSLESS", false),
+        "HIGH" => ("HIGH", false),
+        "LOW" => ("LOW", false),
+        _ => ("LOSSLESS", false),
     };
-    let atmos_query = maybe_atmos.map(|a| format!("&atmos={}", a)).unwrap_or_default();
+    let manifest = fetch_manifest_cached(client, &base_url).await;
+    let base_params = settings_for_manifest(manifest.as_ref(), tier, wants_atmos);
+    let base_qs = encode_query_params(&base_params);
 
     let p_artist = primary_artist(artist);
     let s_title = searchable_title(query_title, artist);
@@ -1363,86 +1668,84 @@ async fn resolve_candidate_from_addon(
         queries.push(s_title);
     }
 
-    let mut found_tracks = Vec::new();
+    let mut any_search_returned_tracks = false;
+    let mut scored_candidates: Vec<(i32, AddonTrack)> = Vec::new();
 
     for q in queries {
-        let search_url = format!(
-            "{}/search?q={}&quality={}{}",
-            base_url,
-            urlencoding::encode(&q),
-            tier,
-            atmos_query
-        );
+        let mut search_params = base_params.clone();
+        search_params.push(("q".to_string(), q.clone()));
+        let search_url = format!("{}/search?{}", base_url, encode_query_params(&search_params));
 
         eprintln!(
-            "[addon] [{}] Searching: \"{}\" (tier: {}, atmos: {:?})",
-            addon.name, q, tier, maybe_atmos
+            "[addon] [{}] Searching: \"{}\" (tier: {}, atmos: {})",
+            addon.name, q, tier, wants_atmos
         );
 
         let search_start = std::time::Instant::now();
-        let req = browser_request(client, &search_url, ADDON_TIMEOUT_MS);
-        if let Ok(res) = req.send().await {
-            let elapsed = search_start.elapsed().as_millis();
-            if res.status().is_success() {
-                if let Ok(val) = res.json::<serde_json::Value>().await {
-                    let tracks = parse_search_response(val);
-                    eprintln!(
-                        "[addon] [{}] Search completed in {}ms: {} candidate(s)",
-                        addon.name,
-                        elapsed,
-                        tracks.len()
-                    );
-                    if !tracks.is_empty() {
-                        found_tracks = tracks;
-                        break;
-                    }
-                }
-            } else {
-                eprintln!(
-                    "[addon] [{}] Search failed with HTTP {} in {}ms",
-                    addon.name,
-                    res.status(),
-                    elapsed
-                );
-            }
-        } else {
+        let Some(res) = send_with_backoff(client, &search_url, ADDON_TIMEOUT_MS).await else {
             eprintln!("[addon] [{}] Search timed out (>{}ms)", addon.name, ADDON_TIMEOUT_MS);
-        }
-    }
-
-    let mut scored_candidates = Vec::new();
-
-    for track in found_tracks {
-        if track.id.is_empty() && track.resolved_stream_url().is_none() {
+            continue;
+        };
+        let elapsed = search_start.elapsed().as_millis();
+        if !res.status().is_success() {
+            eprintln!(
+                "[addon] [{}] Search failed with HTTP {} in {}ms",
+                addon.name,
+                res.status(),
+                elapsed
+            );
             continue;
         }
-        let cand_raw_title = track.resolved_title();
-        let cand_raw_artist = track.resolved_artist();
+        let Ok(val) = res.json::<serde_json::Value>().await else {
+            continue;
+        };
+        let tracks = parse_search_response(val);
+        eprintln!(
+            "[addon] [{}] Search completed in {}ms: {} candidate(s)",
+            addon.name,
+            elapsed,
+            tracks.len()
+        );
+        if !tracks.is_empty() {
+            any_search_returned_tracks = true;
+        }
 
-        match evaluate_track_match(
-            query_title,
-            artist,
-            duration_secs,
-            album,
-            cand_raw_title,
-            &cand_raw_artist,
-            track.duration,
-            Some(&track.album),
-            false,
-        ) {
-            Ok(score) => {
-                eprintln!(
-                    "[addon] [{}] Match accepted: \"{}\" by \"{}\" ({:?}) -> SCORE: {}",
-                    addon.name, cand_raw_title, cand_raw_artist, track.duration, score
-                );
-                scored_candidates.push((score, track));
+        for track in tracks {
+            if track.id.is_empty() && track.resolved_stream_url().is_none() {
+                continue;
             }
-            Err(reason) => {
-                eprintln!(
-                    "[addon] [{}] Candidate \"{}\" by \"{}\" rejected: {}",
-                    addon.name, cand_raw_title, cand_raw_artist, reason
-                );
+            let cand_raw_title = track.resolved_title();
+            let cand_raw_artist = track.resolved_artist();
+
+            match evaluate_track_match(
+                query_title,
+                artist,
+                duration_secs,
+                album,
+                cand_raw_title,
+                &cand_raw_artist,
+                track.duration,
+                Some(&track.album),
+                false,
+            ) {
+                Ok(score) => {
+                    eprintln!(
+                        "[addon] [{}] Match accepted: \"{}\" by \"{}\" ({:?}) -> SCORE: {}",
+                        addon.name, cand_raw_title, cand_raw_artist, track.duration, score
+                    );
+                    scored_candidates.push((score, track));
+                }
+                Err(reason) => {
+                    eprintln!(
+                        "[addon] [{}] Candidate \"{}\" by \"{}\" rejected: {}",
+                        addon.name, cand_raw_title, cand_raw_artist, reason
+                    );
+                }
             }
+        }
+
+        if !scored_candidates.is_empty() {
+            break;
         }
     }
 
@@ -1459,19 +1762,41 @@ async fn resolve_candidate_from_addon(
             scored_candidates.retain(|(_, c)| shares_artist(artist, &c.resolved_artist()));
         }
 
-        if quality_pref == "DOLBY_ATMOS" {
-            scored_candidates.sort_by(|a, b| {
-                let a_atmos = a.1.is_dolby_atmos();
-                let b_atmos = b.1.is_dolby_atmos();
-                if a_atmos != b_atmos {
-                    b_atmos.cmp(&a_atmos)
-                } else {
-                    b.0.cmp(&a.0)
-                }
-            });
-        } else {
-            scored_candidates.sort_by(|a, b| b.0.cmp(&a.0));
+        // Mobile SourceResolver rule: length decides which recording first (±3s), quality second.
+        let has_same_length =
+            scored_candidates.iter().any(|(_, c)| within_same_recording(duration_secs, c.duration));
+        if has_same_length {
+            scored_candidates.retain(|(_, c)| within_same_recording(duration_secs, c.duration));
         }
+
+        let row_quality_rank = |c: &AddonTrack| -> i32 {
+            if c.is_dolby_atmos() {
+                if quality_pref == "DOLBY_ATMOS" {
+                    4
+                } else {
+                    -1
+                }
+            } else {
+                let text = format!(
+                    "{} {}",
+                    c.audio_quality.as_deref().unwrap_or_default(),
+                    c.format.as_deref().unwrap_or_default()
+                );
+                if is_hires_text(&text) {
+                    3
+                } else if text.to_ascii_lowercase().contains("lossless")
+                    || text.to_ascii_lowercase().contains("flac")
+                {
+                    2
+                } else {
+                    1
+                }
+            }
+        };
+
+        scored_candidates.sort_by(|a, b| {
+            row_quality_rank(&b.1).cmp(&row_quality_rank(&a.1)).then_with(|| b.0.cmp(&a.0))
+        });
     }
 
     // Evaluate top candidates for stream (up to 3)
@@ -1479,44 +1804,17 @@ async fn resolve_candidate_from_addon(
         let candidate_title = candidate.resolved_title().to_string();
         let candidate_artist = candidate.resolved_artist();
         let candidate_artwork = candidate.resolved_artwork();
+        let same_length = within_same_recording(duration_secs, candidate.duration);
 
-        let (stream_url, addon_stream, custom_headers) = if let Some(direct_url) =
-            candidate.resolved_stream_url()
-        {
-            if !direct_url.trim().is_empty() {
-                eprintln!("[addon] [{}] Using search result streamURL directly", addon.name);
-                (
-                    direct_url.clone(),
-                    AddonStream {
-                        url: Some(direct_url),
-                        format: candidate.format.clone(),
-                        audio_quality: candidate.audio_quality.clone(),
-                        audio_mode: candidate.audio_mode.clone(),
-                        audio_modes: candidate.audio_modes.clone(),
-                        atmos: candidate.atmos,
-                        ..Default::default()
-                    },
-                    HashMap::new(),
-                )
-            } else {
-                continue;
-            }
-        } else {
-            let stream_ep = format!(
-                "{}/stream/{}?quality={}{}",
-                base_url,
-                urlencoding::encode(&candidate.id),
-                tier,
-                atmos_query
-            );
+        let mut stream_res = None;
+        if !candidate.id.is_empty() {
+            let stream_ep =
+                format!("{}/stream/{}?{}", base_url, urlencoding::encode(&candidate.id), base_qs);
 
             eprintln!("[addon] [{}] Requesting stream: id=\"{}\" ...", addon.name, candidate.id);
 
             let stream_start = std::time::Instant::now();
-            let mut stream_res = None;
-
-            let req = browser_request(client, &stream_ep, ADDON_TIMEOUT_MS);
-            if let Ok(res) = req.send().await {
+            if let Some(res) = send_with_backoff(client, &stream_ep, ADDON_TIMEOUT_MS).await {
                 let elapsed = stream_start.elapsed().as_millis();
                 if res.status().is_success() {
                     if let Ok(val) = res.json::<serde_json::Value>().await {
@@ -1528,7 +1826,7 @@ async fn resolve_candidate_from_addon(
                             stream_res = Some(resolved);
                         }
                     }
-                } else {
+                } else if res.status() != reqwest::StatusCode::NOT_FOUND {
                     eprintln!(
                         "[addon] [{}] Stream endpoint returned HTTP {} in {}ms",
                         addon.name,
@@ -1552,8 +1850,7 @@ async fn resolve_candidate_from_addon(
                     base_url,
                     urlencoding::encode(&candidate.id)
                 );
-                let req = browser_request(client, &stremio_ep, ADDON_TIMEOUT_MS);
-                if let Ok(res) = req.send().await {
+                if let Some(res) = send_with_backoff(client, &stremio_ep, ADDON_TIMEOUT_MS).await {
                     if res.status().is_success() {
                         if let Ok(val) = res.json::<serde_json::Value>().await {
                             stream_res = parse_stream_response(val, Some(query_title));
@@ -1561,16 +1858,38 @@ async fn resolve_candidate_from_addon(
                     }
                 }
             }
+        }
 
-            match stream_res {
-                Some(r) => r,
-                None => {
-                    eprintln!(
-                        "[addon] [{}] Stream unavailable for id=\"{}\"",
-                        addon.name, candidate.id
-                    );
-                    continue;
+        // Fall back to search row's streamURL only when /stream/{id} had nothing.
+        if stream_res.is_none() {
+            if let Some(direct_url) = candidate.resolved_stream_url() {
+                if !direct_url.trim().is_empty() {
+                    eprintln!("[addon] [{}] Falling back to search row streamURL", addon.name);
+                    stream_res = Some((
+                        direct_url.clone(),
+                        AddonStream {
+                            url: Some(direct_url),
+                            format: candidate.format.clone(),
+                            audio_quality: candidate.audio_quality.clone(),
+                            audio_mode: candidate.audio_mode.clone(),
+                            audio_modes: candidate.audio_modes.clone(),
+                            atmos: candidate.atmos,
+                            ..Default::default()
+                        },
+                        HashMap::new(),
+                    ));
                 }
+            }
+        }
+
+        let (stream_url, addon_stream, custom_headers) = match stream_res {
+            Some(r) => r,
+            None => {
+                eprintln!(
+                    "[addon] [{}] Stream unavailable for id=\"{}\"",
+                    addon.name, candidate.id
+                );
+                continue;
             }
         };
 
@@ -1649,6 +1968,7 @@ async fn resolve_candidate_from_addon(
         };
 
         return Some((
+            same_length,
             quality_tier_rank,
             score,
             PlaybackData {
@@ -1682,103 +2002,103 @@ async fn resolve_candidate_from_addon(
         ));
     }
 
-    // Direct stream endpoint for video plugins
-    if let Some(vid) = video_id {
-        if !vid.is_empty() {
-            let ep = format!(
-                "{}/stream/{}?quality={}{}",
-                base_url,
-                urlencoding::encode(vid),
-                tier,
-                atmos_query
-            );
-            if let Ok(res) = browser_request(client, &ep, ADDON_TIMEOUT_MS).send().await {
-                if res.status().is_success() {
-                    if let Ok(val) = res.json::<serde_json::Value>().await {
-                        if let Some((stream_url, addon_stream, custom_headers)) =
-                            parse_stream_response(val, Some(query_title))
-                        {
-                            let mut final_headers = HashMap::new();
-                            final_headers.insert("User-Agent".to_string(), ADDON_UA.to_string());
-                            for (k, v) in custom_headers {
-                                final_headers.insert(k, v);
-                            }
-                            let is_atmos = addon_stream.is_dolby_atmos();
-                            if quality_pref != "DOLBY_ATMOS" && is_atmos {
-                                return None;
-                            }
-                            if quality_pref == "DOLBY_ATMOS" && !is_atmos {
-                                return None;
-                            }
-                            let combined_quality_text = format!(
-                                "{} {} {} {} {} {}",
-                                addon_stream.quality.as_deref().unwrap_or_default(),
-                                addon_stream.stream_quality.as_deref().unwrap_or_default(),
-                                addon_stream.audio_quality.as_deref().unwrap_or_default(),
-                                addon_stream.format.as_deref().unwrap_or_default(),
-                                addon_stream.codec.as_deref().unwrap_or_default(),
-                                addon_stream.audio_mode.as_deref().unwrap_or_default(),
-                            );
-                            let codec = addon_stream
-                                .codec
-                                .as_deref()
-                                .or(addon_stream.file_codec.as_deref())
-                                .or(addon_stream.format.as_deref());
-                            let sample_rate =
-                                parse_sample_rate(addon_stream.sample_rate, &combined_quality_text);
-                            let bit_depth =
-                                parse_bit_depth(addon_stream.bit_depth, &combined_quality_text);
-                            let bitrate =
-                                parse_bitrate_kbps(addon_stream.bitrate, &combined_quality_text);
-                            let quality_label = format_quality_label(
-                                codec,
-                                sample_rate,
-                                bit_depth,
-                                bitrate,
-                                is_atmos,
-                                &combined_quality_text,
-                            );
-                            let quality_tier_rank = if is_atmos && quality_pref == "DOLBY_ATMOS" {
-                                4
-                            } else if quality_label.contains("HI-RES") {
-                                3
-                            } else if quality_label.contains("LOSSLESS") {
-                                2
-                            } else if quality_label.contains("320")
-                                || quality_label.contains("256")
-                                || quality_label.contains("HIGH")
+    // Direct stream endpoint for video plugins only when search returned nothing at all.
+    if !any_search_returned_tracks {
+        if let Some(vid) = video_id {
+            if !vid.is_empty() {
+                let ep = format!("{}/stream/{}?{}", base_url, urlencoding::encode(vid), base_qs);
+                if let Some(res) = send_with_backoff(client, &ep, ADDON_TIMEOUT_MS).await {
+                    if res.status().is_success() {
+                        if let Ok(val) = res.json::<serde_json::Value>().await {
+                            if let Some((stream_url, addon_stream, custom_headers)) =
+                                parse_stream_response(val, Some(query_title))
                             {
-                                1
-                            } else {
-                                0
-                            };
-                            eprintln!(
-                                "[addon] [{}] Direct stream resolved for video_id=\"{}\": {}",
-                                addon.name, vid, quality_label
-                            );
-                            return Some((
-                                quality_tier_rank,
-                                100,
-                                PlaybackData {
-                                    video_id: vid.to_string(),
-                                    stream_url,
-                                    itag: 0,
-                                    headers: final_headers,
-                                    expires_in_seconds: 7200,
-                                    loudness_db: None,
-                                    playback_ping: None,
-                                    title: Some(query_title.to_string()),
-                                    artists: Some(artist.to_string()),
-                                    duration: duration_secs.map(|d| {
-                                        let sec = d.round() as u64;
-                                        format!("{}:{:02}", sec / 60, sec % 60)
-                                    }),
-                                    thumbnail: None,
-                                    is_video: Some(false),
-                                    stream_client: format!("addon:{}", addon.name),
-                                    audio_quality: Some(quality_label),
-                                },
-                            ));
+                                let mut final_headers = HashMap::new();
+                                final_headers
+                                    .insert("User-Agent".to_string(), ADDON_UA.to_string());
+                                for (k, v) in custom_headers {
+                                    final_headers.insert(k, v);
+                                }
+                                let is_atmos = addon_stream.is_dolby_atmos();
+                                if quality_pref != "DOLBY_ATMOS" && is_atmos {
+                                    return None;
+                                }
+                                let combined_quality_text = format!(
+                                    "{} {} {} {} {} {}",
+                                    addon_stream.quality.as_deref().unwrap_or_default(),
+                                    addon_stream.stream_quality.as_deref().unwrap_or_default(),
+                                    addon_stream.audio_quality.as_deref().unwrap_or_default(),
+                                    addon_stream.format.as_deref().unwrap_or_default(),
+                                    addon_stream.codec.as_deref().unwrap_or_default(),
+                                    addon_stream.audio_mode.as_deref().unwrap_or_default(),
+                                );
+                                let codec = addon_stream
+                                    .codec
+                                    .as_deref()
+                                    .or(addon_stream.file_codec.as_deref())
+                                    .or(addon_stream.format.as_deref());
+                                let sample_rate = parse_sample_rate(
+                                    addon_stream.sample_rate,
+                                    &combined_quality_text,
+                                );
+                                let bit_depth =
+                                    parse_bit_depth(addon_stream.bit_depth, &combined_quality_text);
+                                let bitrate = parse_bitrate_kbps(
+                                    addon_stream.bitrate,
+                                    &combined_quality_text,
+                                );
+                                let quality_label = format_quality_label(
+                                    codec,
+                                    sample_rate,
+                                    bit_depth,
+                                    bitrate,
+                                    is_atmos,
+                                    &combined_quality_text,
+                                );
+                                let quality_tier_rank = if is_atmos && quality_pref == "DOLBY_ATMOS"
+                                {
+                                    4
+                                } else if quality_label.contains("HI-RES") {
+                                    3
+                                } else if quality_label.contains("LOSSLESS") {
+                                    2
+                                } else if quality_label.contains("320")
+                                    || quality_label.contains("256")
+                                    || quality_label.contains("HIGH")
+                                {
+                                    1
+                                } else {
+                                    0
+                                };
+                                eprintln!(
+                                    "[addon] [{}] Direct stream resolved for video_id=\"{}\": {}",
+                                    addon.name, vid, quality_label
+                                );
+                                return Some((
+                                    false,
+                                    quality_tier_rank,
+                                    100,
+                                    PlaybackData {
+                                        video_id: vid.to_string(),
+                                        stream_url,
+                                        itag: 0,
+                                        headers: final_headers,
+                                        expires_in_seconds: 7200,
+                                        loudness_db: None,
+                                        playback_ping: None,
+                                        title: Some(query_title.to_string()),
+                                        artists: Some(artist.to_string()),
+                                        duration: duration_secs.map(|d| {
+                                            let sec = d.round() as u64;
+                                            format!("{}:{:02}", sec / 60, sec % 60)
+                                        }),
+                                        thumbnail: None,
+                                        is_video: Some(false),
+                                        stream_client: format!("addon:{}", addon.name),
+                                        audio_quality: Some(quality_label),
+                                    },
+                                ));
+                            }
                         }
                     }
                 }
@@ -1818,10 +2138,11 @@ pub async fn resolve_from_addons(
         return None;
     }
 
-    // BitChord StreamChoice cache check: prevent flipping streams / redundant fetches
+    // BitChord StreamChoice cache check: keyed by video_id + quality tier.
     if let Some(vid) = video_id {
         if !vid.is_empty() {
-            if let Some(cached) = get_cached_addon_stream(&format!("vid:{}", vid)) {
+            if let Some(cached) = get_cached_addon_stream(&format!("vid:{}:{}", vid, quality_pref))
+            {
                 eprintln!(
                     "[addon] ── StreamChoice cache hit for video_id=\"{}\" [{}] ──",
                     vid, quality_pref
@@ -1883,17 +2204,13 @@ pub async fn resolve_from_addons(
         .collect();
 
     let results = futures_util::future::join_all(futures).await;
-    let mut best: Option<(i32, i32, PlaybackData)> = None;
+    let mut best: Option<(bool, i32, i32, PlaybackData)> = None;
 
     for candidate in results.into_iter().flatten() {
         let is_better = match &best {
             None => true,
-            Some((held_rank, held_score, _)) => {
-                if candidate.0 != *held_rank {
-                    candidate.0 > *held_rank
-                } else {
-                    candidate.1 > *held_score
-                }
+            Some((held_same_len, held_rank, held_score, _)) => {
+                (candidate.0, candidate.1, candidate.2) > (*held_same_len, *held_rank, *held_score)
             }
         };
         if is_better {
@@ -1902,7 +2219,7 @@ pub async fn resolve_from_addons(
     }
 
     let total_elapsed = start_total.elapsed().as_millis();
-    if let Some((_, _, ref data)) = best {
+    if let Some((_, _, _, ref data)) = best {
         eprintln!(
             "[addon] ── OK: Selected \"{}\" from {} in {}ms ──",
             data.audio_quality.as_deref().unwrap_or("Lossless"),
@@ -1910,7 +2227,7 @@ pub async fn resolve_from_addons(
             total_elapsed
         );
         eprintln!("[addon] ════════════════════════════════════════════════════════════════");
-        cache_addon_stream(cache_key, video_id, data.clone());
+        cache_addon_stream(cache_key, video_id, quality_pref, data.clone());
     } else {
         eprintln!(
             "[addon] ── No addon matched for \"{}\" in {}ms. Snapping to YouTube Music. ──",
@@ -1919,7 +2236,7 @@ pub async fn resolve_from_addons(
         eprintln!("[addon] ════════════════════════════════════════════════════════════════");
     }
 
-    best.map(|(_, _, data)| data)
+    best.map(|(_, _, _, data)| data)
 }
 
 /// Waterfall HQ resolver: uses BitChord-style single-pass tier ranking
@@ -1939,4 +2256,119 @@ pub async fn resolve_from_addons_waterfall(
     }
 
     resolve_from_addons(db, title, artist, album, duration_secs, target_tier, video_id).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shares_artist_rejects_incidental_shared_words() {
+        assert!(!shares_artist("The Weeknd", "The Beatles"));
+        assert!(!shares_artist("Lil Wayne", "Lil Nas X"));
+        assert!(shares_artist("A. R. Rahman", "AR Rahman"));
+        assert!(shares_artist("Atif Aslam", "Atif Aslam, Tulsi Kumar"));
+    }
+
+    #[test]
+    fn rejects_instrumental_album_edition_and_cjk_cover_markers() {
+        assert!(evaluate_track_match(
+            "Am I Dreaming",
+            "Metro Boomin",
+            Some(256.0),
+            None,
+            "Am I Dreaming",
+            "Metro Boomin",
+            Some(256.0),
+            Some("METROVERSE (INSTRUMENTAL EDITION)"),
+            false,
+        )
+        .is_err());
+
+        assert!(evaluate_track_match(
+            "Idol",
+            "YOASOBI",
+            Some(213.0),
+            None,
+            "Idol (カバー)",
+            "YOASOBI",
+            Some(213.0),
+            None,
+            false,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn normalizes_json_manifest_urls_preserving_token_paths() {
+        assert_eq!(
+            normalize_base_url("https://addon.example/tok123/manifest.json"),
+            "https://addon.example/tok123"
+        );
+        assert_eq!(
+            normalize_base_url("https://addon.example/tok123/addon.json/"),
+            "https://addon.example/tok123"
+        );
+    }
+
+    #[test]
+    fn settings_for_manifest_maps_defaults_and_quality_options() {
+        let manifest = AddonManifest {
+            id: "test".to_string(),
+            name: "Test".to_string(),
+            version: "1.0.0".to_string(),
+            resources: vec!["search".to_string(), "stream".to_string()],
+            types: None,
+            description: None,
+            settings: vec![
+                AddonSetting {
+                    key: "region".to_string(),
+                    default: Some(serde_json::json!("US")),
+                    options: vec![],
+                },
+                AddonSetting {
+                    key: "quality".to_string(),
+                    default: Some(serde_json::json!("high")),
+                    options: vec![
+                        AddonSettingOption {
+                            value: Some(serde_json::json!("hi_res_lossless")),
+                            label: Some(serde_json::json!("Hi-Res")),
+                        },
+                        AddonSettingOption {
+                            value: Some(serde_json::json!("high_320")),
+                            label: Some(serde_json::json!("High")),
+                        },
+                    ],
+                },
+            ],
+            allow_downloads: None,
+            check_valid_lossless: None,
+        };
+
+        let lossless = settings_for_manifest(Some(&manifest), "LOSSLESS", true);
+        assert!(lossless.contains(&("region".to_string(), "US".to_string())));
+        assert!(lossless.contains(&("quality".to_string(), "hi_res_lossless".to_string())));
+        assert!(lossless.contains(&("atmos".to_string(), "auto".to_string())));
+
+        let high = settings_for_manifest(Some(&manifest), "HIGH", false);
+        assert!(high.contains(&("quality".to_string(), "high_320".to_string())));
+        assert!(!high.iter().any(|(k, _)| k == "atmos"));
+    }
+
+    #[test]
+    fn refuses_encrypted_and_rejected_remix_streams() {
+        let encrypted = serde_json::json!({
+            "url": "https://cdn.example/track.flac",
+            "encrypted": "widevine"
+        });
+        assert!(parse_stream_response(encrypted, Some("Blinding Lights")).is_none());
+
+        let remix_only = serde_json::json!({
+            "streams": [{
+                "url": "https://cdn.example/remix.mp3",
+                "title": "Blinding Lights (Slowed Remix)"
+            }]
+        });
+        assert!(parse_stream_response(remix_only, Some("Blinding Lights")).is_none());
+    }
 }

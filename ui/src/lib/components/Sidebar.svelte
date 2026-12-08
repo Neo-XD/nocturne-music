@@ -49,6 +49,7 @@
 		movePlaylistToFolder,
 		toggleSidebar,
 		setSidebarWidth,
+		switchMusicSource,
 		toast
 	} from '$lib/player.svelte';
 	import { mergeSaved, orderLibrary, type PlaylistFolder } from '$lib/personal';
@@ -275,6 +276,39 @@
 					{/if}
 				</a>
 			{/if}
+		{/if}
+		{#if !collapsed && (auth.account?.signedIn || ui.musicSource !== 'spotify')}
+			<div class="mt-2 grid grid-cols-2 gap-1 rounded-lg border border-border/60 bg-muted/40 p-0.5">
+				<button
+					type="button"
+					onclick={() => switchMusicSource('ytm').catch((e) => toast.error(String(e)))}
+					class="cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition {ui.musicSource !== 'spotify'
+						? 'bg-background text-foreground shadow-xs'
+						: 'text-muted-foreground hover:text-foreground'}"
+				>
+					YTM
+				</button>
+				<button
+					type="button"
+					onclick={async () => {
+						try {
+							await switchMusicSource('spotify');
+							const authSt = await api.spotifyAuthStatus().catch(() => null);
+							if (authSt && !authSt.loggedIn) {
+								toast.info('Connect your Spotify account in Settings → Spotify');
+								ui.settingsOpen = true;
+							}
+						} catch (e) {
+							toast.error(String(e));
+						}
+					}}
+					class="cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition {ui.musicSource === 'spotify'
+						? 'bg-[#1DB954]/20 text-[#1DB954] shadow-xs'
+						: 'text-muted-foreground hover:text-foreground'}"
+				>
+					Spotify
+				</button>
+			</div>
 		{/if}
 	</div>
 

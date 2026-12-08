@@ -1276,6 +1276,8 @@ export interface SpotifyHybridStatus {
 	expiredBinary: boolean;
 	soloistDaysLeft: number | null;
 	soloistKeyConfigured: boolean;
+	soloistPaired: boolean;
+	librespotPaired: boolean;
 	lastError: string | null;
 	volume: number;
 	shuffle: boolean;
@@ -1303,6 +1305,9 @@ export const spotifyHybridStop = () =>
 export const spotifyHybridPairSoloist = () =>
 	invoke<string>('spotify_hybrid_pair_soloist');
 
+export const spotifyHybridLoginLibrespot = () =>
+	invoke<SpotifyHybridStatus>('spotify_hybrid_login_librespot');
+
 export const spotifyHybridDownloadSoloist = () =>
 	invoke<SpotifyHybridStatus>('spotify_hybrid_download_soloist');
 
@@ -1313,6 +1318,53 @@ export const onSpotifyHybridState = (
 	cb: (status: SpotifyHybridStatus) => void
 ): Promise<UnlistenFn> =>
 	listen<SpotifyHybridStatus>('spotify-hybrid-state', (e) => cb(e.payload));
+
+export type MusicSource = 'ytm' | 'spotify';
+
+export interface SpotifyAuthStatus {
+	loggedIn: boolean;
+	clientIdConfigured: boolean;
+	spDcConfigured: boolean;
+	displayName: string | null;
+	avatarUrl: string | null;
+	userId: string | null;
+}
+
+export interface SpotifyConnectDevice {
+	id: string;
+	name: string;
+	deviceType: string;
+	isActive: boolean;
+	volumePercent: number | null;
+}
+
+export const getMusicSource = () => invoke<MusicSource>('get_music_source');
+
+export const setMusicSource = (source: MusicSource) =>
+	invoke<MusicSource>('set_music_source', { source });
+
+export const onMusicSourceChanged = (
+	cb: (payload: { source: MusicSource }) => void
+): Promise<UnlistenFn> =>
+	listen<{ source: MusicSource }>('music-source-changed', (e) => cb(e.payload));
+
+export const spotifyAuthStatus = () => invoke<SpotifyAuthStatus>('spotify_auth_status');
+
+export const spotifySaveCredentials = (clientId: string, spDc?: string) =>
+	invoke<SpotifyAuthStatus>('spotify_save_credentials', { clientId, spDc: spDc ?? null });
+
+export const spotifyPkceLogin = () => invoke<SpotifyAuthStatus>('spotify_pkce_login');
+
+export const spotifyLogout = () => invoke<SpotifyAuthStatus>('spotify_logout');
+
+export const spotifyConnectDevices = () =>
+	invoke<SpotifyConnectDevice[]>('spotify_connect_devices');
+
+export const spotifyTransferPlayback = (deviceId: string, play = true) =>
+	invoke<void>('spotify_transfer_playback', { deviceId, play });
+
+export const spotifySyncRemotePlayback = () =>
+	invoke<string | null>('spotify_sync_remote_playback');
 
 export interface AppLogsPayload {
 	path: string;

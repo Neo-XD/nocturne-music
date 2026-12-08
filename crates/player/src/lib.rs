@@ -29,6 +29,16 @@ pub struct AudioDevice {
     pub description: String,
 }
 
+/// Live decoded audio stream parameters reported by libmpv.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioStreamInfo {
+    pub codec: String,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u32>,
+    pub bitrate_kbps: Option<u32>,
+    pub channels: Option<u32>,
+}
+
 /// Events pumped from mpv's event thread. context/14 §player surface.
 #[derive(Debug, Clone)]
 pub enum PlayerEvent {
@@ -50,6 +60,8 @@ pub enum PlayerEvent {
     Error(String),
     /// Dual-deck crossfade volume ramp completed — hand off active deck and UI to next track.
     CrossfadeCompleted,
+    /// Active deck opened or reconfigured an audio stream; carries true decoded codec/rate/bitrate.
+    AudioStreamInfo(AudioStreamInfo),
 }
 
 /// mpv end-file reasons (from `mpv_end_file_reason`).
@@ -104,6 +116,7 @@ enum InternalDeckEvent {
     Playing { deck_id: u8, playing: bool },
     TrackEnded { deck_id: u8 },
     TrackFailed { deck_id: u8, error: String },
+    StreamLoaded { deck_id: u8 },
 }
 
 /// Represents one playback deck (an independent libmpv instance).
@@ -180,6 +193,49 @@ impl Deck {
 
     fn is_idle(&self) -> bool {
         self.mpv.get_property::<bool>("idle-active").unwrap_or(true)
+    }
+
+    fn read_audio_stream_info(&self) -> Option<AudioStreamInfo> {
+        let codec = self.mpv.get_property::<String>("audio-codec-name").ok()?;
+        let codec = codec.trim().to_string();
+        if codec.is_empty() {
+            return None;
+        }
+        let sample_rate = self
+            .mpv
+            .get_property::<i64>("audio-params/samplerate")
+            .ok()
+            .filter(|&v| v > 0)
+            .map(|v| v as u32);
+        let fmt = self.mpv.get_property::<String>("audio-params/format").ok().unwrap_or_default();
+        let codec_lower = codec.to_ascii_lowercase();
+        let bit_depth = if codec_lower.contains("s32")
+            || codec_lower.contains("f32")
+            || codec_lower.contains("s24")
+            || fmt.contains("24")
+            || fmt.contains("32")
+            || fmt.contains("float")
+            || fmt.contains("double")
+        {
+            Some(24)
+        } else if codec_lower.contains("s16") || fmt.contains("16") {
+            Some(16)
+        } else {
+            None
+        };
+        let bitrate_kbps = self
+            .mpv
+            .get_property::<f64>("audio-bitrate")
+            .ok()
+            .filter(|&b| b.is_finite() && b > 0.0)
+            .map(|b| (b / 1000.0).round() as u32);
+        let channels = self
+            .mpv
+            .get_property::<i64>("audio-params/channel-count")
+            .ok()
+            .filter(|&v| v > 0)
+            .map(|v| v as u32);
+        Some(AudioStreamInfo { codec, sample_rate, bit_depth, bitrate_kbps, channels })
     }
 }
 
@@ -590,6 +646,10 @@ impl Player {
         self.active_deck().is_idle() && self.fading_deck.load(Ordering::SeqCst) < 0
     }
 
+    pub fn active_audio_stream_info(&self) -> Option<AudioStreamInfo> {
+        self.active_deck().read_audio_stream_info()
+    }
+
     pub fn play(&self) -> Result<(), Error> {
         self.active_deck().mpv.set_property("pause", false)?;
         if let Some(fading) = self.fading_deck() {
@@ -647,6 +707,17 @@ impl Player {
         let active = self.active_deck();
         active.af.lock().unwrap().gain_db = gain_db;
         active.apply_af()
+    }
+
+    /// Apply a per-track loudness gain (dB) to the primed standby deck, if any.
+    pub fn set_standby_gain(&self, gain_db: Option<f64>) -> Result<(), Error> {
+        let primed = self.primed_deck.load(Ordering::SeqCst);
+        if primed < 0 {
+            return Ok(());
+        }
+        let standby = self.deck(primed as u8);
+        standby.af.lock().unwrap().gain_db = gain_db;
+        standby.apply_af()
     }
 
     /// Tempo, 0.25–2.0 across both decks.
@@ -928,6 +999,9 @@ fn deck_event_loop(
                         idle = i;
                         None
                     }
+                    Event::FileLoaded | Event::AudioReconfig => {
+                        Some(InternalDeckEvent::StreamLoaded { deck_id })
+                    }
                     Event::EndFile(reason) => match reason as i32 {
                         EOF => Some(InternalDeckEvent::TrackEnded { deck_id }),
                         END_ERROR => Some(InternalDeckEvent::TrackFailed {
@@ -1023,6 +1097,16 @@ fn arbitrate_events(
                 } else if deck_id as i8 == primed {
                     tracing::warn!(deck_id, %error, "primed deck failed to load track");
                     primed_deck.store(-1, Ordering::SeqCst);
+                }
+            }
+            InternalDeckEvent::StreamLoaded { deck_id } => {
+                if deck_id == active {
+                    let deck = if deck_id == 0 { &deck_a } else { &deck_b };
+                    if let Some(info) = deck.read_audio_stream_info() {
+                        if external_tx.send(PlayerEvent::AudioStreamInfo(info)).is_err() {
+                            break;
+                        }
+                    }
                 }
             }
         }

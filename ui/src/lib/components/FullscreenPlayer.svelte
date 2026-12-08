@@ -727,8 +727,7 @@
 							/>
 						</span>
 						{#if playback.now?.audioQuality}
-							<span class="shrink-0 text-white/50">•</span>
-							<span class="shrink-0 text-white/75">{playback.now.audioQuality}</span>
+							<AudioQualityBadge quality={playback.now?.audioQuality} size="sm" class="shrink-0" />
 						{/if}
 					</div>
 				</div>

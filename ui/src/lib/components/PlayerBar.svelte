@@ -21,7 +21,8 @@
 		ArrowUp01Icon,
 		ArrowDown01Icon,
 		ThumbsUpIcon,
-		ThumbsDownIcon
+		ThumbsDownIcon,
+		AudioWave02Icon
 	} from '@hugeicons/core-free-icons';
 	import SpeakerIcon from './SpeakerIcon.svelte';
 	import { fade } from 'svelte/transition';
@@ -32,6 +33,7 @@
 		np,
 		prefs,
 		playback,
+		isSpotifyMode,
 		commitVolume,
 		cycleRepeat,
 		dragVolume,
@@ -50,6 +52,7 @@
 	import ArtistLine from './ArtistLine.svelte';
 	import Marquee from './Marquee.svelte';
 	import TrackMenu from './TrackMenu.svelte';
+	import TempoPitchDialog from './TempoPitchDialog.svelte';
 	import WaveformSeekbar from './WaveformSeekbar.svelte';
 	import AudioQualityBadge from './AudioQualityBadge.svelte';
 	import logo from '$lib/assets/icon.png';
@@ -75,6 +78,14 @@
 	// Pop the heart once when the user favourites (not when un-favouriting). Reset on animation end
 	// so the next like can replay it.
 	let justLiked = $state(false);
+	let fxOpen = $state(false);
+
+	const fxActive = $derived(
+		Math.abs(playback.speed - 1) > 0.01 ||
+			playback.semitones !== 0 ||
+			playback.reverb > 0.005 ||
+			playback.vocalReduction > 0.005
+	);
 
 	function toggleLike() {
 		if (playback.rating !== 'like') justLiked = true;
@@ -304,8 +315,26 @@
 				</div>
 			{/if}
 
-			<!-- Right: Lyrics, Queue, Volume -->
+			<!-- Right: FX, Lyrics, Queue, Volume -->
 			<div class="flex items-center gap-1 shrink-0">
+				{#if !isSpotifyMode()}
+					<Button
+						variant={fxOpen ? 'secondary' : 'ghost'}
+						size="icon-sm"
+						onclick={() => (fxOpen = true)}
+						aria-label="Audio effects"
+						title="Audio effects & presets"
+						class="relative h-9 w-9"
+					>
+						<HugeiconsIcon
+							icon={AudioWave02Icon}
+							class="h-4.5 w-4.5 {fxActive ? 'text-primary' : ''}"
+						/>
+						{#if fxActive}
+							<span class="absolute bottom-1 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
+						{/if}
+					</Button>
+				{/if}
 				{#if prefs.visibleIcons.playerbar.lyrics}
 					<Button
 						variant={lyricsOpen ? 'secondary' : 'ghost'}
@@ -656,6 +685,24 @@
 					<HugeiconsIcon icon={MinimizeScreenIcon} class="h-5 w-5" />
 				</Button>
 			{/if}
+			{#if !isSpotifyMode()}
+				<Button
+					variant={fxOpen ? 'secondary' : 'ghost'}
+					size="icon-sm"
+					onclick={() => (fxOpen = true)}
+					aria-label="Audio effects"
+					title="Audio effects & presets"
+					class="relative"
+				>
+					<HugeiconsIcon
+						icon={AudioWave02Icon}
+						class="h-5 w-5 {fxActive ? 'text-primary' : ''}"
+					/>
+					{#if fxActive}
+						<span class="absolute bottom-0.5 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
+					{/if}
+				</Button>
+			{/if}
 			{#if prefs.visibleIcons.playerbar.lyrics}
 				<Button
 					variant={lyricsOpen ? 'secondary' : 'ghost'}
@@ -713,3 +760,5 @@
 	</div>
 	{/if}
 </footer>
+
+<TempoPitchDialog bind:open={fxOpen} />

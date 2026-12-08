@@ -293,6 +293,51 @@ fn auth_selection_pending(db: &Db) -> bool {
     db.get_setting("account_selection_pending").as_deref() == Some("true")
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MusicSource {
+    Ytm,
+    Spotify,
+}
+
+impl MusicSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ytm => "ytm",
+            Self::Spotify => "spotify",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        if s.eq_ignore_ascii_case("spotify") {
+            Self::Spotify
+        } else {
+            Self::Ytm
+        }
+    }
+
+    fn queue_json_key(self) -> &'static str {
+        match self {
+            Self::Ytm => "queue_json",
+            Self::Spotify => "queue_json_spotify",
+        }
+    }
+
+    fn queue_index_key(self) -> &'static str {
+        match self {
+            Self::Ytm => "queue_index",
+            Self::Spotify => "queue_index_spotify",
+        }
+    }
+
+    fn queue_position_key(self) -> &'static str {
+        match self {
+            Self::Ytm => "queue_position",
+            Self::Spotify => "queue_position_spotify",
+        }
+    }
+}
+
 /// Startup compatibility: prefer the canonical model, then fall back to the pre-switcher setting.
 pub(crate) fn persisted_data_sync_id(db: &Db) -> Option<String> {
     selected_identity_from_db(db)
@@ -355,9 +400,9 @@ struct QueueState {
     lookahead_client: Option<String>,
     current_audio_quality: Option<String>,
     lookahead_audio_quality: Option<String>,
-    /// Loudness gain (dB) for the primed lookahead. mpv's `af` is global, so this can't ride along
-    /// with the appended entry — it's applied when the gapless advance is observed.
-    lookahead_gain: Option<Option<f64>>,
+    /// Raw loudnessDb for the current and primed tracks so live toggle recomputes gain.
+    current_loudness_db: Option<f64>,
+    lookahead_loudness_db: Option<Option<f64>>,
     /// Watch-history ping for the current track + the primed lookahead's (promoted on a gapless
     /// advance, mirroring current/lookahead_client). context/01 §registerPlayback.
     playback_ping: Option<PlaybackPing>,
@@ -486,6 +531,7 @@ impl AppState {
             Some("LOW") => AudioQuality::Low,
             Some("AUTO") => AudioQuality::Auto,
             Some("VERY_HIGH")
+            | Some("MAX")
             | Some("LOSSLESS")
             | Some("HI_RES_LOSSLESS")
             | Some("DOLBY_ATMOS") => AudioQuality::VeryHigh,
@@ -1163,52 +1209,25 @@ impl AppState {
             return Err(ResolveError::OfflineMode(video_id.to_owned()));
         }
 
-        // Community Streaming Addons: resolve lossless streams first if quality is above High
+        // Community Streaming Addons: synchronous direct path only when Direct Addon Streaming is enabled.
         let q_str = self.db.get_setting("quality").unwrap_or_else(|| "HIGH".to_string());
         let dolby_atmos_pref =
             self.db.get_setting("dolby_atmos").map(|v| v == "true").unwrap_or(false);
+        let direct_addon_streaming = self.direct_addon_streaming_enabled();
+        let target_tier = target_addon_tier(&q_str, dolby_atmos_pref);
 
-        // Waterfall resolution hierarchy:
-        // - "if hi res then dont think about dolby at all"
-        // - "wen atmos is on prefer the atmos version over lossless"
-        // - "the waterfall tree shud be atmos, hires, lossless, high"
-        let target_tier = if q_str == "HI_RES_LOSSLESS" {
-            "HI_RES_LOSSLESS".to_string()
-        } else if q_str == "DOLBY_ATMOS" || dolby_atmos_pref {
-            "DOLBY_ATMOS".to_string()
-        } else {
-            q_str.clone()
-        };
-
-        let quality_is_above_high = matches!(
-            target_tier.as_str(),
-            "LOSSLESS" | "HI_RES_LOSSLESS" | "DOLBY_ATMOS" | "VERY_HIGH"
-        );
-        let has_active_addons = crate::addons::is_addons_enabled(&self.db)
-            && crate::addons::get_addons(&self.db).iter().any(|a| a.enabled);
-
-        if (quality_is_above_high || has_active_addons)
+        let addon_fallback_active = self.queue.lock().await.retried.as_deref() == Some(video_id);
+        if direct_addon_streaming
+            && !addon_fallback_active
+            && target_tier.is_some()
             && !is_upload
             && crate::addons::is_addons_enabled(&self.db)
         {
+            let tier = target_tier.unwrap();
             let track_meta = {
                 let q = self.queue.lock().await;
                 q.items.iter().find(|i| i.video_id == video_id).map(|i| {
-                    let dur_secs = i.duration.as_deref().and_then(|d| {
-                        let parts: Vec<&str> = d.split(':').collect();
-                        if parts.len() == 2 {
-                            let m: f64 = parts[0].parse().ok()?;
-                            let s: f64 = parts[1].parse().ok()?;
-                            Some(m * 60.0 + s)
-                        } else if parts.len() == 3 {
-                            let h: f64 = parts[0].parse().ok()?;
-                            let m: f64 = parts[1].parse().ok()?;
-                            let s: f64 = parts[2].parse().ok()?;
-                            Some(h * 3600.0 + m * 60.0 + s)
-                        } else {
-                            d.parse().ok()
-                        }
-                    });
+                    let dur_secs = parse_duration_secs(i.duration.as_deref());
                     (i.title.clone(), i.artists.clone(), i.album.clone(), dur_secs)
                 })
             };
@@ -1225,7 +1244,7 @@ impl AppState {
                     &a,
                     al.as_deref(),
                     d,
-                    &target_tier,
+                    tier,
                     Some(video_id),
                 )
                 .await
@@ -2001,8 +2020,9 @@ impl AppState {
             let mut q = self.queue.lock().await;
             // `af` is global in mpv and the appended entry couldn't carry its own, so the new track
             // is playing at the *previous* one's gain until this lands.
-            if let Some(gain) = q.lookahead_gain.take() {
-                if let Err(e) = self.player.set_gain(gain) {
+            if let Some(next_loudness) = q.lookahead_loudness_db.take() {
+                q.current_loudness_db = next_loudness;
+                if let Err(e) = self.player.set_gain(self.effective_loudness_gain(next_loudness)) {
                     tracing::warn!(error = %e, "applying lookahead loudness gain failed");
                 }
             }
@@ -2018,10 +2038,14 @@ impl AppState {
             q.duration = 0.0;
         }
         if let Some(item) = self.current_item().await {
-            let quality = self.queue.lock().await.current_audio_quality.clone();
+            let (quality, client) = {
+                let q = self.queue.lock().await;
+                (q.current_audio_quality.clone(), q.current_client.clone())
+            };
             self.emit_now_playing(&item, "gapless", quality.as_deref());
             // Same as `start_current`: an autoplay-appended track carries no rating of its own.
             self.refresh_rating(&item.video_id, gen);
+            self.spawn_background_hq_upgrade(gen, item, client.as_deref().unwrap_or("gapless"));
         }
         self.emit_queue().await;
         self.persist_queue().await; // index advanced without an explicit load → persist it
@@ -2070,9 +2094,9 @@ impl AppState {
                 tracing::warn!(video_id = %vid, "WEB_REMIX stream failed on GET — marking + evicting");
                 self.orchestrator.mark_web_remix_failed(&vid).await;
             }
-            // Retry once for WEB_REMIX-served and cache-served URLs. A failure from a fallback
-            // client, or a second failure of the same id, advances as before.
-            if (c == MAIN_CLIENT || c == "cache") && !already_retried {
+            // Retry once for WEB_REMIX-served, cache-served, and addon-served URLs so a broken
+            // lossless/Hi-Res addon stream always falls back to the YTM stream instead of skipping.
+            if (c == MAIN_CLIENT || c == "cache" || c.starts_with("addon:")) && !already_retried {
                 {
                     let mut q = self.queue.lock().await;
                     q.retried = Some(vid.clone());
@@ -2181,9 +2205,11 @@ impl AppState {
             return false; // user moved on
         }
         let stream_url = mpv_stream_url(&data);
-        if let Err(e) =
-            self.player.load(&stream_url, &data.headers, loudness_gain(data.loudness_db))
-        {
+        if let Err(e) = self.player.load(
+            &stream_url,
+            &data.headers,
+            self.effective_loudness_gain(data.loudness_db),
+        ) {
             self.emit_error(&item.video_id, &e.to_string());
             return false;
         }
@@ -2216,6 +2242,7 @@ impl AppState {
             let mut q = self.queue.lock().await;
             q.current_client = Some(data.stream_client.clone());
             q.current_audio_quality = data.audio_quality.clone();
+            q.current_loudness_db = data.loudness_db;
             // Fresh play → fresh history state (context/01 §registerPlayback).
             q.playback_ping = data.playback_ping.clone();
             q.cpn = innertube::generate_cpn();
@@ -2253,6 +2280,9 @@ impl AppState {
         // no-op for almost every track start. Detached — never on the caller's path.
         let me = self.clone();
         tauri::async_runtime::spawn(async move { me.extend_queue_radio(gen).await });
+
+        // Background Opus -> HQ upgrade when quality is above HIGH and Direct Addon Streaming is off.
+        self.spawn_background_hq_upgrade(gen, item.clone(), &data.stream_client);
 
         // Background cache audio for quick listening to already listened songs.
         // Wait 4 seconds so mpv has established its connection and buffered without bandwidth contention.
@@ -2356,9 +2386,11 @@ impl AppState {
         // Headers are global in mpv; the direct-URL clients need none beyond UA, which the
         // current track already set. Just append the URL.
         let stream_url = mpv_stream_url(&data);
-        if let Err(e) =
-            self.player.enqueue_track(&stream_url, &data.headers, loudness_gain(data.loudness_db))
-        {
+        if let Err(e) = self.player.enqueue_track(
+            &stream_url,
+            &data.headers,
+            self.effective_loudness_gain(data.loudness_db),
+        ) {
             tracing::warn!(error = %e, "enqueue lookahead failed");
             return;
         }
@@ -2366,7 +2398,7 @@ impl AppState {
         q.lookahead_loaded = Some(next_idx);
         q.lookahead_client = Some(data.stream_client.clone());
         q.lookahead_audio_quality = data.audio_quality.clone();
-        q.lookahead_gain = Some(loudness_gain(data.loudness_db));
+        q.lookahead_loudness_db = Some(data.loudness_db);
         q.lookahead_playback_ping = data.playback_ping.clone();
         // Same backfill as start_current: a gapless advance emits this item straight from the
         // queue, so the repair has to land before it becomes the current track.
@@ -2485,7 +2517,12 @@ impl AppState {
         let mut ext = "m4a";
         let q_lower = playback.audio_quality.as_deref().unwrap_or_default().to_lowercase();
         let u_lower = raw_url.to_lowercase();
-        if u_lower.contains(".flac") || q_lower.contains("flac") || q_lower.contains("lossless") {
+        if u_lower.contains(".flac")
+            || q_lower.contains("flac")
+            || q_lower.contains("lossless")
+            || q_lower.contains("hires")
+            || q_lower.contains("hi-res")
+        {
             ext = "flac";
         } else if u_lower.contains(".opus") || q_lower.contains("opus") || playback.itag == 251 {
             ext = "opus";
@@ -2631,9 +2668,11 @@ impl AppState {
         let stream_url = mpv_stream_url(&data);
         let quality_label = data.audio_quality.clone().unwrap_or_else(|| "Lossless".to_string());
 
-        if let Err(e) =
-            self.player.load(&stream_url, &data.headers, loudness_gain(data.loudness_db))
-        {
+        if let Err(e) = self.player.load(
+            &stream_url,
+            &data.headers,
+            self.effective_loudness_gain(data.loudness_db),
+        ) {
             return Err(format!("Player failed to load HQ stream: {}", e));
         }
         let _ = self.player.seek(current_pos);
@@ -2643,6 +2682,10 @@ impl AppState {
             let mut q = self.queue.lock().await;
             q.current_client = Some(data.stream_client.clone());
             q.current_audio_quality = Some(quality_label.clone());
+            q.current_loudness_db = data.loudness_db;
+            q.lookahead_loaded = None;
+            q.lookahead_loudness_db = None;
+            q.crossfade_target = None;
             let cur = q.current;
             if let Some(qi) = q.items.get_mut(cur) {
                 if qi.video_id == item.video_id {
@@ -2658,6 +2701,8 @@ impl AppState {
 
         self.emit_now_playing(&item, &data.stream_client, Some(&quality_label));
         self.emit_queue().await;
+        let gen = self.generation.load(Ordering::SeqCst);
+        self.prime_lookahead(gen).await;
         crate::trim_memory();
         Ok(quality_label)
     }
@@ -2677,6 +2722,9 @@ impl AppState {
         stream_client: &str,
         audio_quality: Option<&str>,
     ) -> serde_json::Value {
+        let normalized_quality = audio_quality
+            .map(crate::orchestrator::normalize_quality_badge)
+            .filter(|s| !s.is_empty());
         serde_json::json!({
             "videoId": item.video_id,
             "title": item.title,
@@ -2687,7 +2735,7 @@ impl AppState {
             "thumbnail": item.thumbnail,
             "duration": item.duration,
             "streamClient": stream_client,
-            "audioQuality": audio_quality,
+            "audioQuality": normalized_quality,
             "rating": item.rating,
             // YouTube's own `musicVideoType` says this track is a video upload, not the generated
             // audio track, which is what the player view's music-video mode gates on (plan 031).
@@ -3225,7 +3273,7 @@ impl AppState {
             };
             q.seek_to(next);
             q.lookahead_loaded = None;
-            let _ = q.lookahead_gain.take();
+            q.current_loudness_db = q.lookahead_loudness_db.take().flatten();
             q.current_client = q.lookahead_client.take();
             q.current_audio_quality = q.lookahead_audio_quality.take();
             q.playback_ping = q.lookahead_playback_ping.take();
@@ -3235,6 +3283,11 @@ impl AppState {
         };
 
         self.player.complete_crossfade_early();
+
+        let current_loudness = self.queue.lock().await.current_loudness_db;
+        if let Err(e) = self.player.set_gain(self.effective_loudness_gain(current_loudness)) {
+            tracing::warn!(error = %e, "applying post-crossfade loudness gain failed");
+        }
 
         let mut dur = self.player.active_deck().get_duration();
         if dur <= 0.0 {
@@ -3251,9 +3304,16 @@ impl AppState {
         self.latest_position.store(pos.to_bits(), Ordering::SeqCst);
 
         if let Some(item) = self.current_item().await {
-            let quality = self.queue.lock().await.current_audio_quality.clone();
+            let (quality, client) = {
+                let q = self.queue.lock().await;
+                (q.current_audio_quality.clone(), q.current_client.clone())
+            };
             self.emit_now_playing(&item, "crossfade", quality.as_deref());
             self.refresh_rating(&item.video_id, gen);
+            self.spawn_background_hq_upgrade(gen, item, client.as_deref().unwrap_or("crossfade"));
+        }
+        if let Some(info) = self.player.active_audio_stream_info() {
+            self.on_audio_stream_info(info).await;
         }
 
         if dur > 0.0 {
@@ -3304,6 +3364,440 @@ impl AppState {
     /// `history_enabled`).
     fn autoplay_enabled(&self) -> bool {
         self.db.get_setting("autoplay").map(|v| v != "false").unwrap_or(true)
+    }
+
+    pub fn music_source(&self) -> MusicSource {
+        self.db
+            .get_setting("music_source")
+            .as_deref()
+            .map(MusicSource::from_str)
+            .unwrap_or(MusicSource::Ytm)
+    }
+
+    /// Saves the outgoing source's queue/position, stops its engine, and restores the target source.
+    pub async fn switch_music_source(
+        self: &std::sync::Arc<Self>,
+        target: MusicSource,
+    ) -> Result<(), String> {
+        let current = self.music_source();
+        if current == target {
+            crate::spotify_hybrid::set_mode_active(target == MusicSource::Spotify);
+            return Ok(());
+        }
+
+        // Force-save outgoing queue and position before clearing in-memory state.
+        self.last_persisted_fingerprint.store(0, Ordering::Relaxed);
+        self.persist_queue().await;
+        let pos = self.current_position();
+        if pos > 0.0 {
+            self.db.set_setting(current.queue_position_key(), &pos.to_string());
+        }
+
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        let _ = self.player.stop();
+        {
+            let mut q = self.queue.lock().await;
+            *q = QueueState::default();
+        }
+        self.last_persisted_fingerprint.store(0, Ordering::Relaxed);
+
+        self.db.set_setting("music_source", target.as_str());
+        crate::spotify_hybrid::set_mode_active(target == MusicSource::Spotify);
+
+        if target == MusicSource::Spotify {
+            self.link.suspend();
+            if self.lt.in_room().await {
+                self.lt.leave().await;
+            }
+        } else {
+            self.link.resume();
+        }
+
+        self.restore_queue().await;
+        if self.queue.lock().await.items.is_empty() {
+            self.emit_queue().await;
+            let _ = self.app.emit("now-playing", serde_json::Value::Null);
+            let _ = self.app.emit("position", serde_json::json!({ "position": 0.0 }));
+            let _ = self.app.emit("duration", serde_json::json!({ "duration": 0.0 }));
+            let _ = self.app.emit("playback-state", "paused");
+        }
+        let _ =
+            self.app.emit("music-source-changed", serde_json::json!({ "source": target.as_str() }));
+        Ok(())
+    }
+
+    /// Updates queue, Discord RPC, MPRIS, and local history when a Spotify track starts playing.
+    pub async fn announce_spotify_track(
+        self: &std::sync::Arc<Self>,
+        item: SongItem,
+        quality: &str,
+    ) {
+        self.announce_spotify_queue(vec![item], 0, None, None, false, quality).await;
+    }
+
+    pub async fn announce_spotify_queue(
+        self: &std::sync::Arc<Self>,
+        mut items: Vec<SongItem>,
+        start: usize,
+        source_id: Option<String>,
+        source_name: Option<String>,
+        shuffle: bool,
+        quality: &str,
+    ) {
+        if items.is_empty() {
+            return;
+        }
+        let mut idx = start.min(items.len() - 1);
+        let shuffle_orig = if shuffle && items.len() > 1 {
+            let orig = items.clone();
+            let chosen = items.remove(idx);
+            use rand::seq::SliceRandom;
+            items.shuffle(&mut rand::thread_rng());
+            items.insert(0, chosen);
+            idx = 0;
+            Some(orig)
+        } else {
+            None
+        };
+        let item = items[idx].clone();
+        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = self.player.stop();
+        let dur_secs = parse_duration_secs(item.duration.as_deref()).unwrap_or(0.0);
+        {
+            let mut q = self.queue.lock().await;
+            q.items = items;
+            q.current = idx;
+            q.played_from = idx;
+            q.shuffle_orig = shuffle_orig;
+            q.source_id = source_id;
+            q.source_name = source_name;
+            q.duration = dur_secs;
+            q.current_client = Some("spotify".into());
+            q.current_audio_quality = Some(quality.to_string());
+            q.current_loudness_db = None;
+            q.lookahead_loaded = None;
+            q.lookahead_loudness_db = None;
+        }
+        self.latest_position.store(0.0f64.to_bits(), Ordering::SeqCst);
+        self.is_playing.store(true, Ordering::SeqCst);
+        self.emit_now_playing(&item, "spotify", Some(quality));
+        let _ = self.app.emit("position", serde_json::json!({ "position": 0.0 }));
+        if dur_secs > 0.0 {
+            let _ = self.app.emit("duration", serde_json::json!({ "duration": dur_secs }));
+        }
+        let _ = self.app.emit("playback-state", "playing");
+        self.media_set_playing(true);
+        self.emit_queue().await;
+        self.persist_queue().await;
+        self.spawn_spotify_position_ticker(gen, dur_secs);
+    }
+
+    pub async fn spotify_queue_uris_from(&self, index: usize) -> Option<(SongItem, Vec<String>)> {
+        let q = self.queue.lock().await;
+        let item = q.items.get(index)?.clone();
+        crate::spotify_catalog::spotify_track_uri(&item.video_id)?;
+        let uris: Vec<String> = q.items[index..]
+            .iter()
+            .filter_map(|i| crate::spotify_catalog::spotify_track_uri(&i.video_id))
+            .take(50)
+            .collect();
+        Some((item, uris))
+    }
+
+    pub async fn spotify_next_queue_index(&self) -> Option<usize> {
+        let q = self.queue.lock().await;
+        next_index(q.items.len(), q.current, q.repeat)
+    }
+
+    pub async fn spotify_prev_queue_index(&self) -> Option<usize> {
+        let q = self.queue.lock().await;
+        if q.items.is_empty() {
+            return None;
+        }
+        if q.current > 0 {
+            Some(q.current - 1)
+        } else if q.repeat == RepeatMode::All {
+            Some(q.items.len() - 1)
+        } else {
+            Some(0)
+        }
+    }
+
+    pub async fn select_spotify_queue_index(
+        self: &std::sync::Arc<Self>,
+        index: usize,
+        quality: &str,
+    ) {
+        let (item, dur_secs) = {
+            let mut q = self.queue.lock().await;
+            if index >= q.items.len() {
+                return;
+            }
+            q.seek_to(index);
+            q.current_client = Some("spotify".into());
+            q.current_audio_quality = Some(quality.to_string());
+            let item = q.items[index].clone();
+            let dur = parse_duration_secs(item.duration.as_deref()).unwrap_or(0.0);
+            q.duration = dur;
+            (item, dur)
+        };
+        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = self.player.stop();
+        self.latest_position.store(0.0f64.to_bits(), Ordering::SeqCst);
+        self.is_playing.store(true, Ordering::SeqCst);
+        self.emit_now_playing(&item, "spotify", Some(quality));
+        let _ = self.app.emit("position", serde_json::json!({ "position": 0.0 }));
+        if dur_secs > 0.0 {
+            let _ = self.app.emit("duration", serde_json::json!({ "duration": dur_secs }));
+        }
+        let _ = self.app.emit("playback-state", "playing");
+        self.media_set_playing(true);
+        self.emit_queue().await;
+        self.persist_queue().await;
+        self.spawn_spotify_position_ticker(gen, dur_secs);
+    }
+
+    pub fn set_spotify_playing_state(&self, playing: bool) {
+        self.is_playing.store(playing, Ordering::SeqCst);
+        let _ = self.app.emit("playback-state", if playing { "playing" } else { "paused" });
+        self.media_set_playing(playing);
+    }
+
+    /// Mirrors an already-active remote Spotify Connect session into Nocturne's player bar on boot.
+    pub async fn sync_spotify_remote_playback(
+        self: &std::sync::Arc<Self>,
+        remote: crate::spotify_catalog::SpotifyRemotePlayback,
+    ) {
+        if self.music_source() != MusicSource::Spotify {
+            return;
+        }
+        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let dur_secs = if remote.duration_ms > 0 {
+            remote.duration_ms as f64 / 1000.0
+        } else {
+            parse_duration_secs(remote.item.duration.as_deref()).unwrap_or(0.0)
+        };
+        let pos_secs = (remote.progress_ms as f64 / 1000.0).max(0.0);
+        let item = remote.item;
+        {
+            let mut q = self.queue.lock().await;
+            if let Some(existing_idx) = q.items.iter().position(|t| t.video_id == item.video_id) {
+                q.seek_to(existing_idx);
+            } else {
+                q.items.insert(0, item.clone());
+                q.current = 0;
+                q.played_from = 0;
+            }
+            q.duration = dur_secs;
+            q.current_client = Some("spotify".into());
+            q.current_audio_quality = Some("SPOTIFY".into());
+        }
+        self.latest_position.store(pos_secs.to_bits(), Ordering::SeqCst);
+        self.is_playing.store(remote.is_playing, Ordering::SeqCst);
+        self.emit_now_playing(&item, "spotify", Some("SPOTIFY"));
+        let _ = self.app.emit("position", serde_json::json!({ "position": pos_secs }));
+        if dur_secs > 0.0 {
+            let _ = self.app.emit("duration", serde_json::json!({ "duration": dur_secs }));
+        }
+        let _ =
+            self.app.emit("playback-state", if remote.is_playing { "playing" } else { "paused" });
+        self.media_set_playing(remote.is_playing);
+        self.emit_queue().await;
+        if remote.is_playing {
+            self.spawn_spotify_position_ticker(gen, dur_secs);
+        }
+        tracing::info!(
+            device = ?remote.device_name,
+            title = %item.title,
+            is_playing = remote.is_playing,
+            "synced active remote Spotify Connect playback"
+        );
+    }
+
+    pub fn set_spotify_position(&self, pos_secs: f64) {
+        let clamped = pos_secs.max(0.0);
+        self.latest_position.store(clamped.to_bits(), Ordering::SeqCst);
+        let _ = self.app.emit("position", serde_json::json!({ "position": clamped }));
+    }
+
+    /// Reconciles the displayed audio quality badge with libmpv's actual decoded stream parameters.
+    pub async fn on_audio_stream_info(&self, info: player::AudioStreamInfo) {
+        if self.music_source() == MusicSource::Spotify {
+            return;
+        }
+        let updated = {
+            let mut q = self.queue.lock().await;
+            let Some(item) = q.items.get(q.current).cloned() else {
+                return;
+            };
+            let hint = q.current_audio_quality.as_deref();
+            let bitrate =
+                info.bitrate_kbps.or_else(|| hint.and_then(crate::orchestrator::parse_kbps_hint));
+            let badge = crate::orchestrator::classify_stream_badge(
+                &info.codec,
+                info.sample_rate,
+                info.bit_depth,
+                bitrate,
+                hint,
+            );
+            let prev_norm = hint.map(crate::orchestrator::normalize_quality_badge);
+            if prev_norm.as_deref() == Some(badge.as_str()) {
+                return;
+            }
+            q.current_audio_quality = Some(badge.clone());
+            let client = q.current_client.clone().unwrap_or_else(|| "mpv".to_string());
+            (item, client, badge)
+        };
+        self.emit_now_playing(&updated.0, &updated.1, Some(&updated.2));
+    }
+
+    fn spawn_spotify_position_ticker(self: &std::sync::Arc<Self>, gen: u64, dur_secs: f64) {
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                if me.generation.load(Ordering::SeqCst) != gen
+                    || me.music_source() != MusicSource::Spotify
+                {
+                    break;
+                }
+                if !me.is_playing.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let cur = f64::from_bits(me.latest_position.load(Ordering::SeqCst));
+                let next = if dur_secs > 0.0 { (cur + 0.5).min(dur_secs) } else { cur + 0.5 };
+                me.latest_position.store(next.to_bits(), Ordering::SeqCst);
+                let _ = me.app.emit("position", serde_json::json!({ "position": next }));
+            }
+        });
+    }
+
+    pub fn normalize_volume_enabled(&self) -> bool {
+        self.db.get_setting("normalize_volume").as_deref() != Some("false")
+    }
+
+    pub fn direct_addon_streaming_enabled(&self) -> bool {
+        self.db.get_setting("direct_addon_streaming").as_deref() == Some("true")
+    }
+
+    /// Starts Opus playback immediately and upgrades to Hi-Res/Atmos in the background when enabled.
+    fn spawn_background_hq_upgrade(
+        self: &std::sync::Arc<Self>,
+        gen: u64,
+        item: SongItem,
+        current_client: &str,
+    ) {
+        if self.direct_addon_streaming_enabled()
+            || current_client.starts_with("addon:")
+            || crate::local::is_local_song(&item.video_id)
+            || item.is_upload
+            || !crate::addons::is_addons_enabled(&self.db)
+        {
+            return;
+        }
+        let q_str = self.db.get_setting("quality").unwrap_or_else(|| "HIGH".to_string());
+        let dolby_atmos = self.db.get_setting("dolby_atmos").as_deref() == Some("true");
+        let Some(target_tier) = target_addon_tier(&q_str, dolby_atmos) else {
+            return;
+        };
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let dur_secs = parse_duration_secs(item.duration.as_deref());
+            let Some(mut data) = crate::addons::resolve_from_addons_waterfall(
+                &me.db,
+                &item.title,
+                &item.artists,
+                item.album.as_deref(),
+                dur_secs,
+                target_tier,
+                Some(&item.video_id),
+            )
+            .await
+            else {
+                return;
+            };
+            if me.generation.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            if me.queue.lock().await.retried.as_deref() == Some(item.video_id.as_str()) {
+                return;
+            }
+            let still_current = {
+                let q = me.queue.lock().await;
+                q.items.get(q.current).map(|i| i.video_id == item.video_id).unwrap_or(false)
+            };
+            if !still_current {
+                return;
+            }
+            data.video_id = item.video_id.clone();
+            let stream_url = mpv_stream_url(&data);
+            let quality_label =
+                data.audio_quality.clone().unwrap_or_else(|| "Lossless".to_string());
+            // Never downgrade a playing YTM Opus stream to a low-bitrate lossy addon copy.
+            let upper_q = quality_label.to_ascii_uppercase();
+            let is_upgrade = upper_q.contains("ATMOS")
+                || upper_q.contains("HI-RES")
+                || upper_q.contains("HIRES")
+                || upper_q.contains("LOSSLESS")
+                || upper_q.contains("FLAC")
+                || upper_q.contains("ALAC");
+            if !is_upgrade {
+                return;
+            }
+            let was_playing = me.is_playing();
+            let pos = me.current_position();
+            if let Err(e) = me.player.load(
+                &stream_url,
+                &data.headers,
+                me.effective_loudness_gain(data.loudness_db),
+            ) {
+                tracing::warn!(error = %e, "background HQ upgrade load failed");
+                return;
+            }
+            if pos > 0.25 {
+                let _ = me.player.seek(pos);
+            }
+            let _ = if was_playing { me.player.play() } else { me.player.pause() };
+            {
+                let mut q = me.queue.lock().await;
+                q.current_client = Some(data.stream_client.clone());
+                q.current_audio_quality = Some(quality_label.clone());
+                q.current_loudness_db = data.loudness_db;
+                q.lookahead_loaded = None;
+                q.lookahead_loudness_db = None;
+                q.crossfade_target = None;
+            }
+            me.emit_now_playing(&item, &data.stream_client, Some(&quality_label));
+            if !was_playing {
+                let _ = me.app.emit("playback-state", "paused");
+            }
+            me.emit_queue().await;
+            me.prime_lookahead(gen).await;
+            tracing::info!(
+                video_id = %item.video_id,
+                quality = %quality_label,
+                "upgraded Opus stream to HQ in background"
+            );
+        });
+    }
+
+    fn effective_loudness_gain(&self, loudness_db: Option<f64>) -> Option<f64> {
+        loudness_gain_if_enabled(self.normalize_volume_enabled(), loudness_db)
+    }
+
+    pub async fn apply_normalize_volume(&self) {
+        let (current_db, lookahead_db) = {
+            let q = self.queue.lock().await;
+            (q.current_loudness_db, q.lookahead_loudness_db)
+        };
+        if let Err(e) = self.player.set_gain(self.effective_loudness_gain(current_db)) {
+            tracing::warn!(error = %e, "applying volume normalization toggle failed");
+        }
+        if let Some(next_db) = lookahead_db {
+            if let Err(e) = self.player.set_standby_gain(self.effective_loudness_gain(next_db)) {
+                tracing::warn!(error = %e, "applying standby volume normalization toggle failed");
+            }
+        }
     }
 
     /// Extend the queue with radio continuation when it's nearly out (autoplay). Returns how many
@@ -3426,17 +3920,19 @@ impl AppState {
             });
             (index_json, blob)
         };
+        let src = self.music_source();
         if let Some(blob) = blob {
-            self.db.set_setting("queue_json", &blob);
+            self.db.set_setting(src.queue_json_key(), &blob);
         }
-        self.db.set_setting("queue_index", &index_json);
+        self.db.set_setting(src.queue_index_key(), &index_json);
     }
 
     /// Restore the last session's queue on startup — paused, not autoplaying (context/11). The
     /// saved position is applied when the user first hits play (see `start_current`). Emits
     /// `queue-changed` + `now-playing` so the UI shows the restored track.
     pub async fn restore_queue(self: &std::sync::Arc<Self>) {
-        let Some(json) = self.db.get_setting("queue_json") else { return };
+        let src = self.music_source();
+        let Some(json) = self.db.get_setting(src.queue_json_key()) else { return };
         let Ok(saved) = serde_json::from_str::<serde_json::Value>(&json) else { return };
         let items: Vec<SongItem> = saved
             .get("items")
@@ -3479,7 +3975,7 @@ impl AppState {
         let items_fp = queue_fingerprint(&items).to_string();
         if let Some(idx) = self
             .db
-            .get_setting("queue_index")
+            .get_setting(src.queue_index_key())
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
             .filter(|idx| idx.get("fp").and_then(|v| v.as_str()) == Some(items_fp.as_str()))
         {
@@ -3494,7 +3990,7 @@ impl AppState {
                 repeat = r;
             }
         }
-        let pos = self.db.get_setting("queue_position").and_then(|s| s.parse::<f64>().ok());
+        let pos = self.db.get_setting(src.queue_position_key()).and_then(|s| s.parse::<f64>().ok());
         if let Some(p) = pos.filter(|p| *p > 0.0) {
             *self.pending_seek.lock().unwrap() = Some((items[current].video_id.clone(), p));
             self.latest_position.store(p.to_bits(), Ordering::SeqCst);
@@ -3552,7 +4048,7 @@ impl AppState {
         let now = now_secs() as u64;
         if now.saturating_sub(self.last_pos_persist.load(Ordering::Relaxed)) >= 5 {
             self.last_pos_persist.store(now, Ordering::Relaxed);
-            self.db.set_setting("queue_position", &pos.to_string());
+            self.db.set_setting(self.music_source().queue_position_key(), &pos.to_string());
         }
         // Update the OS scrubber (~1s), throttled separately from the DB write. Discord rides the
         // same tick — not to redraw its bar (it runs its own clock off the timestamps we pushed)
@@ -3577,13 +4073,14 @@ impl AppState {
     /// Flush the latest known position to the DB immediately (e.g. on pause).
     pub fn flush_position(&self) {
         let pos = f64::from_bits(self.latest_position.load(Ordering::SeqCst));
-        self.db.set_setting("queue_position", &pos.to_string());
+        self.db.set_setting(self.music_source().queue_position_key(), &pos.to_string());
     }
 
     /// Clear both cache tiers (settings "Clear caches"): the SQLite URL cache + mpv's on-disk
     /// audio bytes. Best-effort on the files — the current track may re-buffer. context/14.
     pub fn clear_caches(&self) {
         self.db.clear_stream_cache();
+        crate::addons::clear_caches();
         // The stored PoToken is a cache too, and "clear caches" is where someone goes when
         // playback has started behaving oddly. Dropping it costs one BotGuard bootstrap.
         self.db.delete_setting("potoken_session");
@@ -3706,12 +4203,15 @@ impl AppState {
         }
         let stream_url = mpv_stream_url(&data);
         self.lt_suppress_until_ms.store((now_ms() + 1200) as u64, Ordering::Relaxed);
-        if let Err(e) =
-            self.player.load(&stream_url, &data.headers, loudness_gain(data.loudness_db))
-        {
+        if let Err(e) = self.player.load(
+            &stream_url,
+            &data.headers,
+            self.effective_loudness_gain(data.loudness_db),
+        ) {
             self.emit_error(&track.id, &e.to_string());
             return;
         }
+        self.queue.lock().await.current_loudness_db = data.loudness_db;
         // Seek first (mpv queues it until the file loads), then set play/pause — avoids a blip of
         // audio at 0 before the seek lands.
         let target_ms =
@@ -4977,6 +5477,41 @@ fn loudness_gain(loudness_db: Option<f64>) -> Option<f64> {
     (gain < -0.05).then(|| gain.max(-24.0))
 }
 
+fn loudness_gain_if_enabled(enabled: bool, loudness_db: Option<f64>) -> Option<f64> {
+    if enabled {
+        loudness_gain(loudness_db)
+    } else {
+        None
+    }
+}
+
+fn parse_duration_secs(duration: Option<&str>) -> Option<f64> {
+    let d = duration?;
+    let parts: Vec<&str> = d.split(':').collect();
+    if parts.len() == 2 {
+        let m: f64 = parts[0].parse().ok()?;
+        let s: f64 = parts[1].parse().ok()?;
+        Some(m * 60.0 + s)
+    } else if parts.len() == 3 {
+        let h: f64 = parts[0].parse().ok()?;
+        let m: f64 = parts[1].parse().ok()?;
+        let s: f64 = parts[2].parse().ok()?;
+        Some(h * 3600.0 + m * 60.0 + s)
+    } else {
+        d.parse().ok()
+    }
+}
+
+fn target_addon_tier(quality: &str, dolby_atmos: bool) -> Option<&'static str> {
+    match quality {
+        "MAX" => Some(if dolby_atmos { "DOLBY_ATMOS" } else { "HI_RES_LOSSLESS" }),
+        "DOLBY_ATMOS" => Some("DOLBY_ATMOS"),
+        "HI_RES_LOSSLESS" => Some("HI_RES_LOSSLESS"),
+        "LOSSLESS" | "VERY_HIGH" => Some(if dolby_atmos { "DOLBY_ATMOS" } else { "LOSSLESS" }),
+        _ => None,
+    }
+}
+
 /// Loudness target, matching YouTube Music's own player rather than the video site's -14.
 const TARGET_LUFS: f64 = -7.0;
 
@@ -5023,10 +5558,10 @@ fn persist_fingerprint(q: &QueueState) -> u64 {
 mod tests {
     use super::{
         append_page, backfill_metadata, drop_duplicates, enqueue_at, format_duration, get_url,
-        guest_insert_index, is_mix, loudness_gain, merge_radio, next_index, parse_duration_ms,
-        persist_fingerprint, put_url, queue_fingerprint, radio_seed_for, shuffle_new_queue,
-        shuffle_upcoming, splice_radio_into, unshuffled, upcoming_queued, QueueState, RepeatMode,
-        VideoUrls,
+        guest_insert_index, is_mix, loudness_gain, loudness_gain_if_enabled, merge_radio,
+        next_index, parse_duration_ms, persist_fingerprint, put_url, queue_fingerprint,
+        radio_seed_for, shuffle_new_queue, shuffle_upcoming, splice_radio_into, target_addon_tier,
+        unshuffled, upcoming_queued, QueueState, RepeatMode, VideoUrls,
     };
 
     /// The whole point of the video-URL map is answering a reopen without a round trip, so a live
@@ -5682,5 +6217,27 @@ mod tests {
         assert_eq!(loudness_gain(Some(40.0)), Some(-24.0));
         // No metadata → no filter.
         assert_eq!(loudness_gain(None), None);
+    }
+
+    #[test]
+    fn loudness_gain_disabled_returns_none() {
+        assert_eq!(loudness_gain_if_enabled(true, Some(10.0)), Some(-3.0));
+        assert_eq!(loudness_gain_if_enabled(false, Some(10.0)), None);
+        assert_eq!(loudness_gain_if_enabled(false, Some(40.0)), None);
+        assert_eq!(loudness_gain_if_enabled(false, None), None);
+    }
+
+    #[test]
+    fn target_addon_tier_follows_max_and_atmos_rules() {
+        assert_eq!(target_addon_tier("HIGH", false), None);
+        assert_eq!(target_addon_tier("HIGH", true), None);
+        assert_eq!(target_addon_tier("LOW", false), None);
+        assert_eq!(target_addon_tier("AUTO", false), None);
+        assert_eq!(target_addon_tier("MAX", false), Some("HI_RES_LOSSLESS"));
+        assert_eq!(target_addon_tier("MAX", true), Some("DOLBY_ATMOS"));
+        assert_eq!(target_addon_tier("HI_RES_LOSSLESS", false), Some("HI_RES_LOSSLESS"));
+        assert_eq!(target_addon_tier("LOSSLESS", false), Some("LOSSLESS"));
+        assert_eq!(target_addon_tier("LOSSLESS", true), Some("DOLBY_ATMOS"));
+        assert_eq!(target_addon_tier("DOLBY_ATMOS", true), Some("DOLBY_ATMOS"));
     }
 }

@@ -224,7 +224,12 @@ pub async fn download_song_track(
     let mut ext = if playback_data.stream_client.starts_with("addon:") || playback_data.itag == 0 {
         let q_lower = playback_data.audio_quality.as_deref().unwrap_or_default().to_lowercase();
         let u_lower = playback_data.stream_url.to_lowercase();
-        if u_lower.contains(".flac") || q_lower.contains("flac") || q_lower.contains("lossless") {
+        if u_lower.contains(".flac")
+            || q_lower.contains("flac")
+            || q_lower.contains("lossless")
+            || q_lower.contains("hires")
+            || q_lower.contains("hi-res")
+        {
             "flac"
         } else if u_lower.contains(".mp3") || q_lower.contains("mp3") {
             "mp3"
