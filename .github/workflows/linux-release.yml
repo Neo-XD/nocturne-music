@@ -62,9 +62,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04 # glibc 2.39 — see the header. NOT ubuntu-latest.
-    # A healthy run is 9-12 min. The default is six hours, which is what a hung docker/Xvfb check or
-    # a wedged package download would burn while the release sits half-published and unmarked.
-    timeout-minutes: 30
+    # Cold-cache thin-LTO release builds (with librespot + deno_core) can exceed 30 min.
+    timeout-minutes: 50
     env:
       # mold instead of GNU ld: linking is the one part of a warm-cache build that isn't cached, so
       # it's most of what a release run actually spends time on. No clang needed, GCC 12.1+ resolves
