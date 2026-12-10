@@ -819,12 +819,14 @@
 					{#if hasRomanized}
 						<button
 							onclick={toggleRomanized}
-							class="inline-flex shrink-0 items-center gap-1 transition-colors px-1.5 py-0.5 rounded text-[11px] {prefs.showRomanizedLyrics
-								? 'bg-primary/15 text-primary font-medium'
-								: 'hover:text-foreground hover:bg-foreground/5'}"
+							class="inline-flex size-6 shrink-0 items-center justify-center rounded text-xs font-semibold leading-none transition-colors {prefs.showRomanizedLyrics
+								? 'bg-primary/15 text-primary'
+								: 'hover:bg-foreground/5 hover:text-foreground'}"
 							title="Toggle romanized lyrics"
+							aria-label="Toggle romanized lyrics"
+							aria-pressed={prefs.showRomanizedLyrics}
 						>
-							Romanize
+							漢
 						</button>
 					{/if}
 				{/if}
