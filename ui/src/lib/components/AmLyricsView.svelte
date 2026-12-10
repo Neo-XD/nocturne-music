@@ -19,11 +19,13 @@
 	let {
 		ttml,
 		expanded = false,
-		compact = false
+		compact = false,
+		showRomanized = true
 	}: {
 		ttml: string;
 		expanded?: boolean;
 		compact?: boolean;
+		showRomanized?: boolean;
 	} = $props();
 
 	let host: HTMLDivElement | undefined = $state();
@@ -95,6 +97,7 @@
 			el.interpolate = true;
 			el.autoScroll = true;
 			el.noAutoAlternates = true;
+			(el as unknown as { showRomanization: boolean }).showRomanization = showRomanized;
 			el.lineMotion = 'staggered';
 			el.highlightColor = '#ffffff';
 			el.fontFamily =
@@ -144,6 +147,7 @@
 		if (!amElement) return;
 		amElement.toggleAttribute('data-full', expanded);
 		amElement.toggleAttribute('data-compact', compact);
+		(amElement as unknown as { showRomanization: boolean }).showRomanization = showRomanized;
 	});
 
 	$effect(() => {

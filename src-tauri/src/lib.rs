@@ -16,6 +16,7 @@ mod http;
 #[cfg(target_os = "windows")]
 mod inhibit_windows;
 mod lastfm;
+pub mod limusic;
 mod listenbrainz;
 mod listentogether;
 mod local;
@@ -26,6 +27,7 @@ pub mod notify;
 mod orchestrator;
 mod potoken;
 pub mod recognition;
+pub mod romanize;
 mod session;
 pub mod spotify_catalog;
 pub mod spotify_hybrid;
@@ -253,6 +255,20 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
+            #[cfg(windows)]
+            if app.get_webview_window("main").is_none_or(|w| w.hwnd().is_err()) {
+                use windows::core::HSTRING;
+                use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+                let text = HSTRING::from(
+                    "Nocturne Music could not open its window because Microsoft Edge WebView2 failed to start.\n\n\
+                     To repair it: open Settings > Apps > Installed apps, find \"Microsoft Edge WebView2 Runtime\", \
+                     choose Modify, then Repair, and start Nocturne Music again.",
+                );
+                unsafe {
+                    MessageBoxW(None, &text, &HSTRING::from("Nocturne Music"), MB_OK | MB_ICONERROR);
+                }
+                std::process::exit(1);
+            }
             let handle = app.handle().clone();
 
             // App data dir for the SQLite file and mpv's on-disk audio cache.
@@ -629,6 +645,10 @@ pub fn run() {
             commands::link_cancel_pairing,
             commands::link_unlink,
             commands::link_forget,
+            commands::link_set_sharing,
+            commands::link_set_match_theme,
+            commands::link_sync_searches,
+            commands::link_sync_look,
             commands::link_continue_here,
             commands::link_play_on,
             commands::clear_caches,
@@ -693,6 +713,29 @@ pub fn run() {
             commands::trigger_lt_join_request,
             commands::get_lyrics,
             commands::lyrics_providers,
+            commands::limusic_providers,
+            commands::limusic_status,
+            commands::limusic_sign_in,
+            commands::limusic_cancel,
+            commands::limusic_sign_out,
+            commands::limusic_me,
+            commands::limusic_rename,
+            commands::limusic_live_revision,
+            commands::limusic_lyric_state,
+            commands::limusic_vote,
+            commands::limusic_report,
+            commands::limusic_review_queue,
+            commands::limusic_review_claim,
+            commands::limusic_review_revision,
+            commands::limusic_live_lyrics,
+            commands::limusic_review,
+            commands::limusic_my_rejection,
+            commands::limusic_notes,
+            commands::limusic_notes_seen,
+            commands::limusic_admin_accounts,
+            commands::limusic_admin_update,
+            commands::limusic_revert,
+            commands::limusic_submit,
             commands::lastfm_connect,
             commands::lastfm_disconnect,
             commands::lastfm_status,

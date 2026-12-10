@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { forgetVideoUrl, playback, videoUrlFor } from '$lib/player.svelte';
+	import { forgetVideoUrl, playback, prefs, videoUrlFor } from '$lib/player.svelte';
 	import {
 		canVideo,
 		hasVideo,
@@ -97,13 +97,14 @@
 	// creation order, so this one clears before the next one fetches.
 	$effect(() => {
 		playback.now?.videoId;
+		prefs.videoQualityEpoch;
 		canVideo();
 		video.url = null;
 		fetchedId = null;
 		synced = false;
 		syncSeeks = 0;
 		syncStart = 0;
-		lastSeek = 0; // a new track may sync at once, whatever the last one was doing
+		lastSeek = 0; // a new track or quality switch may sync at once
 	});
 
 	$effect(() => {

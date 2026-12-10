@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import * as api from '$lib/api';
 	import {
 		playback,
@@ -123,9 +124,18 @@
 	let interpolatedPosSecs = $state(playback.position);
 	const currentAnimStyle = $derived(prefs.lyricsAnimationStyle || 'am_lyrics');
 
+	const hasRomanized = $derived(!!lyrics?.lines.some((l) => !!l.romanized));
+
+	function toggleRomanized() {
+		prefs.showRomanizedLyrics = !prefs.showRomanizedLyrics;
+		if (typeof localStorage !== 'undefined') {
+			localStorage.setItem('show_romanized_lyrics', String(prefs.showRomanizedLyrics));
+		}
+	}
+
 	const amLyricsTtml = $derived(
 		currentAnimStyle === 'am_lyrics' && lyrics && lyrics.lines.length > 0
-			? lyricsToTtml(lyrics)
+			? lyricsToTtml(lyrics, prefs.showRomanizedLyrics)
 			: null
 	);
 
@@ -590,7 +600,7 @@
 
 <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
 	{#if !loading && amLyricsTtml}
-		<AmLyricsView ttml={amLyricsTtml} {expanded} {compact} />
+		<AmLyricsView ttml={amLyricsTtml} {expanded} {compact} showRomanized={prefs.showRomanizedLyrics} />
 	{:else}
 	<!-- svelte-ignore a11y_no_static_element_interactions -- handlers only detect scroll intent -->
 	<div
@@ -671,6 +681,17 @@
 							</span>
 						{/if}
 
+						<!-- Romanized reading sub-line -->
+						{#if prefs.showRomanizedLyrics && line.romanized}
+							<p
+								class="mt-1 text-sm font-normal tracking-wide transition-opacity {isHighlight
+									? 'text-foreground/75 opacity-90'
+									: 'text-muted-foreground/55 opacity-65'}"
+							>
+								{line.romanized}
+							</p>
+						{/if}
+
 						<!-- Translation line rendering -->
 						{#if line.translation && shouldShowTranslation(line.text, line.translation)}
 							<p
@@ -697,6 +718,9 @@
 					{#if line.text}
 						<div class="transition-opacity hover:opacity-100 opacity-80">
 							<p>{line.text}</p>
+							{#if prefs.showRomanizedLyrics && line.romanized}
+								<p class="text-xs text-muted-foreground/80 mt-0.5">{line.romanized}</p>
+							{/if}
 							{#if line.translation && shouldShowTranslation(line.text, line.translation)}
 								<p class="text-xs italic text-muted-foreground mt-1">{line.translation}</p>
 							{/if}
@@ -741,6 +765,13 @@
 						rel="external noreferrer"
 						class="hover:text-foreground underline underline-offset-2"
 					>Lyrics from Unison</a>
+				{:else if lyrics.source === 'Limusic'}
+					<span class="inline-flex items-center gap-1.5">
+						<span>Community Lyrics</span>
+						<span class="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+							Powered by Limusic
+						</span>
+					</span>
 				{:else}
 					<span>{lyrics.source.startsWith('Source:') ? lyrics.source : `Lyrics from ${lyrics.source}`}</span>
 				{/if}
@@ -767,6 +798,24 @@
 					>
 						Export LRC
 					</button>
+					<button
+						onclick={() => goto('/lyrics-editor')}
+						class="hover:text-foreground inline-flex items-center gap-1 transition-colors px-1.5 py-0.5 rounded hover:bg-foreground/5 text-[11px]"
+						title="Edit or contribute synced lyrics (Powered by Limusic)"
+					>
+						Contribute
+					</button>
+					{#if hasRomanized}
+						<button
+							onclick={toggleRomanized}
+							class="inline-flex items-center gap-1 transition-colors px-1.5 py-0.5 rounded text-[11px] {prefs.showRomanizedLyrics
+								? 'bg-primary/15 text-primary font-medium'
+								: 'hover:text-foreground hover:bg-foreground/5'}"
+							title="Toggle romanized lyrics"
+						>
+							Romanize
+						</button>
+					{/if}
 				{/if}
 			</div>
 			{#if !compact}

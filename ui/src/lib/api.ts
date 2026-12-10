@@ -641,6 +641,8 @@ export interface LinkDevice {
 	name: string;
 	online: boolean;
 	playing: boolean;
+	share?: boolean | null;
+	theyShare?: boolean | null;
 }
 
 export interface LinkState {
@@ -654,6 +656,8 @@ export interface LinkState {
 	track: LtTrack | null;
 	isPlaying: boolean;
 	remote: boolean;
+	prompt?: { id: string; name: string } | null;
+	matchTheme?: boolean;
 }
 
 export const linkState = () => invoke<LinkState>('link_state');
@@ -662,10 +666,23 @@ export const linkClaim = (code: string) => invoke<void>('link_claim', { code });
 export const linkCancelPairing = () => invoke<void>('link_cancel_pairing');
 export const linkUnlink = (deviceId: string) => invoke<void>('link_unlink', { deviceId });
 export const linkForget = () => invoke<void>('link_forget');
+export const linkSetSharing = (deviceId: string, on: boolean) =>
+	invoke<void>('link_set_sharing', { deviceId, on });
+export const linkSetMatchTheme = (on: boolean) => invoke<void>('link_set_match_theme', { on });
+export const linkSyncSearches = (searches: unknown) =>
+	invoke<void>('link_sync_searches', { searches });
+export const linkSyncLook = (look: unknown, user: boolean) =>
+	invoke<void>('link_sync_look', { look, user });
 export const linkContinueHere = () => invoke<void>('link_continue_here');
 export const linkPlayOn = (deviceId: string) => invoke<void>('link_play_on', { deviceId });
 export const onLinkState = (cb: (s: LinkState) => void): Promise<UnlistenFn> =>
 	listen<LinkState>('link-state', (e) => cb(e.payload));
+export const onLinkSearches = (cb: (s: unknown) => void): Promise<UnlistenFn> =>
+	listen<unknown>('link-searches', (e) => cb(e.payload));
+export const onLinkLook = (cb: (l: unknown) => void): Promise<UnlistenFn> =>
+	listen<unknown>('link-look', (e) => cb(e.payload));
+export const onLinkHistory = (cb: () => void): Promise<UnlistenFn> =>
+	listen<void>('link-history', () => cb());
 
 // --- events (context/11). Each returns an unlisten fn; call it on component teardown. --------
 export const onNowPlaying = (cb: (n: NowPlaying) => void): Promise<UnlistenFn> =>
@@ -742,6 +759,8 @@ export interface LyricLine {
 	text: string;
 	words?: LyricWord[];
 	translation?: string;
+	romanized?: string;
+	romanized_words?: LyricWord[];
 }
 export interface Lyrics {
 	/** Attribution for the panel footer ("LRCLIB", "Source: Musixmatch", …). */
@@ -769,6 +788,110 @@ export interface LyricsProvider {
 	on: boolean;
 }
 export const lyricsProviders = () => invoke<LyricsProvider[]>('lyrics_providers');
+
+// --- Community Lyrics (Powered by Limusic) --------------------------------------------------
+export interface LimusicProviders {
+	anonymous: boolean;
+	providers: string[];
+}
+export interface LimusicAccount {
+	handle?: string | null;
+	anonymous: boolean;
+	avatar_url?: string | null;
+	score: number;
+	joined_at: number;
+	role: string;
+	trusted: boolean;
+	can_review: boolean;
+	unread_notes: number;
+}
+export interface LimusicStatus {
+	signed_in: boolean;
+	handle?: string | null;
+	anonymous: boolean;
+}
+export interface LimusicSubmission {
+	video_id: string;
+	title: string;
+	artist: string;
+	duration_ms?: number | null;
+	lines: LyricLine[];
+	base_revision?: number | null;
+	instrumental?: boolean;
+}
+export interface LimusicSubmitted {
+	ok: boolean;
+	status?: string | null;
+	revision?: number | null;
+	error?: string | null;
+	detail?: string | null;
+}
+export interface LimusicQueueItem {
+	revision: number;
+	video_id: string;
+	title: string;
+	artist: string;
+	author?: string | null;
+	submitted_at: number;
+	base_revision?: number | null;
+	claimed_by?: string | null;
+}
+export interface LimusicQueue {
+	items: LimusicQueueItem[];
+	next_after?: number | null;
+}
+export interface LimusicRevision {
+	revision: number;
+	video_id: string;
+	title: string;
+	artist: string;
+	author?: string | null;
+	status: string;
+	lyrics?: Lyrics | null;
+	lines: LyricLine[];
+	instrumental: boolean;
+}
+
+export const limusicProviders = () => invoke<LimusicProviders>('limusic_providers');
+export const limusicStatus = () => invoke<LimusicStatus>('limusic_status');
+export const limusicSignIn = (provider: string) => invoke<string>('limusic_sign_in', { provider });
+export const limusicCancel = () => invoke<void>('limusic_cancel');
+export const limusicSignOut = () => invoke<void>('limusic_sign_out');
+export const limusicMe = () => invoke<LimusicAccount | null>('limusic_me');
+export const limusicRename = (handle: string) => invoke<LimusicAccount>('limusic_rename', { handle });
+export const limusicLiveRevision = (videoId: string) =>
+	invoke<number | null>('limusic_live_revision', { videoId });
+export const limusicLiveLyrics = (videoId: string) =>
+	invoke<Lyrics | null>('limusic_live_lyrics', { videoId });
+export const limusicSubmit = (submission: LimusicSubmission) =>
+	invoke<LimusicSubmitted>('limusic_submit', { submission });
+export const limusicVote = (videoId: string, value: number) =>
+	invoke<{ up: number; down: number; mine: number }>('limusic_vote', { videoId, value });
+export const limusicReport = (videoId: string, reason: string, note?: string | null) =>
+	invoke<void>('limusic_report', { videoId, reason, note: note ?? null });
+export const limusicReviewQueue = (after?: number | null) =>
+	invoke<LimusicQueue>('limusic_review_queue', { after: after ?? null });
+export const limusicReviewClaim = (revision?: number | null) =>
+	invoke<{ handle: string } | null>('limusic_review_claim', { revision: revision ?? null });
+export const limusicReviewRevision = (revision: number) =>
+	invoke<LimusicRevision>('limusic_review_revision', { revision });
+export const limusicReview = (args: {
+	revision: number;
+	videoId: string;
+	verdict: 'approve' | 'reject';
+	reason?: string | null;
+	lines?: LyricLine[] | null;
+}) =>
+	invoke<string>('limusic_review', {
+		revision: args.revision,
+		videoId: args.videoId,
+		verdict: args.verdict,
+		reason: args.reason ?? null,
+		lines: args.lines ?? null,
+		singers: null
+	});
+export const onLimusicAccount = (cb: (s: LimusicStatus) => void): Promise<UnlistenFn> =>
+	listen<LimusicStatus>('limusic-account', (e) => cb(e.payload));
 
 // --- Last.fm scrobbling ---------------------------------------------------------------------
 export interface LastfmState {

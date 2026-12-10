@@ -97,7 +97,7 @@ pub fn providers(state: &AppState) -> Vec<ProviderInfo> {
         .collect()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LyricWord {
     pub text: String,
     pub start_ms: u64,
@@ -105,7 +105,7 @@ pub struct LyricWord {
 }
 
 /// One display line. `time_ms` present ⇔ the line is synced (a plain-lyrics response has none).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct LyricLine {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_ms: Option<u64>,
@@ -116,16 +116,28 @@ pub struct LyricLine {
     pub words: Option<Vec<LyricWord>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub translation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub romanized: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub romanized_words: Option<Vec<LyricWord>>,
 }
 
 impl LyricLine {
     pub fn simple(time_ms: Option<u64>, text: String) -> Self {
-        Self { time_ms, end_time_ms: None, text, words: None, translation: None }
+        Self {
+            time_ms,
+            end_time_ms: None,
+            text,
+            words: None,
+            translation: None,
+            romanized: None,
+            romanized_words: None,
+        }
     }
 }
 
 /// What the UI gets (and what the private `lyrics_cache` envelope contains).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Lyrics {
     /// Attribution shown in the panel footer ("LRCLIB", "Better Lyrics", "YouTube Music", …).
     pub source: String,
@@ -957,7 +969,47 @@ struct LrclibTrack {
 }
 
 /// LRCLIB asks integrations to identify themselves via User-Agent.
-const LRCLIB_UA: &str =
+const LIMUSIC_URL: &str = "https://lyrics.limusic.app";
+
+pub(crate) fn limusic_root() -> String {
+    std::env::var("LIMUSIC_LYRICS_URL").unwrap_or_else(|_| LIMUSIC_URL.into())
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct LimusicAnswer {
+    #[serde(default)]
+    pub origin: String,
+    #[serde(default)]
+    pub revision: Option<i64>,
+    #[serde(default)]
+    pub authors: Vec<String>,
+    pub lines: Vec<LyricLine>,
+    #[serde(default)]
+    pub video_id: String,
+    #[serde(default)]
+    pub singers: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub instrumental: bool,
+}
+
+pub(crate) fn limusic_to_lyrics(a: LimusicAnswer) -> Option<Lyrics> {
+    if a.instrumental {
+        return Some(Lyrics {
+            source: "Limusic".into(),
+            synced: false,
+            instrumental: true,
+            lines: Vec::new(),
+        });
+    }
+    from_parsed("Limusic", a.lines)
+}
+
+pub(crate) fn filed_id(_state: &AppState, video_id: &str) -> String {
+    video_id.to_owned()
+}
+
+pub(crate) const LRCLIB_UA: &str =
     concat!("Nocturne v", env!("CARGO_PKG_VERSION"), " (https://github.com/Neo-XD/nocturne-music)");
 
 /// A GET to LRCLIB, carrying the two things this API wants from us: who we are, and a bound on how
@@ -1232,6 +1284,8 @@ fn convert_karaoke_mugen_lyrics(song: KaraokeMugenParsedSong) -> Option<Lyrics> 
             text,
             words,
             translation: None,
+            romanized: None,
+            romanized_words: None,
         });
     }
     from_parsed(KARAOKE_MUGEN_SOURCE, lines)
@@ -2824,6 +2878,8 @@ fn parse_youlyplus_structured(response: &serde_json::Value) -> Option<Lyrics> {
             text,
             words: (!words.is_empty()).then_some(words),
             translation: None,
+            romanized: None,
+            romanized_words: None,
         });
     }
 
@@ -4147,6 +4203,8 @@ fn parse_lrc_or_ttml(text: &str) -> Vec<LyricLine> {
                             text: line_text,
                             words: if !words.is_empty() { Some(words) } else { None },
                             translation: None,
+                            romanized: None,
+                            romanized_words: None,
                         });
                     }
                 }
@@ -4629,6 +4687,8 @@ fn parse_ttml_aaml(xml: &str) -> Vec<LyricLine> {
                                 text,
                                 words,
                                 translation: line.translations.into_iter().next(),
+                                romanized: None,
+                                romanized_words: None,
                             });
                         }
                     }
@@ -6695,6 +6755,8 @@ mod tests {
                     end_ms: 11_000,
                 }]),
                 translation: None,
+                romanized: None,
+                romanized_words: None,
             }],
         };
 
@@ -6714,6 +6776,8 @@ mod tests {
                 text: text.into(),
                 words: Some(vec![LyricWord { text: text.into(), start_ms, end_ms }]),
                 translation: None,
+                romanized: None,
+                romanized_words: None,
             })
             .collect();
         let lyrics = Lyrics {
@@ -6769,6 +6833,8 @@ mod tests {
                     LyricWord { text: "world".into(), start_ms: 10_500, end_ms: 11_000 },
                 ]),
                 translation: None,
+                romanized: None,
+                romanized_words: None,
             }],
         };
 
@@ -7176,6 +7242,8 @@ mod tests {
             text: "Hello world".into(),
             words: Some(vec![LyricWord { text: "Hello ".into(), start_ms: 10100, end_ms: 12000 }]),
             translation: Some("Halo dunia".into()),
+            romanized: None,
+            romanized_words: None,
         }];
         let muxed = lrc_mux(primary, word_source);
         assert_eq!(muxed.len(), 1);

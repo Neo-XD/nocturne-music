@@ -31,6 +31,7 @@
 	import ListenTogether from '$lib/components/ListenTogether.svelte';
 	import ListenTogetherRequestDialog from '$lib/components/ListenTogetherRequestDialog.svelte';
 	import LinkDialog from '$lib/components/LinkDialog.svelte';
+	import LinkSharePrompt from '$lib/components/LinkSharePrompt.svelte';
 	import DownloadQualityDialog from '$lib/components/DownloadQualityDialog.svelte';
 	import UpgradeQualityDialog from '$lib/components/UpgradeQualityDialog.svelte';
 	import MiniPlayer from '$lib/components/MiniPlayer.svelte';
@@ -373,6 +374,7 @@
 	<ListenTogether />
 	<ListenTogetherRequestDialog />
 	<LinkDialog />
+	<LinkSharePrompt />
 	<DownloadQualityDialog />
 	<UpgradeQualityDialog />
 	{#if lyricSelector.request}

@@ -128,6 +128,13 @@ impl Db {
         let _ = conn.execute("ALTER TABLE stream_url_cache ADD COLUMN ping_url TEXT", []);
         let _ = conn.execute("ALTER TABLE stream_url_cache ADD COLUMN ping_client TEXT", []);
         let _ = conn.execute("ALTER TABLE stream_url_cache ADD COLUMN artists TEXT", []);
+        // Device Link sync: tag synced plays by peer origin and track seconds heard.
+        let _ = conn.execute("ALTER TABLE plays ADD COLUMN origin TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE plays ADD COLUMN secs INTEGER NOT NULL DEFAULT 30", []);
+        let _ = conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS plays_origin_key ON plays(origin, video_id, played_at)",
+            [],
+        );
         // Local files are no longer recorded as plays (see `AppState::on_position`), but 0.3.1
         // recorded them for a while, so clear out anything already sitting in On Repeat's table.
         let _ = conn.execute("DELETE FROM plays WHERE video_id LIKE 'LOCAL:%'", []);
@@ -300,6 +307,50 @@ impl Db {
         let _ = conn.execute("DELETE FROM stream_url_cache WHERE expires_at <= ?1", [now]);
     }
 
+    /// Own plays since `since` (unix secs, inclusive), oldest first, as `(played_at, secs, song_json)`.
+    pub fn own_listens_since(&self, since: i64, limit: usize) -> Vec<(i64, i64, String)> {
+        let conn = self.0.lock().unwrap();
+        let Ok(mut st) = conn.prepare(
+            "SELECT played_at, secs, song_json FROM plays
+             WHERE origin = '' AND played_at >= ?1
+               AND video_id != '' AND video_id NOT LIKE 'LOCAL:%'
+             ORDER BY played_at, id LIMIT ?2",
+        ) else {
+            return Vec::new();
+        };
+        let Ok(rows) = st.query_map(rusqlite::params![since, limit as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        }) else {
+            return Vec::new();
+        };
+        rows.flatten().collect()
+    }
+
+    /// Save plays received from a linked device, keeping the longest duration per `(origin, video_id, played_at)`.
+    pub fn save_received_listens(
+        &self,
+        origin: &str,
+        plays: &[(String, i64, i64, String)],
+    ) -> bool {
+        let mut conn = self.0.lock().unwrap();
+        let Ok(tx) = conn.transaction() else { return false };
+        let saved = plays.iter().try_for_each(|(video_id, played_at, secs, json)| {
+            tx.execute(
+                "INSERT INTO plays(origin, video_id, played_at, secs, song_json) VALUES(?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(origin, video_id, played_at) DO UPDATE SET secs = max(secs, excluded.secs)",
+                rusqlite::params![origin, video_id, played_at, secs, json],
+            )
+            .map(drop)
+        });
+        match saved.and_then(|()| tx.commit()) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!(error = %e, "saving linked device plays failed");
+                false
+            }
+        }
+    }
+
     /// Wipe the whole URL cache (settings "Clear caches"). context/11.
     pub fn clear_stream_cache(&self) {
         let conn = self.0.lock().unwrap();
@@ -342,6 +393,11 @@ impl Db {
              ON CONFLICT(video_id) DO UPDATE SET lyrics = excluded.lyrics, fetched_at = excluded.fetched_at",
             rusqlite::params![video_id, lyrics, now],
         );
+    }
+
+    pub fn delete_lyrics(&self, video_id: &str) {
+        let conn = self.0.lock().unwrap();
+        let _ = conn.execute("DELETE FROM lyrics_cache WHERE video_id = ?1", [video_id]);
     }
 
     // --- play history (the On Repeat playlist) ------------------------------------------------

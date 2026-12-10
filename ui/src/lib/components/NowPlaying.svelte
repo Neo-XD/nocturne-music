@@ -19,7 +19,15 @@
 	} from '@hugeicons/core-free-icons';
 	import * as Tabs from '$lib/components/ui/tabs';
 	import * as api from '$lib/api';
-	import { np, playback, ui, wheelVolume, prefs } from '$lib/player.svelte';
+	import {
+		np,
+		playback,
+		ui,
+		wheelVolume,
+		prefs,
+		setVideoQuality,
+		VIDEO_QUALITY_OPTIONS
+	} from '$lib/player.svelte';
 	import { canVideo, claimVideo, parkVideo, showVideo, video } from '$lib/video.svelte';
 	import { appearance } from '$lib/theme.svelte';
 	import { thumb } from '$lib/thumb';
@@ -33,6 +41,10 @@
 	// width they take at lg+ instead of letting them cover a third of the artwork. Below lg they're
 	// a scrimmed overlay and there's nothing to shrink into. In tabbed mode both are always closed.
 	let { queueOpen, lyricsOpen }: { queueOpen: boolean; lyricsOpen: boolean } = $props();
+	let qualityMenuOpen = $state(false);
+	$effect(() => {
+		if (!showVideo()) qualityMenuOpen = false;
+	});
 	const tabbed = $derived(appearance.tabbedPlayer);
 	// ponytail: mirrors QueuePanel / LyricsPanel's w-80, keep in sync if those change.
 	const panels = $derived(Number(queueOpen) + Number(lyricsOpen));
@@ -294,22 +306,58 @@
 						{/if}
 					</button>
 					{#if canVideo()}
-						<!-- Both directions, or there is no way back to the video. On a plate, since it sits
-						     over whatever frame happens to be showing. -->
-						<button
-							type="button"
-							onclick={() => (video.want = !video.want)}
-							aria-label={showVideo() ? 'Show artwork' : 'Show video'}
-							class="absolute right-3 top-3 z-10 cursor-pointer rounded-md bg-black/40 p-1.5 text-white/70 transition-colors hover:text-white"
-						>
-							<!-- icon swap via altIcon/showAlt: `icon` is frozen at mount -->
-							<HugeiconsIcon
-								icon={Video01Icon}
-								altIcon={VideoOffIcon}
-								showAlt={showVideo()}
-								class="h-4 w-4"
-							/>
-						</button>
+						<div class="absolute right-3 top-3 z-10 flex items-center gap-1.5">
+							{#if showVideo()}
+								<div class="relative">
+									<button
+										type="button"
+										onclick={() => (qualityMenuOpen = !qualityMenuOpen)}
+										aria-label="Video quality"
+										aria-expanded={qualityMenuOpen}
+										class="cursor-pointer rounded-md bg-black/50 px-2 py-1 text-[11px] font-semibold tracking-wide text-white/85 backdrop-blur-md transition-colors hover:bg-black/70 hover:text-white"
+									>
+										{prefs.videoQuality === 'auto' ? 'Auto' : `${prefs.videoQuality}p`}
+									</button>
+									{#if qualityMenuOpen}
+										<div class="absolute right-0 mt-1.5 w-24 overflow-hidden rounded-lg border border-white/15 bg-black/85 p-1 shadow-xl backdrop-blur-xl">
+											{#each VIDEO_QUALITY_OPTIONS as opt (opt.id)}
+												<button
+													type="button"
+													onclick={() => {
+														setVideoQuality(opt.id);
+														qualityMenuOpen = false;
+													}}
+													class="flex w-full cursor-pointer items-center justify-between rounded-md px-2 py-1 text-left text-xs transition-colors {prefs.videoQuality === opt.id
+														? 'bg-white/20 font-semibold text-white'
+														: 'text-white/75 hover:bg-white/10 hover:text-white'}"
+												>
+													<span>{opt.label}</span>
+													{#if prefs.videoQuality === opt.id}
+														<span class="text-[10px]">✓</span>
+													{/if}
+												</button>
+											{/each}
+										</div>
+									{/if}
+								</div>
+							{/if}
+							<!-- Both directions, or there is no way back to the video. On a plate, since it sits
+							     over whatever frame happens to be showing. -->
+							<button
+								type="button"
+								onclick={() => (video.want = !video.want)}
+								aria-label={showVideo() ? 'Show artwork' : 'Show video'}
+								class="cursor-pointer rounded-md bg-black/40 p-1.5 text-white/70 transition-colors hover:text-white"
+							>
+								<!-- icon swap via altIcon/showAlt: `icon` is frozen at mount -->
+								<HugeiconsIcon
+									icon={Video01Icon}
+									altIcon={VideoOffIcon}
+									showAlt={showVideo()}
+									class="h-4 w-4"
+								/>
+							</button>
+						</div>
 					{/if}
 				</div>
 			</div>

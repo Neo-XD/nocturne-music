@@ -36,21 +36,30 @@ function spansOf(words: LyricWord[]): string {
 }
 
 /** Converts Nocturne's Lyrics payload into Apple TTML for <am-lyrics> without network requests. */
-export function lyricsToTtml(lyrics: Lyrics): string {
+export function lyricsToTtml(lyrics: Lyrics, showRomanized = true): string {
 	const sung = lyrics.lines.filter((l) => l.text.trim().length > 0 || (l.words?.length ?? 0) > 0);
 	const timed =
 		lyrics.synced && sung.some((l) => (l.time_ms ?? 0) > 0 || (l.words?.length ?? 0) > 0);
 	const wordTimed = timed && sung.some((l) => (l.words?.length ?? 0) > 0);
 
+	const romanBlock = (line: Lyrics['lines'][number]): string => {
+		if (!showRomanized || !line.romanized) return '';
+		if (line.romanized_words && line.romanized_words.length > 0) {
+			return `<span ttm:role="x-roman">${spansOf(line.romanized_words)}</span>`;
+		}
+		return `<span ttm:role="x-roman">${escapeXml(line.romanized)}</span>`;
+	};
+
 	const paragraphs = sung.map((line, index) => {
-		if (!timed) return `<p>${escapeXml(line.text)}</p>`;
+		const roman = romanBlock(line);
+		if (!timed) return `<p>${escapeXml(line.text)}${roman}</p>`;
 		const startMs = line.time_ms ?? line.words?.[0]?.start_ms ?? 0;
 		const nextStart = sung[index + 1]?.time_ms;
 
 		if (line.words && line.words.length > 0) {
 			const lastWordEnd = line.words[line.words.length - 1].end_ms;
 			const endMs = Math.max(line.end_time_ms ?? 0, lastWordEnd, startMs);
-			return `<p begin="${clockSecs(startMs)}" end="${clockSecs(endMs)}">${spansOf(line.words)}</p>`;
+			return `<p begin="${clockSecs(startMs)}" end="${clockSecs(endMs)}">${spansOf(line.words)}${roman}</p>`;
 		}
 
 		const endMs =
@@ -59,7 +68,7 @@ export function lyricsToTtml(lyrics: Lyrics): string {
 				: nextStart !== undefined && nextStart > startMs
 					? nextStart
 					: startMs + 5000;
-		return `<p begin="${clockSecs(startMs)}" end="${clockSecs(Math.max(endMs, startMs))}">${escapeXml(line.text)}</p>`;
+		return `<p begin="${clockSecs(startMs)}" end="${clockSecs(Math.max(endMs, startMs))}">${escapeXml(line.text)}${roman}</p>`;
 	});
 
 	const timing = wordTimed ? 'Word' : timed ? 'Line' : 'None';

@@ -66,6 +66,8 @@
 		setOnRepeatLimit,
 		setAnimatedAlbumArt,
 		setHideChineseTranslationsForEnglish,
+		setVideoQuality,
+		VIDEO_QUALITY_OPTIONS,
 		LYRICS_ANIMATION_OPTIONS,
 		blockedArtists,
 		unblockArtist,
@@ -129,6 +131,14 @@
 		installUpdate,
 		openDownloadPage
 	} from '$lib/updater.svelte';
+	import { goto } from '$app/navigation';
+	import {
+		limusicState,
+		refreshLimusicAccount,
+		startLimusicSignIn,
+		cancelLimusicSignIn,
+		signOutLimusic
+	} from '$lib/limusic.svelte';
 	import { getVersion } from '@tauri-apps/api/app';
 
 	type TabId = 'general' | 'themes' | 'playback' | 'addons' | 'spotify' | 'discord' | 'scrobbling' | 'sync' | 'performance' | 'lyrics' | 'keybindings' | 'data' | 'about';
@@ -2893,6 +2903,12 @@
 									tall: true
 								})}
 								{@render row({
+									title: 'Video quality',
+									desc: 'Preferred resolution cap for music videos (Auto / 1080p / 720p / 480p / 360p). Can also be changed directly on the video player.',
+									control: videoQualityPicker,
+									tall: true
+								})}
+								{@render row({
 									title: 'Hide music videos',
 									desc: "Keep only the audio version of a track, so the official video doesn't turn up beside it. Applies to newly loaded content.",
 									control: hideVideoSwitch,
@@ -3259,6 +3275,61 @@
 
 					{:else if tab === 'lyrics'}
 						<section class={GROUP}>
+							<div class="mb-3 flex items-center justify-between px-1">
+								<div class="flex items-center gap-2">
+									<h3 class="{LABEL} mb-0">Community Lyrics</h3>
+									<span class="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+										Powered by Limusic
+									</span>
+								</div>
+								<Button variant="ghost" size="sm" onclick={refreshLimusicAccount} disabled={limusicState.loading}>
+									{limusicState.loading ? 'Refreshing…' : 'Refresh'}
+								</Button>
+							</div>
+							<div class="{CARD} p-4 space-y-3">
+								<p class="text-xs text-muted-foreground">
+									Sync and submit community lyrics for any song, or review submissions from other listeners.
+								</p>
+								<div class="flex flex-wrap items-center gap-2">
+									<Button
+										size="sm"
+										variant="default"
+										onclick={() => {
+											ui.settingsOpen = false;
+											goto('/lyrics-editor');
+										}}
+									>
+										Open Lyrics Editor
+									</Button>
+									<Button
+										size="sm"
+										variant="outline"
+										onclick={() => {
+											ui.settingsOpen = false;
+											goto('/review');
+										}}
+									>
+										Open Review Queue
+									</Button>
+									{#if limusicState.signedIn}
+										<Button size="sm" variant="ghost" onclick={signOutLimusic}>
+											Sign out ({limusicState.handle ? `@${limusicState.handle}` : 'Anonymous'})
+										</Button>
+									{:else if limusicState.pendingCode}
+										<span class="text-xs font-mono text-primary">Code: {limusicState.pendingCode}</span>
+										<Button size="sm" variant="ghost" onclick={cancelLimusicSignIn}>Cancel</Button>
+									{:else}
+										{#each limusicState.providers.length ? limusicState.providers : ['github', 'discord'] as prov (prov)}
+											<Button size="sm" variant="secondary" onclick={() => startLimusicSignIn(prov)}>
+												Sign in with {prov[0].toUpperCase() + prov.slice(1)}
+											</Button>
+										{/each}
+									{/if}
+								</div>
+							</div>
+						</section>
+
+						<section class={GROUP}>
 							<div class="mb-3 px-1">
 								<h3 class={LABEL}>Lyrics Animation Style</h3>
 								<span class="text-xs text-muted-foreground">
@@ -3272,7 +3343,7 @@
 								</div>
 								<div class="p-2 space-y-1">
 									{#each LYRICS_ANIMATION_OPTIONS as opt (opt.id)}
-										{@const selected = opt.id === (prefs.lyricsAnimationStyle || 'wave')}
+										{@const selected = opt.id === (prefs.lyricsAnimationStyle || 'am_lyrics')}
 										<button
 											type="button"
 											onclick={() => setLyricsAnimationStyle(opt.id)}
@@ -4442,6 +4513,18 @@
 		onCheckedChange={setFilterExplicit}
 	/>{/snippet}
 {#snippet musicVideoSwitch()}<Switch checked={musicVideosOn} onCheckedChange={setMusicVideos} />{/snippet}
+{#snippet videoQualityPicker()}
+	<select
+		value={prefs.videoQuality}
+		onchange={(e) => setVideoQuality(e.currentTarget.value as typeof prefs.videoQuality)}
+		aria-label="Video quality"
+		class="rounded-lg border border-border/70 bg-background/70 px-2.5 py-1 text-xs text-foreground focus:border-primary focus:outline-none"
+	>
+		{#each VIDEO_QUALITY_OPTIONS as opt (opt.id)}
+			<option value={opt.id}>{opt.label}</option>
+		{/each}
+	</select>
+{/snippet}
 {#snippet animatedArtworkSwitch()}<Switch checked={animatedArtworkOn} onCheckedChange={setAnimatedArtwork} />{/snippet}
 {#snippet animatedAlbumArtSwitch()}<Switch checked={prefs.animatedAlbumArt} onCheckedChange={setAnimatedAlbumArt} />{/snippet}
 {#snippet hideVideoSwitch()}<Switch checked={hideVideosOn} onCheckedChange={setHideVideos} />{/snippet}

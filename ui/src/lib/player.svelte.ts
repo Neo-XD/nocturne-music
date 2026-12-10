@@ -139,6 +139,15 @@ function getInitialFloatingMode(): FloatingSidebarMode {
 }
 
 export type LyricsAnimationStyle = 'am_lyrics' | 'spicy' | 'og' | 'none';
+export type VideoQuality = 'auto' | '1080' | '720' | '480' | '360';
+
+export const VIDEO_QUALITY_OPTIONS: { id: VideoQuality; label: string }[] = [
+	{ id: 'auto', label: 'Auto' },
+	{ id: '1080', label: '1080p' },
+	{ id: '720', label: '720p' },
+	{ id: '480', label: '480p' },
+	{ id: '360', label: '360p' }
+];
 
 export interface LyricsAnimationOption {
 	id: LyricsAnimationStyle;
@@ -192,10 +201,20 @@ export const prefs = $state({
 		return 'am_lyrics';
 	})(),
 	musicVideos: false,
+	videoQuality: ((): VideoQuality => {
+		if (!browser) return 'auto';
+		const saved = localStorage.getItem('video_quality');
+		if (saved === 'auto' || saved === '1080' || saved === '720' || saved === '480' || saved === '360') {
+			return saved;
+		}
+		return 'auto';
+	})(),
+	videoQualityEpoch: 0,
 	filterExplicit: false,
 	animatedArtwork: true,
 	animatedAlbumArt: browser ? localStorage.getItem('animated_album_art') !== 'false' : true,
 	hideChineseTranslationsForEnglish: browser ? localStorage.getItem('hide_chinese_translations') !== 'false' : true,
+	showRomanizedLyrics: browser ? localStorage.getItem('show_romanized_lyrics') !== 'false' : true,
 	scrobbling: true,
 	floatingSidebarMode: initialMode,
 	floatingSidebarLeft: initialMode === 'both' || initialMode === 'left',
@@ -521,8 +540,22 @@ export function preloadQueueThumbnails(queue: QueueState) {
 const videoUrls = new Map<string, Promise<string | null>>();
 
 export function wantedVideoHeight() {
+	if (prefs.videoQuality !== 'auto') {
+		return Number(prefs.videoQuality);
+	}
 	const px = (window.innerHeight - 176) * 0.85;
-	return [360, 480, 720].find((h) => h >= px) ?? 720;
+	return [360, 480, 720, 1080].find((h) => h >= px) ?? 1080;
+}
+
+export function setVideoQuality(q: VideoQuality) {
+	if (prefs.videoQuality === q) return;
+	prefs.videoQuality = q;
+	if (browser) localStorage.setItem('video_quality', q);
+	videoUrls.clear();
+	if (playback.now?.videoId) {
+		api.forgetVideoStream(playback.now.videoId).catch(() => {});
+	}
+	prefs.videoQualityEpoch += 1;
 }
 
 export function videoUrlFor(videoId: string): Promise<string | null> {
