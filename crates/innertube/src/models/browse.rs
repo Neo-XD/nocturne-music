@@ -1026,7 +1026,10 @@ fn parse_two_row_item(node: &Value) -> Option<BrowseItem> {
 /// Classify a browseId: albums are `MPRE…`, artist/user channels are `UC…`, everything else
 /// (`VL…`, `PL…`, `RD…`) is treated as a playlist. context/08.
 fn browse_kind_from_id(id: &str) -> &'static str {
-    if id.starts_with("MPRE") || id.starts_with("VLMPRE") {
+    if id.starts_with("MPRE")
+        || id.starts_with("VLMPRE")
+        || id.starts_with("FEmusic_library_privately_owned_release_detail")
+    {
         "album"
     } else if id.starts_with("UC") {
         "artist"

@@ -113,8 +113,19 @@ pub struct AppState {
     /// its stale snapshot over the winner's fresh session. Async because it is held across those
     /// awaits, which a std `Mutex` cannot be.
     auth: tokio::sync::Mutex<()>,
+    /// Deduplicates concurrent resolves of the same videoId so lookahead/play share one lookup.
+    resolving: std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Generation of an in-flight `start_current` resolve/load (0 when idle).
     loading: AtomicU64,
+}
+
+fn resolve_turn(
+    busy: &std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    video_id: &str,
+) -> Arc<tokio::sync::Mutex<()>> {
+    let mut busy = busy.lock().unwrap();
+    busy.retain(|_, turn| Arc::strong_count(turn) > 1);
+    busy.entry(video_id.to_owned()).or_default().clone()
 }
 
 /// Clears `AppState::loading` on drop if it still holds `gen`.
@@ -502,6 +513,7 @@ impl AppState {
             last_queue_fingerprint: AtomicU64::new(0),
             last_persisted_fingerprint: AtomicU64::new(0),
             auth: tokio::sync::Mutex::default(),
+            resolving: Default::default(),
             loading: AtomicU64::new(0),
         }
     }
@@ -1254,6 +1266,9 @@ impl AppState {
                 }
             }
         }
+        // Serialize concurrent resolves for the same id so later callers hit the cache.
+        let turn = resolve_turn(&self.resolving, video_id);
+        let _turn = turn.lock().await;
         // Latency cache first (context/11) — honor expiry, never a source of truth.
         // 60s safety margin: a URL that expires mid-load/mid-buffer fails as Raw(-13).
         let now = now_secs();

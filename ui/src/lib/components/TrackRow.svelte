@@ -232,8 +232,8 @@
 				{@render rateButton(ThumbsDownIcon, 'dislike', 'Dislike')}
 			</div>
 		{/if}
-		{#if duration && !compact}
-			<span class="shrink-0 text-xs tabular-nums text-muted-foreground">{duration}</span>
+		{#if !compact}
+			<span class="min-w-[5ch] shrink-0 text-right text-xs tabular-nums text-muted-foreground">{duration ?? ''}</span>
 		{/if}
 		{#if compact}
 			<!-- Persistent, not hover-only: a filled heart is state the row has to keep showing. -->
