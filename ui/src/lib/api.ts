@@ -73,6 +73,7 @@ export interface SongItem {
 	/** YouTube flags the track explicit. Browse/search rows only: `/next` carries no badge, so a
 	 *  radio- or autoplay-appended track arrives without it. */
 	explicit?: boolean;
+	live?: boolean;
 	/** This row links a music video rather than the audio track. */
 	is_video?: boolean;
 	/** One of the user's own YouTube Music uploads. Set by Rust and passed straight back on play:
@@ -99,6 +100,7 @@ export interface NowPlaying {
 	 *  Gates the player view's music-video mode. */
 	isVideo?: boolean;
 	explicit?: boolean;
+	live?: boolean;
 }
 
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -155,6 +157,7 @@ export interface BrowseItem {
 	playCount?: string;
 	/** YouTube flags this track/album explicit. */
 	explicit?: boolean;
+	live?: boolean;
 	/** Song cards only: one of the user's own uploads. Carried into the SongItem `asSong` builds,
 	 *  because that flag is what picks the login-only client chain when it plays. */
 	isUpload?: boolean;
@@ -297,6 +300,7 @@ export interface AlbumPage {
 	continuation?: string;
 	/** The album itself is flagged explicit (the header wears the badge, not just some tracks). */
 	explicit?: boolean;
+	live?: boolean;
 	/** The album's audio playlist id (`OLAK5uy_…`) — autoplay's radio seed, and the save target. */
 	playlistId?: string;
 	/** Already saved to the signed-in user's library. */
@@ -747,10 +751,12 @@ export const onLoginDone = (cb: () => void): Promise<UnlistenFn> =>
 	listen('login-done', () => cb());
 
 // --- lyrics ---------------------------------------------------------------------------------
+export type Singers = Record<string, string>;
 export interface LyricWord {
 	text: string;
 	start_ms: number;
 	end_ms: number;
+	bg?: boolean;
 }
 export interface LyricLine {
 	/** Start cue in milliseconds; present ⇔ the line is synced. */
@@ -761,6 +767,7 @@ export interface LyricLine {
 	translation?: string;
 	romanized?: string;
 	romanized_words?: LyricWord[];
+	agent?: string;
 }
 export interface Lyrics {
 	/** Attribution for the panel footer ("LRCLIB", "Source: Musixmatch", …). */
@@ -768,6 +775,13 @@ export interface Lyrics {
 	synced: boolean;
 	instrumental: boolean;
 	lines: LyricLine[];
+	provider?: string;
+	pinned?: boolean;
+	offset_ms?: number;
+	revision?: number;
+	authors?: string[];
+	singers?: Singers;
+	limusic_id?: string;
 }
 export interface LyricsUpdatedEvent {
 	video_id: string;
@@ -789,109 +803,269 @@ export interface LyricsProvider {
 }
 export const lyricsProviders = () => invoke<LyricsProvider[]>('lyrics_providers');
 
-// --- Community Lyrics (Powered by Limusic) --------------------------------------------------
-export interface LimusicProviders {
-	anonymous: boolean;
-	providers: string[];
-}
+// --- Limusic Lyrics account (`limusic.rs`) ---
 export interface LimusicAccount {
-	handle?: string | null;
+	/** Null while the account is anonymous: it has no public name. */
+	handle: string | null;
 	anonymous: boolean;
-	avatar_url?: string | null;
+	avatar_url: string | null;
 	score: number;
 	joined_at: number;
-	role: string;
+	role: 'user' | 'reviewer' | 'lead' | 'admin' | '';
 	trusted: boolean;
 	can_review: boolean;
+	/** Reviewers' notes on this account's lyrics not read yet. */
 	unread_notes: number;
 }
-export interface LimusicStatus {
+export interface LimusicAccountState {
+	/** There is a session: an anonymous one counts. */
 	signed_in: boolean;
-	handle?: string | null;
+	handle: string | null;
+	/** The session is an anonymous account (no handle). */
+	anonymous: boolean;
+	/** A code (`expired`, `banned`, `failed`, `session_ended`) when a sign-in or a session ended badly. */
+	error?: string | null;
+}
+export interface LimusicProviders {
+	/** The identities that can be linked. May be empty. */
+	providers: string[];
+	/** The service has anonymous accounts: the gate for contributing at all. False for an older
+	 *  service, a 404 or no connection. */
 	anonymous: boolean;
 }
+export const limusicProviders = () => invoke<LimusicProviders>('limusic_providers');
+export const limusicStatus = () => invoke<LimusicAccountState>('limusic_status');
+/** Opens the browser; resolves with the code to compare with the confirm page. With an anonymous
+ *  session the identity is linked to it, with none a linked account is made. The outcome arrives
+ *  through `onLimusicAccount`. Rejects with a code (`rate_limited`, `unavailable`, ...). */
+export const limusicSignIn = (provider: string) => invoke<string>('limusic_sign_in', { provider });
+export const limusicCancel = () => invoke<void>('limusic_cancel');
+export const limusicSignOut = () => invoke<void>('limusic_sign_out');
+export const limusicMe = () => invoke<LimusicAccount | null>('limusic_me');
+/** Rejects with the service's code: `taken`, `invalid`, `rate_limited`, `unauthorized`. */
+export const limusicRename = (handle: string) => invoke<LimusicAccount>('limusic_rename', { handle });
+export interface LyricsTrack {
+	videoId: string;
+	title: string;
+	artists: string;
+	album?: string;
+	duration?: number;
+}
+export interface LyricsEditorStart {
+	lyrics: Lyrics | null;
+	base_revision: number | null;
+}
+export const lyricsEditorStart = (track: LyricsTrack) =>
+	invoke<LyricsEditorStart>('lyrics_editor_start', { track });
+export const lyricsEditorSource = (track: LyricsTrack, provider: string) =>
+	invoke<Lyrics | null>('lyrics_editor_source', { track, provider });
+export const lyricsRomanize = (lyrics: Lyrics) =>
+	invoke<Lyrics>('lyrics_romanize', { lyrics });
+export const lyricsWordReadings = (lines: string[][]) =>
+	invoke<(string | null)[][]>('lyrics_word_readings', { lines });
+export const song = (videoId: string) =>
+	invoke<SongItem | null>('get_song_item', { videoId }).catch(() => null);
+export const setCrossfadeHold = (on: boolean) =>
+	invoke<void>('set_crossfade_hold', { on }).catch(() => {});
+export const onUiVisible = (cb: (visible: boolean) => void): Promise<UnlistenFn> =>
+	listen<boolean>('ui-visible', (e) => cb(e.payload));
+/** The lyric Limusic has live for a song: its votes, mine, and whether it is my own work. */
+export interface LimusicLyricState {
+	revision: number;
+	up: number;
+	down: number;
+	my_vote: -1 | 0 | 1;
+	own: boolean;
+}
+/** `null` when the song has no live lyric. Rejects with a code when the service can't say. */
+export const limusicLyricState = (videoId: string) =>
+	invoke<LimusicLyricState | null>('limusic_lyric_state', { videoId });
+/** 1, -1, or 0 to take the vote back. The first one makes an anonymous account, silently.
+ *  Rejects with the service's code: `own`, `not_found`, `rate_limited`, `banned`, `unavailable`. */
+export const limusicVote = (videoId: string, value: -1 | 0 | 1) =>
+	invoke<Pick<LimusicLyricState, 'up' | 'down' | 'my_vote'>>('limusic_vote', { videoId, value });
+export type LimusicReportReason = 'wrong_song' | 'timing' | 'text' | 'abuse';
+/** Rejects with the service's code, as a vote does. */
+export const limusicReport = (videoId: string, reason: LimusicReportReason, note?: string) =>
+	invoke<void>('limusic_report', { videoId, reason, note: note || null });
+export const onLimusicAccount = (cb: (s: LimusicAccountState) => void): Promise<UnlistenFn> =>
+	listen<LimusicAccountState>('limusic-account', (e) => cb(e.payload));
 export interface LimusicSubmission {
 	video_id: string;
+	lines: LyricLine[];
 	title: string;
 	artist: string;
-	duration_ms?: number | null;
-	lines: LyricLine[];
-	base_revision?: number | null;
+	album?: string;
+	duration?: number;
+	base_revision: number | null;
+	/** `{}` for no names. Absent (a draft from before names) keeps the live lyric's. */
+	singers?: Singers;
+	/** Marks the song as having no lyrics; `lines` is empty then. */
 	instrumental?: boolean;
 }
-export interface LimusicSubmitted {
-	ok: boolean;
-	status?: string | null;
-	revision?: number | null;
-	error?: string | null;
-	detail?: string | null;
-}
+export type LimusicSubmitted =
+	| { kind: 'published'; revision: number }
+	| { kind: 'pending'; revision: number }
+	| { kind: 'failed'; code: string; detail: string | null };
+export const limusicSubmit = (submission: LimusicSubmission) =>
+	invoke<LimusicSubmitted>('limusic_submit', { submission });
+/** The song's live revision on the service now, null when it has no live lyric. Rejects when the
+ *  service can't be asked. */
+export const limusicLiveRevision = (videoId: string) =>
+	invoke<number | null>('limusic_live_revision', { videoId });
+// Review (reviewers only). Every call rejects with the service's code: `forbidden`,
+// `unauthorized`, `not_found`, `not_reviewable`, `stale`, `rate_limited`, `unavailable`.
 export interface LimusicQueueItem {
 	revision: number;
 	video_id: string;
 	title: string;
 	artist: string;
-	author?: string | null;
-	submitted_at: number;
-	base_revision?: number | null;
-	claimed_by?: string | null;
+	duration: number | null;
+	/** Null when the sender is anonymous. */
+	author: string | null;
+	/** `new`, `edit`, or `reported` (a live lyric with enough open reports). */
+	kind: string;
+	created_at: number;
+	reports: number;
+	/** Another reviewer who has it open. */
+	reviewing?: string | null;
 }
 export interface LimusicQueue {
 	items: LimusicQueueItem[];
-	next_after?: number | null;
+	/** Pass as `after` for the next page, null on the last. */
+	next: number | null;
 }
 export interface LimusicRevision {
 	revision: number;
 	video_id: string;
+	status: string;
+	kind: string;
+	author: string | null;
 	title: string;
 	artist: string;
-	author?: string | null;
-	status: string;
-	lyrics?: Lyrics | null;
-	lines: LyricLine[];
+	album: string | null;
+	duration: number | null;
+	base_revision: number | null;
+	note: string | null;
+	created_at: number;
+	/** The submitted lines, ready for `LyricsView`'s `preview`. */
+	lyrics: Lyrics | null;
+	/** It marks the song as having no lyrics (`lyrics` is null then). */
 	instrumental: boolean;
+	/** The author's revisions that went live, and those a reviewer rejected. Absent for mirrored ones. */
+	author_record: { approved: number; rejected: number } | null;
 }
-
-export const limusicProviders = () => invoke<LimusicProviders>('limusic_providers');
-export const limusicStatus = () => invoke<LimusicStatus>('limusic_status');
-export const limusicSignIn = (provider: string) => invoke<string>('limusic_sign_in', { provider });
-export const limusicCancel = () => invoke<void>('limusic_cancel');
-export const limusicSignOut = () => invoke<void>('limusic_sign_out');
-export const limusicMe = () => invoke<LimusicAccount | null>('limusic_me');
-export const limusicRename = (handle: string) => invoke<LimusicAccount>('limusic_rename', { handle });
-export const limusicLiveRevision = (videoId: string) =>
-	invoke<number | null>('limusic_live_revision', { videoId });
-export const limusicLiveLyrics = (videoId: string) =>
-	invoke<Lyrics | null>('limusic_live_lyrics', { videoId });
-export const limusicSubmit = (submission: LimusicSubmission) =>
-	invoke<LimusicSubmitted>('limusic_submit', { submission });
-export const limusicVote = (videoId: string, value: number) =>
-	invoke<{ up: number; down: number; mine: number }>('limusic_vote', { videoId, value });
-export const limusicReport = (videoId: string, reason: string, note?: string | null) =>
-	invoke<void>('limusic_report', { videoId, reason, note: note ?? null });
-export const limusicReviewQueue = (after?: number | null) =>
+/** Oldest first, 50 a page. */
+export const limusicReviewQueue = (after?: number) =>
 	invoke<LimusicQueue>('limusic_review_queue', { after: after ?? null });
-export const limusicReviewClaim = (revision?: number | null) =>
-	invoke<{ handle: string } | null>('limusic_review_claim', { revision: revision ?? null });
+/** Mark the submission this reviewer has open, null to let go. Resolves with another reviewer who
+ *  has it already (this one then holds nothing), else null. */
+export const limusicReviewClaim = (revision: number | null) =>
+	invoke<{ by: string; since: number } | null>('limusic_review_claim', { revision });
 export const limusicReviewRevision = (revision: number) =>
 	invoke<LimusicRevision>('limusic_review_revision', { revision });
-export const limusicReview = (args: {
-	revision: number;
-	videoId: string;
-	verdict: 'approve' | 'reject';
-	reason?: string | null;
-	lines?: LyricLine[] | null;
-}) =>
+/** The song's live community lyric from the service itself (never a lyrics provider), or null. */
+export const limusicLiveLyrics = (videoId: string) =>
+	invoke<Lyrics | null>('limusic_live_lyrics', { videoId });
+/** Resolves with the service's status: `published`, `rejected`, or `reverted` (a live lyric taken
+ *  down). An approval also replaces the song's cached lyric here. */
+export const limusicReview = (
+	revision: number,
+	videoId: string,
+	verdict: 'approve' | 'reject',
+	reason?: string,
+	/** With an approval of a pending revision: the reviewer's fix, live in place of what was sent. */
+	lines?: LyricLine[],
+	/** The fix's names, with `lines` only. Absent keeps the author's. */
+	singers?: Singers
+) =>
 	invoke<string>('limusic_review', {
-		revision: args.revision,
-		videoId: args.videoId,
-		verdict: args.verdict,
-		reason: args.reason ?? null,
-		lines: args.lines ?? null,
-		singers: null
+		revision,
+		videoId,
+		verdict,
+		reason: reason ?? null,
+		lines: lines ?? null,
+		singers: singers ?? null
 	});
-export const onLimusicAccount = (cb: (s: LimusicStatus) => void): Promise<UnlistenFn> =>
-	listen<LimusicStatus>('limusic-account', (e) => cb(e.payload));
+/** A reviewer turned down my latest version of a song, and nothing went live after it. */
+export interface LimusicRejection {
+	/** That version, which `limusicReviewRevision` still returns to its author. */
+	revision: number;
+	reason: string | null;
+	at: number | null;
+}
+export const limusicMyRejection = (videoId: string) =>
+	invoke<LimusicRejection | null>('limusic_my_rejection', { videoId });
+/** One linked account on the lyrics team page (admins only). */
+export interface LimusicMember {
+	handle: string;
+	avatar_url: string | null;
+	role: 'user' | 'reviewer' | 'lead' | 'admin';
+	banned: boolean;
+	score: number;
+	approved: number;
+	rejected: number;
+	joined_at: number;
+	/** This is the admin looking: no controls on it. */
+	you: boolean;
+	/** How this account reviews. Null from an older service. */
+	reviews: LimusicReviewStats | null;
+}
+export interface LimusicReviewStats {
+	total: number;
+	approved: number;
+	fixed: number;
+	rejected: number;
+	taken_down: number;
+	/** Its approvals that were taken down since. */
+	overturned: number;
+	last_30_days: number;
+	last_at: number | null;
+}
+/** What a reviewer decided about my lyrics, never who. */
+export interface LimusicNote {
+	id: number;
+	revision: number;
+	video_id: string;
+	title: string;
+	artist: string;
+	verdict: 'approve' | 'reject' | 'takedown';
+	fixed: boolean;
+	reason: string | null;
+	at: number;
+	unread: boolean;
+}
+export const limusicNotes = () => invoke<LimusicNote[]>('limusic_notes');
+export const limusicNotesSeen = (last: number) => invoke<void>('limusic_notes_seen', { last });
+/** Staff then contributors with points for an empty `q`, else the handles holding it. */
+export const limusicAdminAccounts = (q: string) => invoke<LimusicMember[]>('limusic_admin_accounts', { q });
+export const limusicAdminUpdate = (handle: string, change: { role?: LimusicMember['role']; banned?: boolean }) =>
+	invoke<LimusicMember>('limusic_admin_update', { handle, role: change.role ?? null, banned: change.banned ?? null });
+/** Puts an earlier revision of the song back, or `null` for no lyric. Resolves with the live one. */
+export const limusicRevert = (videoId: string, toRevision: number | null, reason?: string) =>
+	invoke<number | null>('limusic_revert', { videoId, toRevision, reason: reason ?? null });
+/** A pasted or picked lyric file (TTML, eLRC, LRC) as lines, by the parsers the providers use.
+ *  Empty for plain text. Rejects with `too_large` over 1 MB. */
+export const lyricsParse = (text: string) => invoke<LyricLine[]>('lyrics_parse', { text });
+/** Word-synced lines as an Enhanced LRC file, through a save dialog that offers
+ *  "Artist - Title.lrc". `false` when the dialog was cancelled and nothing was written. */
+export const saveSyncedLyrics = (title: string, artists: string, lines: LyricLine[]) =>
+	invoke<boolean>('save_synced_lyrics', { title, artists, lines });
+/** A position read from the player this instant and the wall-clock time (Unix ms) of the read:
+ *  what the lyric editor places a tap with (`stampTap`). `null` with nothing loaded. */
+export interface PlaybackClock {
+	position: number;
+	atMs: number;
+	speed: number;
+	paused: boolean;
+}
+export const playbackClock = () => invoke<PlaybackClock | null>('playback_clock');
+export interface LyricsProvider {
+	id: string;
+	name: string;
+	on: boolean;
+}
+/** Every provider in the user's order (setting `lyrics_providers`: ids, `-id` switched off). */
 
 // --- Last.fm scrobbling ---------------------------------------------------------------------
 export interface LastfmState {

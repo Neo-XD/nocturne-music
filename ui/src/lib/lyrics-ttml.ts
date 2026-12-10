@@ -42,24 +42,28 @@ export function lyricsToTtml(lyrics: Lyrics, showRomanized = true): string {
 		lyrics.synced && sung.some((l) => (l.time_ms ?? 0) > 0 || (l.words?.length ?? 0) > 0);
 	const wordTimed = timed && sung.some((l) => (l.words?.length ?? 0) > 0);
 
-	const romanBlock = (line: Lyrics['lines'][number]): string => {
-		if (!showRomanized || !line.romanized) return '';
-		if (line.romanized_words && line.romanized_words.length > 0) {
-			return `<span ttm:role="x-roman">${spansOf(line.romanized_words)}</span>`;
-		}
-		return `<span ttm:role="x-roman">${escapeXml(line.romanized)}</span>`;
-	};
+	// <am-lyrics> reads transliterations from <head><metadata><iTunesMetadata><transliterations>
+	// keyed by itunes:key on <p>, so syllable-level romanization animates along with the lyric.
+	const translitEntries: string[] = [];
 
 	const paragraphs = sung.map((line, index) => {
-		const roman = romanBlock(line);
-		if (!timed) return `<p>${escapeXml(line.text)}${roman}</p>`;
+		const key = `L${index}`;
+		if (showRomanized && line.romanized) {
+			if (line.romanized_words && line.romanized_words.length > 0) {
+				translitEntries.push(`<text for="${key}">${spansOf(line.romanized_words)}</text>`);
+			} else {
+				translitEntries.push(`<text for="${key}">${escapeXml(line.romanized)}</text>`);
+			}
+		}
+
+		if (!timed) return `<p itunes:key="${key}">${escapeXml(line.text)}</p>`;
 		const startMs = line.time_ms ?? line.words?.[0]?.start_ms ?? 0;
 		const nextStart = sung[index + 1]?.time_ms;
 
 		if (line.words && line.words.length > 0) {
 			const lastWordEnd = line.words[line.words.length - 1].end_ms;
 			const endMs = Math.max(line.end_time_ms ?? 0, lastWordEnd, startMs);
-			return `<p begin="${clockSecs(startMs)}" end="${clockSecs(endMs)}">${spansOf(line.words)}${roman}</p>`;
+			return `<p itunes:key="${key}" begin="${clockSecs(startMs)}" end="${clockSecs(endMs)}">${spansOf(line.words)}</p>`;
 		}
 
 		const endMs =
@@ -68,14 +72,19 @@ export function lyricsToTtml(lyrics: Lyrics, showRomanized = true): string {
 				: nextStart !== undefined && nextStart > startMs
 					? nextStart
 					: startMs + 5000;
-		return `<p begin="${clockSecs(startMs)}" end="${clockSecs(Math.max(endMs, startMs))}">${escapeXml(line.text)}${roman}</p>`;
+		return `<p itunes:key="${key}" begin="${clockSecs(startMs)}" end="${clockSecs(Math.max(endMs, startMs))}">${escapeXml(line.text)}</p>`;
 	});
+
+	const translitBlock =
+		translitEntries.length > 0
+			? `<iTunesMetadata><transliterations><transliteration>${translitEntries.join('')}</transliteration></transliterations></iTunesMetadata>`
+			: '';
 
 	const timing = wordTimed ? 'Word' : timed ? 'Line' : 'None';
 	return (
 		`<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" ` +
 		`xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="en" ` +
 		`itunes:timing="${timing}">` +
-		`<head><metadata/></head><body><div>${paragraphs.join('')}</div></body></tt>`
+		`<head><metadata>${translitBlock}</metadata></head><body><div>${paragraphs.join('')}</div></body></tt>`
 	);
 }

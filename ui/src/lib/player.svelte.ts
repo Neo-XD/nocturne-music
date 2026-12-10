@@ -390,6 +390,27 @@ export function handleSeek(positionSecs: number) {
 	api.seek(positionSecs);
 }
 
+export const seekTo = handleSeek;
+
+export function playAt(videoId: string, atSecs: number, title?: string) {
+	api.startRadio('song', videoId, title ?? '')
+		.then(() => {
+			if (atSecs > 0) handleSeek(atSecs);
+		})
+		.catch(() => {});
+}
+
+let crossfadeHolds = 0;
+export function holdCrossfade(): () => void {
+	if (++crossfadeHolds === 1) api.setCrossfadeHold(true);
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		if (--crossfadeHolds === 0) api.setCrossfadeHold(false);
+	};
+}
+
 export function skipBy(deltaSecs: number) {
 	if (!playback.now) return;
 	const dur = playback.duration || Infinity;
@@ -1630,7 +1651,8 @@ export const ui = $state({
 	share: null as BrowseItem | null, // the share modal's target
 	toast: null as Toast | null,
 	settingsOpen: false, // the settings modal
-	settingsFocus: null as 'lyrics' | 'scrobbling' | null,
+	settingsFocus: null as 'lyrics' | 'scrobbling' | 'limusic' | null,
+	theaterOpen: false,
 	scrobbleTrack: null as SongItem | null,
 	ltOpen: false, // the Listen Together modal
 	linkOpen: false, // the "open a pasted link" modal

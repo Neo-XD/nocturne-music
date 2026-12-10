@@ -3706,6 +3706,109 @@ pub async fn get_app_logs(
     Ok(AppLogsPayload { path: log_path.display().to_string(), content })
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricsTrackArg {
+    pub video_id: String,
+    pub title: String,
+    pub artists: String,
+    pub album: Option<String>,
+    pub duration: Option<f64>,
+}
+
+#[tauri::command]
+pub async fn lyrics_editor_start(
+    state: St<'_>,
+    track: LyricsTrackArg,
+) -> Result<crate::lyrics::EditorStart, String> {
+    let req = crate::lyrics::LyricsRequest {
+        video_id: track.video_id,
+        title: track.title,
+        artists: track.artists,
+        album: track.album,
+        duration: track.duration,
+    };
+    Ok(crate::lyrics::editor_start(state.inner(), req).await)
+}
+
+#[tauri::command]
+pub async fn lyrics_editor_source(
+    state: St<'_>,
+    track: LyricsTrackArg,
+    provider: String,
+) -> Result<Option<crate::lyrics::Lyrics>, String> {
+    let req = crate::lyrics::LyricsRequest {
+        video_id: track.video_id,
+        title: track.title,
+        artists: track.artists,
+        album: track.album,
+        duration: track.duration,
+    };
+    crate::lyrics::editor_source(state.inner(), req, &provider).await
+}
+
+#[tauri::command]
+pub fn lyrics_romanize(mut lyrics: crate::lyrics::Lyrics) -> crate::lyrics::Lyrics {
+    crate::romanize::fill(&mut lyrics);
+    lyrics
+}
+
+#[tauri::command]
+pub async fn lyrics_word_readings(lines: Vec<Vec<String>>) -> Vec<Vec<Option<String>>> {
+    crate::romanize::word_readings(&lines)
+}
+
+#[tauri::command]
+pub async fn lyrics_parse(text: String) -> Result<Vec<crate::lyrics::LyricLine>, String> {
+    crate::lyrics::parse_file(&text)
+}
+
+#[tauri::command]
+pub async fn save_synced_lyrics(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    title: String,
+    artists: String,
+    lines: Vec<crate::lyrics::LyricLine>,
+) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let text = crate::lyrics::to_elrc(&lines);
+    let safe = format!("{} - {}.lrc", artists.trim(), title.trim())
+        .replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "_");
+    let Some(file) = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("Enhanced LRC", &["lrc"])
+        .set_file_name(safe)
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(path, text).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn playback_clock(state: St<'_>) -> Result<Option<serde_json::Value>, String> {
+    let at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(0.0);
+    Ok(Some(serde_json::json!({
+        "position": state.current_position(),
+        "atMs": at_ms,
+        "speed": 1.0,
+        "paused": !state.is_playing(),
+    })))
+}
+
+#[tauri::command]
+pub async fn set_crossfade_hold(_on: bool) -> Result<(), String> {
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

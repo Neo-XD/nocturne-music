@@ -1,5 +1,31 @@
+<script module lang="ts">
+	import { prefs as playerPrefs } from '$lib/player.svelte';
+
+	const lyricsPrefs = {
+		get romanized() {
+			return playerPrefs.showRomanizedLyrics;
+		},
+		set romanized(v: boolean) {
+			playerPrefs.showRomanizedLyrics = v;
+			if (typeof localStorage !== 'undefined') {
+				localStorage.setItem('show_romanized_lyrics', String(v));
+			}
+		},
+		translated: true
+	};
+
+	export { lyricsPrefs as prefs };
+
+	export function toggle(pref: 'romanized' | 'translated') {
+		if (pref === 'romanized') {
+			lyricsPrefs.romanized = !lyricsPrefs.romanized;
+		} else {
+			lyricsPrefs.translated = !lyricsPrefs.translated;
+		}
+	}
+</script>
+
 <script lang="ts">
-	import { goto } from '$app/navigation';
 	import * as api from '$lib/api';
 	import {
 		playback,
@@ -19,10 +45,12 @@
 	// scrollbar. It only shrinks the type and chrome; the sync/auto-scroll logic is identical.
 	let {
 		expanded = false,
-		compact = false
+		compact = false,
+		preview = null
 	}: {
 		expanded?: boolean;
 		compact?: boolean;
+		preview?: api.Lyrics | null;
 	} = $props();
 
 	/** "3:21" / "1:02:03" → seconds. */
@@ -78,6 +106,11 @@
 	});
 
 	$effect(() => {
+		if (preview) {
+			lyrics = preview;
+			loading = false;
+			return;
+		}
 		const now = playback.now;
 		if (!now) {
 			requested = '';
@@ -143,7 +176,7 @@
 		currentAnimStyle !== 'am_lyrics' &&
 		!!lyrics?.synced &&
 		(currentAnimStyle === 'spicy' ||
-			lyrics.lines.some((l) => (l.words?.length ?? 0) > 0))
+			lyrics.lines.some((l) => (l.words?.length ?? 0) > 0 || (prefs.showRomanizedLyrics && (l.romanized_words?.length ?? 0) > 0)))
 	);
 
 	$effect(() => {
@@ -409,44 +442,6 @@
 		}
 	});
 
-	function formatLrcTimestamp(ms: number): string {
-		const clamped = Math.max(0, Math.round(ms));
-		const mins = Math.floor(clamped / 60000);
-		const secs = Math.floor((clamped % 60000) / 1000);
-		const cs = Math.floor((clamped % 1000) / 10);
-		return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
-	}
-
-	function exportLrc() {
-		if (!lyrics || !lyrics.lines.length) return;
-		const now = playback.now;
-		const header: string[] = [];
-		if (now?.title) header.push(`[ti:${now.title}]`);
-		if (now?.artists) header.push(`[ar:${now.artists}]`);
-		const body = lyrics.lines.map((line) => {
-			if (!lyrics?.synced || line.time_ms === undefined) return line.text;
-			const tag = `[${formatLrcTimestamp(line.time_ms)}]`;
-			if (line.words && line.words.length > 0) {
-				const enhanced = line.words
-					.map((w) => `<${formatLrcTimestamp(w.start_ms)}>${w.text}`)
-					.join('');
-				return `${tag}${enhanced}`;
-			}
-			return `${tag}${line.text}`;
-		});
-		const content = [...header, ...body].join('\n');
-		const base = `${now?.artists ? `${now.artists} - ` : ''}${now?.title || 'lyrics'}`
-			.replace(/[<>:"/\\|?*]+/g, '_')
-			.slice(0, 120);
-		const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = `${base}.lrc`;
-		a.click();
-		URL.revokeObjectURL(url);
-	}
-
 	function seekTo(line: api.LyricLine) {
 		if (line.time_ms === undefined) return;
 		const secs = line.time_ms / 1000;
@@ -681,15 +676,48 @@
 							</span>
 						{/if}
 
-						<!-- Romanized reading sub-line -->
+						<!-- Romanized reading sub-line (smaller, sweeps word-by-word with the lyric) -->
 						{#if prefs.showRomanizedLyrics && line.romanized}
-							<p
-								class="mt-1 text-sm font-normal tracking-wide transition-opacity {isHighlight
-									? 'text-foreground/75 opacity-90'
-									: 'text-muted-foreground/55 opacity-65'}"
+							<span
+								class="mt-0.5 block text-[length:max(0.54em,11px)] font-medium tracking-wide leading-snug"
 							>
-								{line.romanized}
-							</p>
+								{#if line.romanized_words && line.romanized_words.length > 0}
+									<span class="inline-flex flex-wrap items-baseline">
+										{#each line.romanized_words as rWord, rwIdx (rwIdx)}
+											{@const rEnd = rWord.text.endsWith(' ')}
+											{@const rClean = rWord.text.trimEnd()}
+											{#if isHighlight}
+												{@const rInfo = getWordRenderInfo(rWord, posMs, currentAnimStyle)}
+												<span
+													class="inline-block bg-clip-text text-transparent [-webkit-text-fill-color:transparent] {rEnd ? 'mr-[0.26em]' : ''} {rInfo.cls}"
+													style="background-image: {rInfo.bg}; {rInfo.style}"
+												>
+													{rClean}
+												</span>
+											{:else}
+												<span
+													class="inline-block {rEnd ? 'mr-[0.26em]' : ''} {isPast
+														? 'text-muted-foreground/35'
+														: 'text-muted-foreground/55'}"
+												>
+													{rClean}
+												</span>
+											{/if}
+										{/each}
+									</span>
+								{:else}
+									<span
+										class={isHighlight
+											? currentAnimStyle === 'spicy'
+												? 'bg-clip-text text-transparent [-webkit-text-fill-color:transparent]'
+												: 'text-foreground/80'
+											: 'text-muted-foreground/55'}
+										style={isHighlight && currentAnimStyle === 'spicy' ? getSpicyLineSweepBg(i, posMs) : undefined}
+									>
+										{line.romanized}
+									</span>
+								{/if}
+							</span>
 						{/if}
 
 						<!-- Translation line rendering -->
@@ -757,58 +785,41 @@
 	<!-- Bottom Dock / Toolbar -->
 	{#if lyrics && !loading && (!compact || lyrics.source === 'Unison' || lyrics.source === 'Karaoke Mugen / kara.moe')}
 		<div class="flex items-center justify-between border-t border-border/40 px-4 py-2 text-xs text-muted-foreground">
-			<div class="flex items-center gap-2.5">
-				{#if lyrics.source === 'Unison'}
-					<a
-						href="https://unison.boidu.dev"
-						target="_blank"
-						rel="external noreferrer"
-						class="hover:text-foreground underline underline-offset-2"
-					>Lyrics from Unison</a>
-				{:else if lyrics.source === 'Limusic'}
-					<span class="inline-flex items-center gap-1.5">
-						<span>Community Lyrics</span>
-						<span class="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
-							Powered by Limusic
-						</span>
-					</span>
+			<div class="flex items-center gap-2.5 min-w-0">
+				{#if compact}
+					{#if lyrics.source === 'Unison'}
+						<a
+							href="https://unison.boidu.dev"
+							target="_blank"
+							rel="external noreferrer"
+							class="hover:text-foreground underline underline-offset-2"
+						>Lyrics from Unison</a>
+					{:else}
+						<span>{lyrics.source.startsWith('Source:') ? lyrics.source : `Lyrics from ${lyrics.source}`}</span>
+					{/if}
 				{:else}
-					<span>{lyrics.source.startsWith('Source:') ? lyrics.source : `Lyrics from ${lyrics.source}`}</span>
-				{/if}
-				{#if !compact}
 					<button
 						onclick={openSelector}
-						class="hover:text-foreground inline-flex items-center gap-1 transition-colors px-1.5 py-0.5 rounded hover:bg-foreground/5 text-[11px]"
-						title="Change lyrics / search other sources"
+						class="group inline-flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-left transition-colors hover:bg-foreground/5 hover:text-foreground"
+						title="Change lyrics source"
 					>
-						<svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-							<path
-								stroke-linecap="round"
-								stroke-linejoin="round"
-								stroke-width="2"
-								d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-							/>
-						</svg>
-						Change source
-					</button>
-					<button
-						onclick={exportLrc}
-						class="hover:text-foreground inline-flex items-center gap-1 transition-colors px-1.5 py-0.5 rounded hover:bg-foreground/5 text-[11px]"
-						title="Export lyrics as .lrc file"
-					>
-						Export LRC
-					</button>
-					<button
-						onclick={() => goto('/lyrics-editor')}
-						class="hover:text-foreground inline-flex items-center gap-1 transition-colors px-1.5 py-0.5 rounded hover:bg-foreground/5 text-[11px]"
-						title="Edit or contribute synced lyrics (Powered by Limusic)"
-					>
-						Contribute
+						{#if lyrics.source === 'Limusic'}
+							<span class="truncate underline decoration-muted-foreground/40 underline-offset-2 group-hover:decoration-foreground">
+								Community Lyrics
+							</span>
+							<span class="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+								Powered by Limusic
+							</span>
+						{:else}
+							<span class="truncate underline decoration-muted-foreground/40 underline-offset-2 group-hover:decoration-foreground">
+								{lyrics.source.startsWith('Source:') ? lyrics.source : `Lyrics from ${lyrics.source}`}
+							</span>
+						{/if}
 					</button>
 					{#if hasRomanized}
 						<button
 							onclick={toggleRomanized}
-							class="inline-flex items-center gap-1 transition-colors px-1.5 py-0.5 rounded text-[11px] {prefs.showRomanizedLyrics
+							class="inline-flex shrink-0 items-center gap-1 transition-colors px-1.5 py-0.5 rounded text-[11px] {prefs.showRomanizedLyrics
 								? 'bg-primary/15 text-primary font-medium'
 								: 'hover:text-foreground hover:bg-foreground/5'}"
 							title="Toggle romanized lyrics"

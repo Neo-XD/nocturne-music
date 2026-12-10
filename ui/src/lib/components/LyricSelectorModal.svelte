@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { goto } from '$app/navigation';
 	import * as api from '$lib/api';
 	import { toast } from '$lib/player.svelte';
 
@@ -321,7 +322,19 @@
 
 			<!-- Footer -->
 			<div class="px-6 py-3 border-t border-border/40 flex justify-between items-center text-xs text-muted-foreground bg-muted/10">
-				<span>Nocturne Lyric Matcher</span>
+				<button
+					type="button"
+					onclick={() => {
+						closeModal();
+						goto('/lyrics-editor');
+					}}
+					class="inline-flex items-center gap-2 rounded-lg border border-border/60 bg-background/60 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+				>
+					<span>Missing lyrics? Contribute &amp; sync</span>
+					<span class="rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+						Powered by Limusic
+					</span>
+				</button>
 				<button
 					onclick={closeModal}
 					class="px-3 py-1.5 rounded-lg hover:bg-foreground/10 text-foreground transition-colors font-medium"

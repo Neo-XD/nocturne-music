@@ -48,11 +48,12 @@ const UNISON_CANDIDATE_LIMIT: usize = 3;
 const MANUAL_PROVIDER_CANDIDATE_LIMIT: usize = 3;
 
 /// Every provider, in the order a fresh install asks them.
-pub const PROVIDERS: [&str; 8] =
-    ["boidu", "lyricsplus", "lrclib", "youtube", "simpmusic", "netease", "qq", "kugou"];
+pub const PROVIDERS: [&str; 9] =
+    ["limusic", "boidu", "lyricsplus", "lrclib", "youtube", "simpmusic", "netease", "qq", "kugou"];
 
 pub fn provider_name(id: &str) -> &'static str {
     match id {
+        "limusic" => "Limusic",
         "boidu" => "Boidu",
         "lyricsplus" => "LyricsPlus",
         "lrclib" => "LRCLIB",
@@ -333,7 +334,8 @@ fn forced_provider() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-pub const DEFAULT_PROVIDERS: [&str; 10] = [
+pub const DEFAULT_PROVIDERS: [&str; 11] = [
+    "limusic",
     "betterlyrics",
     "amll",
     "karaokemugen",
@@ -461,6 +463,7 @@ async fn fetch(state: &AppState, mut req: LyricsRequest) -> (Option<Lyrics>, boo
     // Pinned to one provider: run it alone and report whatever it says, hit or miss.
     if let Some(only) = forced_provider() {
         let hit = match only.as_str() {
+            "limusic" => limusic_get(req).await,
             "betterlyrics" | "boidu" => betterlyrics_get(req).await,
             "youlyplus" | "lyricsplus" => youlyplus_get(req).await,
             "unison" => unison_get(req).await,
@@ -506,6 +509,7 @@ async fn fetch(state: &AppState, mut req: LyricsRequest) -> (Option<Lyrics>, boo
     }
 
     // Cache of already-fetched candidate responses so no provider is hit twice.
+    let mut fetched_limusic: Option<Option<Lyrics>> = None;
     let mut fetched_betterlyrics: Option<Option<Lyrics>> = None;
     let mut fetched_youlyplus: Option<Option<Lyrics>> = None;
     let mut fetched_unison: Option<Option<Lyrics>> = None;
@@ -522,6 +526,20 @@ async fn fetch(state: &AppState, mut req: LyricsRequest) -> (Option<Lyrics>, boo
     // =========================================================================
     for provider in &providers {
         match provider.as_str() {
+            "limusic" => {
+                if fetched_limusic.is_none() {
+                    let hit = limusic_get(req).await;
+                    if hit.is_ok() {
+                        definitive = true;
+                    }
+                    fetched_limusic = Some(hit.ok().flatten());
+                }
+                if let Some(Some(l)) = &fetched_limusic {
+                    if has_genuine_word_timings(l) {
+                        return (Some(l.clone()), true);
+                    }
+                }
+            }
             "betterlyrics" | "boidu" => {
                 if state.db.get_setting("lyrics_boidu").as_deref() != Some("false")
                     && state.db.get_setting("lyrics_betterlyrics").as_deref() != Some("false")
@@ -664,6 +682,20 @@ async fn fetch(state: &AppState, mut req: LyricsRequest) -> (Option<Lyrics>, boo
     // =========================================================================
     for provider in &providers {
         match provider.as_str() {
+            "limusic" => {
+                if fetched_limusic.is_none() {
+                    let hit = limusic_get(req).await;
+                    if hit.is_ok() {
+                        definitive = true;
+                    }
+                    fetched_limusic = Some(hit.ok().flatten());
+                }
+                if let Some(Some(l)) = &fetched_limusic {
+                    if is_line_synced(l) {
+                        return (Some(l.clone()), true);
+                    }
+                }
+            }
             "betterlyrics" | "boidu" => {
                 if state.db.get_setting("lyrics_boidu").as_deref() != Some("false")
                     && state.db.get_setting("lyrics_betterlyrics").as_deref() != Some("false")
@@ -845,6 +877,11 @@ async fn fetch(state: &AppState, mut req: LyricsRequest) -> (Option<Lyrics>, boo
     // 1. Any unsynced hit from earlier fetched word/line providers in priority order
     for provider in &providers {
         match provider.as_str() {
+            "limusic" => {
+                if let Some(Some(l)) = fetched_limusic.take() {
+                    return (Some(l), true);
+                }
+            }
             "betterlyrics" | "boidu" => {
                 if let Some(Some(l)) = fetched_betterlyrics.take() {
                     return (Some(l), req.duration.is_some());
@@ -1007,6 +1044,113 @@ pub(crate) fn limusic_to_lyrics(a: LimusicAnswer) -> Option<Lyrics> {
 
 pub(crate) fn filed_id(_state: &AppState, video_id: &str) -> String {
     video_id.to_owned()
+}
+
+async fn limusic_get(req: &LyricsRequest) -> Result<Option<Lyrics>, reqwest::Error> {
+    let vid = req.video_id.trim();
+    if vid.is_empty() || vid.starts_with("LOCAL:") {
+        return Ok(None);
+    }
+    let url = format!("{}/v1/lyrics/{}", limusic_root(), vid);
+    let mut query: Vec<(&str, String)> = Vec::new();
+    if !req.title.trim().is_empty() && !req.artists.trim().is_empty() {
+        if let Some(d) = req.duration {
+            query.push(("title", req.title.trim().to_string()));
+            query.push(("artist", req.artists.trim().to_string()));
+            query.push(("duration", format!("{}", d.round() as u64)));
+        }
+    }
+    let mut rb = crate::http::client()
+        .get(&url)
+        .header("User-Agent", LRCLIB_UA)
+        .timeout(Duration::from_secs(5));
+    if !query.is_empty() {
+        rb = rb.query(&query);
+    }
+    let resp = rb.send().await?;
+    if resp.status().as_u16() == 404 {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Ok(None);
+    }
+    let answer: LimusicAnswer = match resp.json().await {
+        Ok(a) => a,
+        Err(_) => return Ok(None),
+    };
+    Ok(limusic_to_lyrics(answer))
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EditorStart {
+    pub lyrics: Option<Lyrics>,
+    pub base_revision: Option<i64>,
+}
+
+pub async fn editor_start(state: &AppState, req: LyricsRequest) -> EditorStart {
+    let base_revision = crate::limusic::live_revision(&req.video_id).await.ok().flatten();
+    let live = crate::limusic::live_lyrics(&req.video_id).await;
+    let lyrics = match live {
+        Some(l) => Some(l),
+        None => get_lyrics(state, req).await,
+    };
+    EditorStart { lyrics, base_revision }
+}
+
+pub async fn editor_source(
+    state: &AppState,
+    req: LyricsRequest,
+    provider: &str,
+) -> Result<Option<Lyrics>, String> {
+    let p = provider.trim().to_ascii_lowercase();
+    let hit = match p.as_str() {
+        "limusic" => limusic_get(&req).await.map_err(|e| e.to_string())?,
+        "betterlyrics" | "boidu" => betterlyrics_get(&req).await.map_err(|e| e.to_string())?,
+        "youlyplus" | "lyricsplus" => youlyplus_get(&req).await.map_err(|e| e.to_string())?,
+        "unison" => unison_get(&req).await.map_err(|e| e.to_string())?,
+        "amll" => amll_get(&req).await.map_err(|e| e.to_string())?,
+        "karaokemugen" => karaoke_mugen_get(&req).await.map_err(|e| e.to_string())?,
+        "paxsenix" => paxsenix_get(&req).await.map_err(|e| e.to_string())?,
+        "lrclib" => {
+            lrclib_get(&req).await.map_err(|e| e.to_string())?.as_ref().and_then(lrclib_to_lyrics)
+        }
+        "qq" => qqmusic_get(&req).await.map_err(|e| e.to_string())?,
+        "kugou" => kugou_get(&req).await.map_err(|e| e.to_string())?,
+        "ytm" | "youtube" => youtube_music_manual_lyrics(state, &req.video_id).await,
+        _ => None,
+    };
+    Ok(hit)
+}
+
+pub fn parse_file(text: &str) -> Result<Vec<LyricLine>, String> {
+    if text.len() > 1024 * 1024 {
+        return Err("too_large".into());
+    }
+    Ok(parse_lrc_or_ttml(text))
+}
+
+pub fn to_elrc(lines: &[LyricLine]) -> String {
+    let fmt = |ms: u64| {
+        let mins = ms / 60_000;
+        let secs = (ms % 60_000) / 1000;
+        let cs = (ms % 1000) / 10;
+        format!("{mins:02}:{secs:02}.{cs:02}")
+    };
+    lines
+        .iter()
+        .map(|l| match l.time_ms {
+            Some(t) => match &l.words {
+                Some(ws) if !ws.is_empty() => {
+                    let body: String =
+                        ws.iter().map(|w| format!("<{}>{}", fmt(w.start_ms), w.text)).collect();
+                    format!("[{}]{}", fmt(t), body)
+                }
+                _ => format!("[{}]{}", fmt(t), l.text),
+            },
+            None => l.text.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub(crate) const LRCLIB_UA: &str =
@@ -3514,6 +3658,7 @@ fn manual_search_request(
 
 #[derive(Debug, Clone)]
 enum ManualSearchProvider {
+    Limusic,
     BetterLyrics,
     YouLyPlus,
     Unison,
@@ -3531,6 +3676,7 @@ impl ManualSearchProvider {
     #[cfg(test)]
     fn key(&self) -> &str {
         match self {
+            Self::Limusic => "limusic",
             Self::BetterLyrics => "betterlyrics",
             Self::YouLyPlus => "youlyplus",
             Self::Unison => "unison",
@@ -3561,6 +3707,7 @@ fn manual_search_providers(
             continue;
         }
         let provider = match key.as_str() {
+            "limusic" => Some(ManualSearchProvider::Limusic),
             "betterlyrics" => Some(ManualSearchProvider::BetterLyrics),
             "youlyplus" => Some(ManualSearchProvider::YouLyPlus),
             "unison" => Some(ManualSearchProvider::Unison),
@@ -3597,6 +3744,21 @@ async fn search_manual_provider(
     let mut candidates = Vec::new();
 
     match provider {
+        ManualSearchProvider::Limusic => {
+            if let Ok(Some(lyrics)) = limusic_get(req).await {
+                if let Some(candidate) = rank_candidate(
+                    req,
+                    "limusic-community".into(),
+                    "Limusic".into(),
+                    "limusic".into(),
+                    provider_priority,
+                    CandidateMetadata::default(),
+                    lyrics,
+                ) {
+                    candidates.push(candidate);
+                }
+            }
+        }
         ManualSearchProvider::BetterLyrics => {
             if !req.title.trim().is_empty() && !req.artists.trim().is_empty() {
                 if let Ok(Some(lyrics)) = betterlyrics_get(req).await {

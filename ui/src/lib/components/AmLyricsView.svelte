@@ -42,10 +42,12 @@
 		':not(.prev-2):not(.prev-3):not(.next-2):not(.next-3):not(.lyrics-gap) { opacity: 0.46; }';
 
 	const SIZING =
-		':host([data-full]) .lyrics-container { --lyplus-font-size-base: clamp(26px, 2.4vw, 40px); --am-lyrics-line-height: 1.22; --am-lyrics-line-spacing: 0.7em; --lyrics-scroll-padding-top: 30%; --am-lyrics-inline-padding: 28px; }' +
-		':host([data-compact]) .lyrics-container { --lyplus-font-size-base: 14px; --am-lyrics-line-height: 1.3; --am-lyrics-line-spacing: 0.55em; --lyrics-scroll-padding-top: 28%; --am-lyrics-inline-padding: 8px; scrollbar-width: none; }' +
+		':host([data-full]) .lyrics-container { --lyplus-font-size-base: clamp(26px, 2.4vw, 40px); --lyplus-font-size-subtext: 0.52em; --am-lyrics-line-height: 1.22; --am-lyrics-line-spacing: 0.7em; --lyrics-scroll-padding-top: 30%; --am-lyrics-inline-padding: 28px; }' +
+		':host([data-compact]) .lyrics-container { --lyplus-font-size-base: 14px; --lyplus-font-size-subtext: 0.68em; --am-lyrics-line-height: 1.3; --am-lyrics-line-spacing: 0.55em; --lyrics-scroll-padding-top: 28%; --am-lyrics-inline-padding: 8px; scrollbar-width: none; }' +
 		':host([data-compact]) .lyrics-container::-webkit-scrollbar { display: none; }' +
-		':host(:not([data-full]):not([data-compact])) .lyrics-container { --lyplus-font-size-base: 21px; --am-lyrics-line-height: 1.25; --am-lyrics-line-spacing: 0.65em; --lyrics-scroll-padding-top: 28%; --am-lyrics-inline-padding: 16px; }';
+		':host(:not([data-full]):not([data-compact])) .lyrics-container { --lyplus-font-size-base: 21px; --lyplus-font-size-subtext: 0.54em; --am-lyrics-line-height: 1.25; --am-lyrics-line-spacing: 0.65em; --lyrics-scroll-padding-top: 28%; --am-lyrics-inline-padding: 16px; }' +
+		'.lyrics-romanization-container { font-size: var(--lyplus-font-size-subtext, 0.52em) !important; font-weight: 500; opacity: 0.75; padding-top: 0.16em !important; }' +
+		'.romanized-line { font-size: var(--lyplus-font-size-subtext, 0.52em) !important; opacity: 0.72; }';
 
 	// Timestamped player reading shared with the RAF loop without triggering Svelte reactivity per frame.
 	let latestPosMs = 0;

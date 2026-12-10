@@ -132,16 +132,18 @@
 		openDownloadPage
 	} from '$lib/updater.svelte';
 	import { goto } from '$app/navigation';
-	import {
-		limusicState,
-		refreshLimusicAccount,
-		startLimusicSignIn,
-		cancelLimusicSignIn,
-		signOutLimusic
-	} from '$lib/limusic.svelte';
+	import { t } from '$lib/i18n.svelte';
+	import { limusic } from '$lib/limusic.svelte';
+	import { listDrafts } from '$lib/lyricsedit';
+	import LimusicAccountSettings from '$lib/components/LimusicAccountSettings.svelte';
+	import LimusicNotes from '$lib/components/LimusicNotes.svelte';
+	import LyricsDraftsDialog from '$lib/components/LyricsDraftsDialog.svelte';
 	import { getVersion } from '@tauri-apps/api/app';
 
-	type TabId = 'general' | 'themes' | 'playback' | 'addons' | 'spotify' | 'discord' | 'scrobbling' | 'sync' | 'performance' | 'lyrics' | 'keybindings' | 'data' | 'about';
+	let draftsOpen = $state(false);
+	let draftCount = $state(0);
+
+	type TabId = 'general' | 'themes' | 'playback' | 'addons' | 'spotify' | 'discord' | 'scrobbling' | 'sync' | 'performance' | 'lyrics' | 'contributing' | 'keybindings' | 'data' | 'about';
 	type TabSection = 'App' | 'Audio & Playback' | 'Integrations' | 'System';
 	const TABS: { id: TabId; section: TabSection; label: string; hint: string; icon?: typeof Settings02Icon; customIcon?: any }[] = [
 		{ id: 'general', section: 'App', label: 'General', hint: 'History, integrations and how the app starts.', icon: Settings02Icon },
@@ -149,6 +151,7 @@
 		{ id: 'keybindings', section: 'App', label: 'Keybindings', hint: 'In-app shortcuts and system-wide global hotkeys.', icon: KeyboardIcon },
 		{ id: 'playback', section: 'Audio & Playback', label: 'Playback', hint: 'Quality, queue behaviour and stream clients.', icon: PlayCircleIcon },
 		{ id: 'lyrics', section: 'Audio & Playback', label: 'Lyrics', hint: 'Provider priority, sources and synchronization.', icon: Mic01Icon },
+		{ id: 'contributing', section: 'Audio & Playback', label: 'Contribute', hint: 'Sync and share community lyrics (Powered by Limusic).', icon: Edit02Icon },
 		{ id: 'addons', section: 'Audio & Playback', label: 'Streaming Addons', hint: 'Community extensions to resolve FLAC, Hi-Res, and Dolby Atmos audio.', icon: Link04Icon },
 		{ id: 'sync', section: 'Integrations', label: 'Nocturne Sync', hint: 'Pair and control playback across PC and mobile devices.', icon: Wifi01Icon },
 		{ id: 'spotify', section: 'Integrations', label: 'Spotify Mode (Experimental)', hint: 'Experimental: Soloist Lossless + librespot 320 kbps engine (may interfere with Nocturne Sync).', customIcon: SpotifyIcon },
@@ -195,8 +198,9 @@
 		{ tab: 'performance', title: 'Ultra-Low RAM Usage', keywords: 'ram memory tray unload webview suspend background timers' },
 		{ tab: 'performance', title: 'Reduce Motion & Blur', keywords: 'gpu hardware acceleration lag fps' },
 		{ tab: 'lyrics', title: 'Lyrics Animation Style', keywords: 'am-lyrics mobile spicy og static' },
-		{ tab: 'lyrics', title: 'Lyrics Providers & Priority', keywords: 'lrclib musixmatch unison karaoke mugen' },
+		{ tab: 'lyrics', title: 'Lyrics Providers & Priority', keywords: 'limusic lrclib musixmatch unison karaoke mugen' },
 		{ tab: 'lyrics', title: 'Hide Chinese Translations', keywords: 'english translation filter' },
+		{ tab: 'contributing', title: 'Contribute Lyrics (Powered by Limusic)', keywords: 'contribute sync editor review drafts limusic community' },
 		{ tab: 'keybindings', title: 'Keyboard Shortcuts & Global Hotkeys', keywords: 'keys bind media controls' },
 		{ tab: 'data', title: 'Caches, Downloads & Storage', keywords: 'clear cache audio disk proxy' },
 		{ tab: 'about', title: 'Version & Check for Updates', keywords: 'changelog github release' },
@@ -556,7 +560,7 @@
 	let tab = $state<TabId>('general');
 	$effect(() => {
 		if (ui.settingsFocus) {
-			tab = ui.settingsFocus;
+			tab = ui.settingsFocus === 'limusic' ? 'contributing' : ui.settingsFocus;
 			ui.settingsFocus = null;
 		}
 	});
@@ -858,6 +862,12 @@
 
 	const ALL_PROVIDERS: Omit<LyricsProviderInfo, 'enabled'>[] = [
 		{
+			id: 'limusic',
+			name: 'Limusic',
+			description: 'Community-synced word-by-word lyrics (Powered by Limusic).',
+			badge: 'Community'
+		},
+		{
 			id: 'betterlyrics',
 			name: 'Better Lyrics',
 			description: 'High-precision syllable-by-syllable & word-level synchronized lyrics (TTML/eLRC).',
@@ -923,6 +933,7 @@
 
 	function initLyricsProviders(saved?: string) {
 		const defaultIds = [
+			'limusic',
 			'betterlyrics',
 			'amll',
 			'karaokemugen',
@@ -3273,62 +3284,84 @@
 							</div>
 						</section>
 
-					{:else if tab === 'lyrics'}
+					{:else if tab === 'contributing'}
+						<div class="mb-4 flex items-center justify-between px-1">
+							<p class="text-xs text-muted-foreground">
+								Sync and submit community lyrics directly from Nocturne.
+							</p>
+							<span class="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[10px] font-medium text-primary">
+								Powered by Limusic
+							</span>
+						</div>
+
 						<section class={GROUP}>
-							<div class="mb-3 flex items-center justify-between px-1">
-								<div class="flex items-center gap-2">
-									<h3 class="{LABEL} mb-0">Community Lyrics</h3>
-									<span class="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
-										Powered by Limusic
-									</span>
-								</div>
-								<Button variant="ghost" size="sm" onclick={refreshLimusicAccount} disabled={limusicState.loading}>
-									{limusicState.loading ? 'Refreshing…' : 'Refresh'}
-								</Button>
-							</div>
-							<div class="{CARD} p-4 space-y-3">
-								<p class="text-xs text-muted-foreground">
-									Sync and submit community lyrics for any song, or review submissions from other listeners.
-								</p>
-								<div class="flex flex-wrap items-center gap-2">
+							<h3 class={LABEL}>{t('limusic.account')}</h3>
+							<LimusicAccountSettings />
+						</section>
+
+						<LimusicNotes group={GROUP} label={LABEL} />
+
+						<section class={GROUP}>
+							<h3 class={LABEL}>{t('limusic.drafts.title')}</h3>
+							<div data-settings-card class={CARD}>
+								<div class="flex items-center justify-between gap-4 px-4 py-3">
+									<div class="min-w-0 flex-1">
+										<p class="text-xs font-medium text-foreground">{t('limusic.drafts.title')}</p>
+										<p class="mt-0.5 text-xs text-muted-foreground">
+											{draftCount > 0
+												? t('limusic.drafts.count', { count: String(draftCount) })
+												: t('limusic.drafts.hint')}
+										</p>
+									</div>
 									<Button
-										size="sm"
-										variant="default"
-										onclick={() => {
-											ui.settingsOpen = false;
-											goto('/lyrics-editor');
-										}}
-									>
-										Open Lyrics Editor
-									</Button>
-									<Button
-										size="sm"
 										variant="outline"
+										size="sm"
 										onclick={() => {
-											ui.settingsOpen = false;
-											goto('/review');
+											draftCount = listDrafts(Object.entries(localStorage)).length;
+											draftsOpen = true;
 										}}
 									>
-										Open Review Queue
+										Manage
 									</Button>
-									{#if limusicState.signedIn}
-										<Button size="sm" variant="ghost" onclick={signOutLimusic}>
-											Sign out ({limusicState.handle ? `@${limusicState.handle}` : 'Anonymous'})
-										</Button>
-									{:else if limusicState.pendingCode}
-										<span class="text-xs font-mono text-primary">Code: {limusicState.pendingCode}</span>
-										<Button size="sm" variant="ghost" onclick={cancelLimusicSignIn}>Cancel</Button>
-									{:else}
-										{#each limusicState.providers.length ? limusicState.providers : ['github', 'discord'] as prov (prov)}
-											<Button size="sm" variant="secondary" onclick={() => startLimusicSignIn(prov)}>
-												Sign in with {prov[0].toUpperCase() + prov.slice(1)}
-											</Button>
-										{/each}
-									{/if}
 								</div>
 							</div>
 						</section>
 
+						<section class={GROUP}>
+							<h3 class={LABEL}>{t('limusic.how_title')}</h3>
+							<div data-settings-card class={CARD}>
+								<div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+									<p class="min-w-40 flex-1 text-xs text-muted-foreground">
+										{t('limusic.open_editor_hint')}
+									</p>
+									<div class="flex items-center gap-2">
+										<Button
+											size="sm"
+											onclick={() => {
+												ui.settingsOpen = false;
+												goto('/lyrics-editor');
+											}}
+										>
+											{t('limusic.open_editor')}
+										</Button>
+										{#if limusic.account?.can_review}
+											<Button
+												size="sm"
+												variant="outline"
+												onclick={() => {
+													ui.settingsOpen = false;
+													goto('/review');
+												}}
+											>
+												Review Queue
+											</Button>
+										{/if}
+									</div>
+								</div>
+							</div>
+						</section>
+
+					{:else if tab === 'lyrics'}
 						<section class={GROUP}>
 							<div class="mb-3 px-1">
 								<h3 class={LABEL}>Lyrics Animation Style</h3>
@@ -5360,3 +5393,5 @@
 		>{appLogsText}</pre>
 	</div>
 {/snippet}
+
+<LyricsDraftsDialog bind:open={draftsOpen} onchange={() => (draftCount = listDrafts(Object.entries(localStorage)).length)} />
