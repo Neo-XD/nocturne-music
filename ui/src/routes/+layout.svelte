@@ -112,13 +112,20 @@
 			? Math.min(650, Math.max(280, parseInt(localStorage.getItem('nowPlayingSidebarWidth') || '384', 10) || 384))
 			: 384
 	);
+	let lyricsSidebarWidth = $state(
+		browser
+			? Math.min(650, Math.max(280, parseInt(localStorage.getItem('lyricsSidebarWidth') || '320', 10) || 320))
+			: 320
+	);
+	let lyricsExpanded = $state(false);
 	let isResizingSidebar = $state(false);
 
 	const currentSidebarWidth = $derived.by(() => {
 		if (!activeRightSidebar) return 0;
 		if (activeRightSidebar === 'np') return npSidebarWidth;
+		if (activeRightSidebar === 'lyrics') return lyricsSidebarWidth;
 		if (activeRightSidebar === 'devices') return 352;
-		return 320; // queue & lyrics
+		return 320; // queue
 	});
 
 	const queueOpen = $derived(!tabbed && activeRightSidebar === 'queue');
@@ -316,21 +323,29 @@
 			<VideoSurface />
 			{#if np.open && playback.now}<NowPlaying {queueOpen} {lyricsOpen} />{/if}
 			{#if activeRightSidebar && (activeRightSidebar !== 'np' || (allowsNowPlayingSidebar && playback.now && !np.open))}
+				{@const isExpandedLyrics = activeRightSidebar === 'lyrics' && lyricsExpanded}
 				<div
-					class="relative z-20 flex h-full shrink-0 flex-col overflow-hidden {isResizingSidebar
-						? 'transition-none'
-						: 'transition-[width] duration-250 ease-out'}"
-					style="width: min({currentSidebarWidth}px, 50vw);"
+					class={isExpandedLyrics
+						? 'contents'
+						: `relative z-20 flex h-full shrink-0 flex-col overflow-hidden ${isResizingSidebar
+								? 'transition-none'
+								: 'transition-[width] duration-250 ease-out'}`}
+					style={isExpandedLyrics ? undefined : `width: min(${currentSidebarWidth}px, 50vw);`}
 					transition:slide={{ axis: 'x', duration: 250, easing: cubicOut }}
 				>
-					<div class="relative h-full w-full overflow-hidden">
+					<div class={isExpandedLyrics ? 'contents' : 'relative h-full w-full overflow-hidden'}>
 						{#key activeRightSidebar}
 							<div
-								class="h-full w-full"
+								class={isExpandedLyrics ? 'contents' : 'h-full w-full'}
 								in:fly={{ x: 28, duration: 220, easing: cubicOut }}
 							>
 								{#if activeRightSidebar === 'lyrics'}
-									<LyricsPanel onClose={() => closeRightSidebar('lyrics')} />
+									<LyricsPanel
+										onClose={() => closeRightSidebar('lyrics')}
+										onWidthChange={(w) => (lyricsSidebarWidth = w)}
+										onResizingChange={(r) => (isResizingSidebar = r)}
+										onExpandedChange={(e) => (lyricsExpanded = e)}
+									/>
 								{:else if activeRightSidebar === 'queue'}
 									<QueuePanel onClose={() => closeRightSidebar('queue')} />
 								{:else if activeRightSidebar === 'devices'}
