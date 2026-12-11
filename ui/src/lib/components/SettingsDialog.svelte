@@ -151,7 +151,7 @@
 		{ id: 'keybindings', section: 'App', label: 'Keybindings', hint: 'In-app shortcuts and system-wide global hotkeys.', icon: KeyboardIcon },
 		{ id: 'playback', section: 'Audio & Playback', label: 'Playback', hint: 'Quality, queue behaviour and stream clients.', icon: PlayCircleIcon },
 		{ id: 'lyrics', section: 'Audio & Playback', label: 'Lyrics', hint: 'Provider priority, sources and synchronization.', icon: Mic01Icon },
-		{ id: 'contributing', section: 'Audio & Playback', label: 'Contribute', hint: 'Sync and share community lyrics (Powered by Limusic).', icon: Edit02Icon },
+		{ id: 'contributing', section: 'Audio & Playback', label: 'Contribute', hint: '', icon: Edit02Icon },
 		{ id: 'addons', section: 'Audio & Playback', label: 'Streaming Addons', hint: 'Community extensions to resolve FLAC, Hi-Res, and Dolby Atmos audio.', icon: Link04Icon },
 		{ id: 'sync', section: 'Integrations', label: 'Nocturne Sync', hint: 'Pair and control playback across PC and mobile devices.', icon: Wifi01Icon },
 		{ id: 'spotify', section: 'Integrations', label: 'Spotify Mode (Experimental)', hint: 'Experimental: Soloist Lossless + librespot 320 kbps engine (may interfere with Nocturne Sync).', customIcon: SpotifyIcon },
@@ -864,7 +864,7 @@
 		{
 			id: 'limusic',
 			name: 'Limusic',
-			description: 'Community-synced word-by-word lyrics (Powered by Limusic).',
+			description: 'Community-synced word-by-word lyrics.',
 			badge: 'Community'
 		},
 		{

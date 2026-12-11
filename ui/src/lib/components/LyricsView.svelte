@@ -803,18 +803,9 @@
 						class="group inline-flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-left transition-colors hover:bg-foreground/5 hover:text-foreground"
 						title="Change lyrics source"
 					>
-						{#if lyrics.source === 'Limusic'}
-							<span class="truncate underline decoration-muted-foreground/40 underline-offset-2 group-hover:decoration-foreground">
-								Community Lyrics
-							</span>
-							<span class="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
-								Powered by Limusic
-							</span>
-						{:else}
-							<span class="truncate underline decoration-muted-foreground/40 underline-offset-2 group-hover:decoration-foreground">
-								{lyrics.source.startsWith('Source:') ? lyrics.source : `Lyrics from ${lyrics.source}`}
-							</span>
-						{/if}
+						<span class="truncate underline decoration-muted-foreground/40 underline-offset-2 group-hover:decoration-foreground">
+							{lyrics.source.startsWith('Source:') ? lyrics.source : `Lyrics from ${lyrics.source}`}
+						</span>
 					</button>
 					{#if hasRomanized}
 						<button
