@@ -204,10 +204,10 @@
 <aside
 	style="{prefs.appLayout === 'applemusic'
 		? `height: 100%; width: ${collapsed ? '76px' : '236px'};`
-		: `${prefs.floatingSidebarLeft ? 'height: calc(100% - 1rem);' : 'height: 100%;'} width: ${collapsed ? '4rem' : `${ui.sidebarWidth}px`};`} contain: layout style; transform: translateZ(0);"
-	class="relative z-30 flex shrink-0 flex-col overflow-hidden p-3 text-sidebar-foreground will-change-[width] {isResizing
-		? 'transition-none'
-		: 'transition-[width,border-radius,margin] duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)]'} {prefs.appLayout === 'applemusic'
+		: `${prefs.floatingSidebarLeft ? 'height: calc(100% - 1rem);' : 'height: 100%;'} width: ${collapsed ? '64px' : `${ui.sidebarWidth}px`};`} contain: layout style; transform: translateZ(0); {isResizing
+		? 'transition: none;'
+		: 'transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 240ms cubic-bezier(0.22, 1, 0.36, 1), margin 240ms cubic-bezier(0.22, 1, 0.36, 1);'}"
+	class="relative z-30 flex shrink-0 flex-col overflow-hidden p-3 text-sidebar-foreground will-change-[width] {prefs.appLayout === 'applemusic'
 		? 'bg-sidebar/75 dark:bg-black/35 backdrop-blur-xl border-r border-border/50 dark:border-white/[0.08] rounded-none m-0 shadow-none'
 		: prefs.floatingSidebarLeft
 			? 'app-floating-panel m-2 rounded-2xl border border-border/70 shadow-xl backdrop-blur-xl bg-sidebar/80'

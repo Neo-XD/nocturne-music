@@ -1577,7 +1577,7 @@ html.theme-transition .bg-muted {
 	--ease-fluid: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-[data-app-layout="default"] .app-floating-panel {
+[data-app-layout="default"] .app-floating-panel:not(aside) {
 	transition:
 		transform 260ms var(--ease-fluid),
 		box-shadow 260ms var(--ease-fluid),
