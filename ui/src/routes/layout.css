@@ -1572,7 +1572,59 @@ html.theme-transition .bg-muted {
 	transform: rotate(6deg) translateY(-0.375rem);
 }
 
-/* Layout Presets */
+/* Layout Presets & Fluid Nocturne Motion */
+:root {
+	--ease-fluid: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-app-layout="default"] .app-floating-panel {
+	transition:
+		transform 260ms var(--ease-fluid),
+		box-shadow 260ms var(--ease-fluid),
+		border-color 220ms var(--ease-fluid),
+		background-color 220ms var(--ease-fluid);
+}
+
+[data-app-layout="default"] main a,
+[data-app-layout="default"] main button {
+	transition-timing-function: var(--ease-fluid);
+}
+
+[data-app-layout="default"] aside a,
+[data-app-layout="default"] aside button {
+	transition:
+		transform 180ms var(--ease-fluid),
+		background-color 180ms var(--ease-fluid),
+		color 180ms var(--ease-fluid),
+		opacity 180ms var(--ease-fluid);
+}
+
+[data-app-layout="default"] aside a:active,
+[data-app-layout="default"] aside button:active {
+	transform: scale(0.975);
+}
+
+[data-app-layout="default"] footer button {
+	transition:
+		transform 180ms var(--ease-fluid),
+		background-color 180ms var(--ease-fluid),
+		color 180ms var(--ease-fluid);
+}
+
+[data-app-layout="default"] footer button:active {
+	transform: scale(0.92);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	[data-app-layout="default"] .app-floating-panel,
+	[data-app-layout="default"] aside a,
+	[data-app-layout="default"] aside button,
+	[data-app-layout="default"] footer button {
+		transition: none !important;
+		transform: none !important;
+	}
+}
+
 [data-app-layout="spotify"] {
 	--radius: 0.5rem;
 }

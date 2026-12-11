@@ -190,179 +190,179 @@
 <footer
 	onpointerdown={(e) => (pressedControl = isControl(e.target))}
 	onclick={onBarClick}
-	class="transition-all duration-200 select-none {prefs.appLayout === 'applemusic'
-		? 'relative flex items-center justify-between gap-3 px-5 py-2.5 min-h-[58px] rounded-full border border-border/80 bg-card/85 dark:bg-[#1c1c1e]/90 shadow-[0_12px_40px_rgba(0,0,0,0.35)] backdrop-blur-2xl ring-1 ring-white/10 overflow-hidden w-full ' + (playback.now ? 'max-w-4xl' : 'max-w-lg')
+	class="transition-all duration-300 ease-out select-none {prefs.appLayout === 'applemusic'
+		? 'relative flex h-14 items-center justify-between gap-2.5 px-4 rounded-full border border-border/70 dark:border-white/[0.14] bg-card/78 dark:bg-[#18181b]/74 shadow-[0_14px_38px_rgba(0,0,0,0.38)] backdrop-blur-2xl w-full ' + (playback.now ? 'max-w-[668px]' : 'max-w-[380px]')
 		: prefs.floatingPlayerBar
 			? 'app-floating-panel mx-2 mb-2 rounded-2xl border border-border/70 bg-card/80 shadow-2xl backdrop-blur-xl flex items-center gap-2 px-2 py-2.5 sm:gap-4 sm:px-4 sm:py-3'
 			: 'border-t border-border/60 bg-card flex items-center gap-2 px-2 py-2.5 sm:gap-4 sm:px-4 sm:py-3'}"
-
-
-
 >
 	{#if prefs.appLayout === 'applemusic'}
-		{#if playback.now}
-			<!-- Apple Music Seekbar along the top of the pill -->
-			<div
-				class="group/applescrub absolute top-0 left-0 right-0 h-1.5 hover:h-2 cursor-pointer z-30 transition-all"
-				data-no-bar-click
-			>
-				<div class="relative h-full w-full bg-foreground/10">
-					<div
-						class="h-full bg-rose-500 transition-all duration-75 relative"
-						style="width: {playback.duration ? (shownPosition / playback.duration) * 100 : 0}%"
-					>
-						<div class="opacity-0 group-hover/applescrub:opacity-100 absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 size-3 rounded-full bg-rose-400 shadow transition-opacity"></div>
-					</div>
-				</div>
-				<input
-					type="range"
-					class="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-					min="0"
-					max={playback.duration || 0}
-					value={shownPosition}
-					oninput={onSeekInput}
-					onchange={onSeekCommit}
-					aria-label="Seek"
-				/>
-			</div>
-		{/if}
-
-		<!-- Apple Music Floating Rounded Pill Dock -->
-		<div class="flex items-center justify-between gap-3 w-full" data-ctx>
-			<!-- Left: Transport Controls -->
-			<div class="flex items-center gap-1 shrink-0">
+		<!-- BitChord / Sonora 56px Frosted Glass Capsule -->
+		<div class="flex h-full w-full items-center justify-between gap-2.5" data-ctx>
+			<!-- Left: Glyph-only transport (shuffle | prev · play · next | repeat) -->
+			<div class="flex items-center gap-0.5 shrink-0">
 				{#if prefs.visibleIcons.playerbar.shuffle}
-					<Button
-						variant="ghost"
-						size="icon-sm"
+					<button
+						type="button"
 						onclick={() => api.toggleShuffle()}
 						aria-label="Shuffle"
 						aria-pressed={shuffleOn}
-						class="relative text-muted-foreground hover:text-foreground h-9 w-9"
+						title={shuffleOn ? 'Shuffle on' : 'Shuffle'}
+						class="hidden sm:flex h-7 w-7 items-center justify-center rounded-full transition-all duration-150 hover:text-foreground active:scale-90 cursor-pointer {shuffleOn ? 'text-primary' : 'text-muted-foreground'}"
 					>
-						<HugeiconsIcon icon={ShuffleIcon} class="h-4.5 w-4.5 {shuffleOn ? 'text-rose-500' : ''}" />
-					</Button>
+						<HugeiconsIcon icon={ShuffleIcon} class="h-4 w-4" />
+					</button>
 				{/if}
-				<Button variant="ghost" size="icon-sm" onclick={() => handlePrevTrack()} aria-label="Previous" class="h-9 w-9">
-					<HugeiconsIcon icon={PreviousIcon} class="h-5 w-5" />
-				</Button>
-				<Button
-					variant="default"
-					size="icon"
-					class="rounded-full size-10 bg-foreground text-background hover:scale-105 transition-transform"
+				<button
+					type="button"
+					onclick={() => handlePrevTrack()}
+					aria-label="Previous"
+					title="Previous"
+					class="flex h-7 w-7 items-center justify-center rounded-full text-foreground/80 transition-all duration-150 hover:text-foreground active:scale-90 cursor-pointer"
+				>
+					<HugeiconsIcon icon={PreviousIcon} class="h-4.5 w-4.5" />
+				</button>
+				<button
+					type="button"
 					onclick={() => handleTogglePause()}
-					aria-label="Play/pause"
+					aria-label={playback.paused ? 'Play' : 'Pause'}
+					title={playback.paused ? 'Play' : 'Pause'}
+					class="flex h-8 w-8 items-center justify-center rounded-full text-foreground transition-all duration-150 hover:scale-110 active:scale-90 cursor-pointer"
 				>
 					<HugeiconsIcon icon={PauseIcon} altIcon={PlayIcon} showAlt={playback.paused} class="h-5 w-5" />
-				</Button>
-				<Button variant="ghost" size="icon-sm" onclick={() => handleNextTrack()} aria-label="Next" class="h-9 w-9">
-					<HugeiconsIcon icon={NextIcon} class="h-5 w-5" />
-				</Button>
+				</button>
+				<button
+					type="button"
+					onclick={() => handleNextTrack()}
+					aria-label="Next"
+					title="Next"
+					class="flex h-7 w-7 items-center justify-center rounded-full text-foreground/80 transition-all duration-150 hover:text-foreground active:scale-90 cursor-pointer"
+				>
+					<HugeiconsIcon icon={NextIcon} class="h-4.5 w-4.5" />
+				</button>
 				{#if prefs.visibleIcons.playerbar.repeat}
-					<Button
-						variant="ghost"
-						size="icon-sm"
+					<button
+						type="button"
 						onclick={cycleRepeat}
 						aria-label="Repeat: {repeat}"
 						aria-pressed={repeat !== 'off'}
-						class="relative text-muted-foreground hover:text-foreground h-9 w-9"
+						title="Repeat: {repeat}"
+						class="hidden sm:flex h-7 w-7 items-center justify-center rounded-full transition-all duration-150 hover:text-foreground active:scale-90 cursor-pointer {repeat !== 'off' ? 'text-primary' : 'text-muted-foreground'}"
 					>
 						<HugeiconsIcon
 							icon={RepeatIcon}
 							altIcon={RepeatOne01Icon}
 							showAlt={repeat === 'one'}
-							class="h-4.5 w-4.5 {repeat !== 'off' ? 'text-rose-500' : ''}"
+							class="h-4 w-4"
 						/>
-					</Button>
+					</button>
 				{/if}
 			</div>
 
-			<!-- Center: Artwork + Metadata (single compact row with shortened quality badge) or Logo when idle -->
+			<!-- Center LCD: 34px artwork + title/artist + integrated bottom scrubber -->
 			{#if playback.now}
-				<div class="flex min-w-0 max-w-sm sm:max-w-md flex-1 items-center gap-3 px-1.5">
+				<div class="group/lcd flex min-w-0 flex-1 items-center gap-2.5 px-1">
 					{#if playback.now?.thumbnail}
 						<img
 							src={thumb(playback.now.thumbnail, 100)}
 							alt=""
-							class="h-10.5 w-10.5 shrink-0 rounded-lg object-cover shadow-md"
+							class="size-[34px] shrink-0 rounded-lg object-cover shadow-sm"
 						/>
 					{:else}
-						<div class="flex h-10.5 w-10.5 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground/50">
-							<HugeiconsIcon icon={MusicNote01Icon} class="h-5 w-5" />
+						<div class="flex size-[34px] shrink-0 items-center justify-center rounded-lg bg-muted/70 text-muted-foreground/60">
+							<HugeiconsIcon icon={MusicNote01Icon} class="h-4 w-4" />
 						</div>
 					{/if}
-					<div class="min-w-0 flex-1 flex flex-col justify-center gap-0.5">
-						<div class="flex items-center gap-1.5 min-w-0">
-							<Marquee text={playback.now?.title ?? ''} class="text-[13px] font-semibold truncate" />
-							{@render audioQualityBadge()}
+					<div class="min-w-0 flex-1 flex flex-col justify-center">
+						<div class="flex items-center justify-between gap-1.5 min-w-0">
+							<div class="flex items-center gap-1 min-w-0">
+								<Marquee text={playback.now?.title ?? ''} class="text-[12.5px] font-semibold leading-tight truncate" />
+								{@render audioQualityBadge()}
+							</div>
+							<span class="hidden sm:inline shrink-0 text-[10px] font-mono text-muted-foreground/80 tabular-nums">
+								{fmt(shownPosition)} / {fmt(playback.duration)}
+							</span>
 						</div>
 						<ArtistLine
 							runs={playback.now?.artistRuns}
 							text={playback.now?.artists ?? ''}
 							marquee
-							class="block truncate text-xs text-muted-foreground"
+							class="block truncate text-[11px] leading-tight text-muted-foreground"
 						/>
-					</div>
-					<div class="flex items-center gap-1 shrink-0 text-[11px] font-mono text-muted-foreground tabular-nums">
-						<span>{fmt(shownPosition)}</span>
-						<span class="opacity-40">/</span>
-						<span>{fmt(playback.duration)}</span>
+						<!-- Integrated scrubber inside the LCD column -->
+						<div
+							class="group/scrub relative mt-1 flex h-2 items-center cursor-pointer"
+							data-no-bar-click
+						>
+							<div class="relative h-[3px] w-full overflow-hidden rounded-full bg-foreground/15 transition-[height] duration-150 group-hover/scrub:h-[5px]">
+								<div
+									class="h-full rounded-full bg-primary transition-[width] duration-75"
+									style="width: {playback.duration ? (shownPosition / playback.duration) * 100 : 0}%"
+								></div>
+							</div>
+							<input
+								type="range"
+								class="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+								min="0"
+								max={playback.duration || 0}
+								value={shownPosition}
+								oninput={onSeekInput}
+								onchange={onSeekCommit}
+								aria-label="Seek"
+							/>
+						</div>
 					</div>
 				</div>
 			{:else}
-				<div class="flex flex-1 items-center justify-center py-1">
-					<img src={logo} alt="" class="h-6 w-6 opacity-60 pointer-events-none" />
+				<div class="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground/70">
+					<img src={logo} alt="" class="h-5 w-5 opacity-60 pointer-events-none" />
+					<span>Not playing</span>
 				</div>
 			{/if}
 
-			<!-- Right: FX, Lyrics, Queue, Volume -->
-			<div class="flex items-center gap-1 shrink-0">
+			<!-- Right: Glyph-only utility cluster (FX, Lyrics, Queue, Volume, Expand) -->
+			<div class="flex items-center gap-0.5 shrink-0">
 				{#if !isSpotifyMode()}
-					<Button
-						variant={fxOpen ? 'secondary' : 'ghost'}
-						size="icon-sm"
+					<button
+						type="button"
 						onclick={() => (fxOpen = true)}
 						aria-label="Audio effects"
 						title="Audio effects & presets"
-						class="relative h-9 w-9"
+						class="relative flex h-7 w-7 items-center justify-center rounded-full transition-all duration-150 hover:text-foreground active:scale-90 cursor-pointer {fxOpen || fxActive ? 'text-primary' : 'text-muted-foreground'}"
 					>
-						<HugeiconsIcon
-							icon={AudioWave02Icon}
-							class="h-4.5 w-4.5 {fxActive ? 'text-primary' : ''}"
-						/>
+						<HugeiconsIcon icon={AudioWave02Icon} class="h-4 w-4" />
 						{#if fxActive}
-							<span class="absolute bottom-1 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
+							<span class="absolute bottom-0.5 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
 						{/if}
-					</Button>
+					</button>
 				{/if}
 				{#if prefs.visibleIcons.playerbar.lyrics}
-					<Button
-						variant={lyricsOpen ? 'secondary' : 'ghost'}
-						size="icon-sm"
+					<button
+						type="button"
 						onclick={onToggleLyrics}
 						aria-label="Toggle lyrics"
-						class="h-9 w-9"
+						title="Lyrics"
+						class="flex h-7 w-7 items-center justify-center rounded-full transition-all duration-150 hover:text-foreground active:scale-90 cursor-pointer {lyricsOpen ? 'text-primary' : 'text-muted-foreground'}"
 					>
-						<HugeiconsIcon icon={Mic01Icon} class="h-4.5 w-4.5" />
-					</Button>
+						<HugeiconsIcon icon={Mic01Icon} class="h-4 w-4" />
+					</button>
 				{/if}
 				{#if prefs.visibleIcons.playerbar.queue}
-					<Button
-						variant={queueOpen ? 'secondary' : 'ghost'}
-						size="icon-sm"
+					<button
+						type="button"
 						onclick={onToggleQueue}
 						aria-label="Toggle queue"
-						class="h-9 w-9"
+						title="Queue"
+						class="flex h-7 w-7 items-center justify-center rounded-full transition-all duration-150 hover:text-foreground active:scale-90 cursor-pointer {queueOpen ? 'text-primary' : 'text-muted-foreground'}"
 					>
-						<HugeiconsIcon icon={Queue01Icon} class="h-4.5 w-4.5" />
-					</Button>
+						<HugeiconsIcon icon={Queue01Icon} class="h-4 w-4" />
+					</button>
 				{/if}
 				{#if prefs.visibleIcons.playerbar.volume}
-					<div class="group/vol relative hidden items-center gap-1 sm:flex pl-1">
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							class="text-muted-foreground h-9 w-9"
+					<div class="group/vol relative hidden items-center gap-1 md:flex pl-0.5">
+						<button
+							type="button"
+							class="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-all duration-150 hover:text-foreground active:scale-90 cursor-pointer"
 							onclick={toggleMute}
 							aria-label={playback.volume === 0 ? 'Unmute' : 'Mute'}
 						>
@@ -370,12 +370,12 @@
 								icon={VolumeHighIcon}
 								altIcon={VolumeMute02Icon}
 								showAlt={playback.volume === 0}
-								class="h-4.5 w-4.5"
+								class="h-4 w-4"
 							/>
-						</Button>
+						</button>
 						<input
 							type="range"
-							class="range w-20 sm:w-24 h-1.5"
+							class="range w-16 h-1"
 							style="--pct:{playback.volume}%"
 							min="0"
 							max="100"
@@ -386,11 +386,26 @@
 							aria-label="Volume"
 							aria-valuetext={volumePct}
 						/>
-						<span
-							class="pointer-events-none invisible absolute end-full me-1 whitespace-nowrap text-xs text-muted-foreground tabular-nums group-hover/vol:visible group-focus-within/vol:visible"
-							aria-hidden="true">{volumePct}</span
-						>
 					</div>
+				{/if}
+				{#if prefs.visibleIcons.playerbar.fullscreen && playback.now}
+					<button
+						type="button"
+						onclick={() => {
+							np.open = !np.open;
+							if (np.open) np.sidebarOpen = false;
+						}}
+						aria-label={np.open ? 'Minimise player' : 'Open player'}
+						title={np.open ? 'Minimise player' : 'Open Now Playing'}
+						class="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-all duration-150 hover:text-foreground active:scale-90 cursor-pointer"
+					>
+						<HugeiconsIcon
+							icon={ArrowUp01Icon}
+							altIcon={ArrowDown01Icon}
+							showAlt={np.open}
+							class="h-4 w-4"
+						/>
+					</button>
 				{/if}
 			</div>
 		</div>

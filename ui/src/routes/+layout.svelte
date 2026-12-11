@@ -10,6 +10,7 @@
 	} from '@hugeicons/core-free-icons';
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
 	import { fly, fade, slide } from 'svelte/transition';
@@ -281,6 +282,18 @@
 				{/if}
 				<div class="absolute inset-0 bg-background/25 dark:bg-black/25"></div>
 			</div>
+		{:else if prefs.appLayout === 'applemusic' && playback.now?.thumbnail}
+			<div class="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none">
+				{#key playback.now.videoId}
+					<img
+						src={thumb(playback.now.thumbnail, 480)}
+						alt=""
+						in:fade={{ duration: 700 }}
+						class="absolute inset-0 h-full w-full scale-125 object-cover opacity-20 dark:opacity-[0.16] blur-3xl saturate-150 transition-all duration-1000"
+					/>
+				{/key}
+				<div class="absolute inset-0 bg-gradient-to-b from-background/55 via-background/75 to-background/92"></div>
+			</div>
 		{/if}
 
 		<ResizeBorders />
@@ -292,10 +305,14 @@
 
 			<!-- dragScroll: dragging a card up to home's Shortcuts grid has to be possible from anywhere in
 			     the feed, so aiming at the top edge scrolls this container while the drag is in flight. -->
-			<main class="min-w-0 flex-1 overflow-y-auto {prefs.appLayout === 'applemusic' ? 'pb-24' : ''}" {@attach dragScroll}>
+			<main class="min-w-0 flex-1 overflow-y-auto {prefs.appLayout === 'applemusic' ? 'pt-2 pb-28' : ''}" {@attach dragScroll}>
 				<!-- Remount the current page on sign-in/out or manual refresh so it refetches. -->
 				{#key `${auth.epoch}:${ui.epoch}`}
-					{@render children()}
+					{#key page.url.pathname}
+						<div class="h-full" in:fly={{ y: 8, duration: 220, easing: cubicOut }}>
+							{@render children()}
+						</div>
+					{/key}
 				{/key}
 				</main>
 				{#if prefs.appLayout === 'applemusic'}
@@ -329,7 +346,7 @@
 						? 'contents'
 						: `relative z-20 flex h-full shrink-0 flex-col overflow-hidden ${isResizingSidebar
 								? 'transition-none'
-								: 'transition-[width] duration-250 ease-out'}`}
+								: 'transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'}`}
 					style={isExpandedLyrics ? undefined : `width: min(${currentSidebarWidth}px, 50vw);`}
 					transition:slide={{ axis: 'x', duration: 250, easing: cubicOut }}
 				>

@@ -94,9 +94,9 @@ export const APP_LAYOUT_PRESETS: AppLayoutPreset[] = [
 	{
 		id: 'applemusic',
 		name: 'Apple Music',
-		subtitle: 'Cupertino Classic',
+		subtitle: 'Frosted Island & Rail',
 		badge: 'Apple Music',
-		description: 'Centered floating pill dock, clean navigation hierarchy, and minimalist Apple aesthetic.'
+		description: '56px frosted glass floating capsule, collapsible 236px/76px sidebar with logo-line navigation, curved top-right window notch, and ambient cover backdrop.'
 	}
 ];
 

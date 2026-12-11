@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { goto, afterNavigate } from '$app/navigation';
 	import { scale } from 'svelte/transition';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import {
@@ -15,12 +15,15 @@
 		FolderOpenIcon,
 		FolderAddIcon,
 		ArrowDown01Icon,
+		ArrowLeft01Icon,
 		ArrowRight01Icon,
 		ComputerIcon,
 		Home01Icon,
+		Search01Icon,
 		FavouriteIcon,
 		Analytics01Icon
 	} from '@hugeicons/core-free-icons';
+	import logo from '$lib/assets/icon.png';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -183,17 +186,28 @@
 		window.addEventListener('mousemove', onMouseMove);
 		window.addEventListener('mouseup', onMouseUp);
 	}
+	let navDepth = $state(0);
+	let navDeepest = $state(0);
+	afterNavigate((nav) => {
+		if (nav.type === 'enter') navDepth = navDeepest = 0;
+		else if (nav.delta !== undefined) navDepth = Math.max(0, navDepth + nav.delta);
+		else navDeepest = navDepth += 1;
+	});
 </script>
 
 <svelte:window bind:innerWidth />
 
 <aside
-	style="{prefs.floatingSidebarLeft ? 'height: calc(100% - 1rem);' : 'height: 100%;'} width: {collapsed ? '4rem' : `${ui.sidebarWidth}px`};"
-	class="relative z-30 flex shrink-0 flex-col bg-sidebar p-3 text-sidebar-foreground transition-[border-radius,margin] duration-200 {prefs.floatingSidebarLeft
-		? 'app-floating-panel m-2 rounded-2xl border border-border/70 shadow-xl backdrop-blur-xl bg-sidebar/80'
-		: 'border-r border-border/70 rounded-none m-0 shadow-none'}"
+	style="{prefs.appLayout === 'applemusic'
+		? `height: 100%; width: ${collapsed ? '76px' : '236px'};`
+		: `${prefs.floatingSidebarLeft ? 'height: calc(100% - 1rem);' : 'height: 100%;'} width: ${collapsed ? '4rem' : `${ui.sidebarWidth}px`};`}"
+	class="relative z-30 flex shrink-0 flex-col p-3 text-sidebar-foreground transition-[width,border-radius,margin] duration-300 ease-out {prefs.appLayout === 'applemusic'
+		? 'bg-sidebar/75 dark:bg-black/35 backdrop-blur-2xl border-r border-border/50 dark:border-white/[0.08] rounded-none m-0 shadow-none'
+		: prefs.floatingSidebarLeft
+			? 'app-floating-panel m-2 rounded-2xl border border-border/70 shadow-xl backdrop-blur-xl bg-sidebar/80'
+			: 'bg-sidebar border-r border-border/70 rounded-none m-0 shadow-none'}"
 >
-	{#if !collapsed}
+	{#if !collapsed && prefs.appLayout !== 'applemusic'}
 		<!-- Resize handle on the right edge -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
@@ -202,12 +216,39 @@
 		></div>
 	{/if}
 
-	<div class="flex items-center justify-between px-1 py-1">
+	<div data-tauri-drag-region class="flex items-center justify-between px-1 py-1 {prefs.appLayout === 'applemusic' ? 'mb-1 h-10' : ''}">
 		{#if !collapsed}
-			<span class="font-heading text-lg font-bold tracking-tight pl-1">Nocturne</span>
+			<div data-tauri-drag-region class="flex items-center gap-2 pl-1">
+				{#if prefs.appLayout === 'applemusic'}
+					<img src={logo} alt="" class="pointer-events-none h-5 w-5 rounded-md" />
+				{/if}
+				<span class="font-heading text-lg font-bold tracking-tight">Nocturne</span>
+			</div>
 		{/if}
-		{#if !isSmallScreen}
-			<div class="flex items-center gap-1 {collapsed ? 'w-full justify-center' : ''}">
+		<div class="flex items-center gap-0.5 {collapsed ? 'w-full justify-center' : ''}">
+			{#if prefs.appLayout === 'applemusic' && !collapsed}
+				<button
+					type="button"
+					class="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-all duration-150 hover:bg-sidebar-accent/70 hover:text-foreground disabled:pointer-events-none disabled:opacity-25 active:scale-95 cursor-pointer"
+					onclick={() => history.back()}
+					disabled={navDepth === 0}
+					title="Back"
+					aria-label="Back"
+				>
+					<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2.2} class="h-4 w-4" />
+				</button>
+				<button
+					type="button"
+					class="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-all duration-150 hover:bg-sidebar-accent/70 hover:text-foreground disabled:pointer-events-none disabled:opacity-25 active:scale-95 cursor-pointer"
+					onclick={() => history.forward()}
+					disabled={navDepth === navDeepest}
+					title="Forward"
+					aria-label="Forward"
+				>
+					<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2.2} class="h-4 w-4" />
+				</button>
+			{/if}
+			{#if !isSmallScreen}
 				<Button
 					variant="ghost"
 					size="icon-sm"
@@ -225,27 +266,35 @@
 						class="h-4 w-4"
 					/>
 				</Button>
-			</div>
-		{/if}
+			{/if}
+		</div>
 	</div>
 
-	<!-- Core Navigation Links (Home, Library, Stats) -->
+	<!-- Core Navigation Links (Home, Search, Library, Stats) -->
 	<div class="mt-1 mb-1 shrink-0 space-y-0.5">
 		{#if prefs.appLayout === 'applemusic'}
 			<a
 				href="/"
 				title="Home"
-				class="group relative flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors {collapsed ? 'justify-center' : 'justify-start'} {isActive('/') ? 'bg-primary/10 text-primary font-semibold' : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'}"
+				class="group relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-all duration-150 active:scale-[0.98] {collapsed ? 'justify-center' : 'justify-start'} {isActive('/') ? 'bg-primary/15 text-primary font-semibold' : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground'}"
 			>
-				<HugeiconsIcon icon={Home01Icon} class="h-4 w-4 shrink-0" />
+				<HugeiconsIcon icon={Home01Icon} class="h-[18px] w-[18px] shrink-0" />
 				{#if !collapsed}<span class="truncate">Home</span>{/if}
+			</a>
+			<a
+				href="/search"
+				title="Search"
+				class="group relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-all duration-150 active:scale-[0.98] {collapsed ? 'justify-center' : 'justify-start'} {isActive('/search') ? 'bg-primary/15 text-primary font-semibold' : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground'}"
+			>
+				<HugeiconsIcon icon={Search01Icon} class="h-[18px] w-[18px] shrink-0" />
+				{#if !collapsed}<span class="truncate">Search</span>{/if}
 			</a>
 			<a
 				href="/library"
 				title="Library"
-				class="group relative flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors {collapsed ? 'justify-center' : 'justify-start'} {isActive('/library') ? 'bg-primary/10 text-primary font-semibold' : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'}"
+				class="group relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-all duration-150 active:scale-[0.98] {collapsed ? 'justify-center' : 'justify-start'} {isActive('/library') ? 'bg-primary/15 text-primary font-semibold' : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground'}"
 			>
-				<HugeiconsIcon icon={LibraryIcon} class="h-4 w-4 shrink-0" />
+				<HugeiconsIcon icon={LibraryIcon} class="h-[18px] w-[18px] shrink-0" />
 				{#if !collapsed}<span class="truncate">Library</span>{/if}
 			</a>
 			{@render statsRow()}

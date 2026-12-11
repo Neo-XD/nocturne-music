@@ -156,6 +156,57 @@
 
 <svelte:window bind:innerWidth />
 
+{#if prefs.appLayout === 'applemusic'}
+	<!-- BitChord-style floating top-right curved notch + invisible drag strip so pages start at top: 0 -->
+	<div class="pointer-events-none fixed top-0 left-0 right-0 z-[60] flex h-8 select-none items-start justify-end">
+		<div data-tauri-drag-region class="pointer-events-auto h-full flex-1"></div>
+		<div
+			class="pointer-events-auto flex h-8 items-center gap-0.5 rounded-bl-2xl border-b border-l border-border/60 bg-card/80 dark:bg-[#141418]/82 pl-2.5 pr-1.5 backdrop-blur-2xl shadow-sm transition-colors duration-200"
+		>
+			<button
+				class="flex h-6 w-7 items-center justify-center rounded-md text-muted-foreground transition-all duration-150 hover:bg-foreground/10 hover:text-foreground active:scale-95 cursor-pointer"
+				onclick={refreshView}
+				title="Refresh (F5)"
+				aria-label="Refresh"
+			>
+				<HugeiconsIcon icon={Refresh03Icon} strokeWidth={2.1} class="h-3.5 w-3.5" />
+			</button>
+			<div class="flex h-6 items-center">
+				<AccountMenu />
+			</div>
+			<button
+				class="flex h-6 w-7 items-center justify-center rounded-md text-muted-foreground transition-all duration-150 hover:bg-foreground/10 hover:text-foreground active:scale-95 cursor-pointer {ui.settingsOpen ? 'text-primary' : ''}"
+				onclick={() => (ui.settingsOpen = !ui.settingsOpen)}
+				title="Settings (Ctrl+;)"
+				aria-label="Settings"
+			>
+				<HugeiconsIcon icon={Settings01Icon} class="h-3.5 w-3.5" />
+			</button>
+			<div class="mx-1 h-3.5 w-px bg-border/70"></div>
+			<button
+				class="flex h-6 w-[30px] items-center justify-center rounded-md text-muted-foreground transition-all duration-150 hover:bg-foreground/10 hover:text-foreground active:scale-95"
+				onclick={() => getWin()?.minimize()}
+				aria-label="Minimize"
+			>
+				<HugeiconsIcon icon={MinusSignIcon} class="h-3.5 w-3.5" />
+			</button>
+			<button
+				class="flex h-6 w-[30px] items-center justify-center rounded-md text-muted-foreground transition-all duration-150 hover:bg-foreground/10 hover:text-foreground active:scale-95"
+				onclick={() => getWin()?.toggleMaximize()}
+				aria-label="Maximize"
+			>
+				<HugeiconsIcon icon={SquareIcon} class="h-3 w-3" />
+			</button>
+			<button
+				class="flex h-6 w-[30px] items-center justify-center rounded-md text-muted-foreground transition-all duration-150 hover:bg-destructive/85 hover:text-white active:scale-95"
+				onclick={() => getWin()?.close()}
+				aria-label="Close"
+			>
+				<HugeiconsIcon icon={Cancel01Icon} class="h-3.5 w-3.5" />
+			</button>
+		</div>
+	</div>
+{:else}
 <!-- `relative` makes this a stacking context, so the account/window dropdowns inside it are capped
      at this z — it must outrank the panels below (LyricsPanel/QueuePanel, z-30). -->
 <header
@@ -408,6 +459,7 @@
 		</button>
 	</div>
 </header>
+{/if}
 
 {#if menuOpen}
 	<button

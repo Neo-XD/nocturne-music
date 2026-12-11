@@ -33,7 +33,7 @@
 	import * as api from '$lib/api';
 	import type { BrowseItem, Mood, MoodSection, SearchResults, SongItem } from '$lib/api';
 	import { getCached, putCached } from '$lib/pagecache';
-	import { openAddToPlaylist, playSong, playback } from '$lib/player.svelte';
+	import { openAddToPlaylist, playSong, playback, prefs } from '$lib/player.svelte';
 	import { asSong } from '$lib/browse';
 	import { thumb } from '$lib/thumb';
 
@@ -182,10 +182,10 @@
 </script>
 
 <div class="flex h-full flex-col">
-	<div class="border-b border-border/40 p-6 backdrop-blur-md">
+	<div class="{prefs.appLayout === 'applemusic' ? 'px-6 pt-5 pb-3' : 'border-b border-border/40 p-6 backdrop-blur-md'}">
 		<h1 class="mb-4 font-heading text-2xl font-bold tracking-tight">Search</h1>
 		<form
-			class="flex max-w-xl gap-2"
+			class="flex {prefs.appLayout === 'applemusic' ? 'max-w-lg items-center gap-2 rounded-full bg-foreground/[0.08] px-2 py-1 border border-transparent focus-within:border-foreground/20 focus-within:bg-foreground/[0.12] transition-all duration-200' : 'max-w-xl gap-2'}"
 			onsubmit={(e) => {
 				e.preventDefault();
 				runSearch();
@@ -197,7 +197,11 @@
 				onpick={() => (lastQuery = query)}
 				onclear={resetSearch}
 			/>
-			<Button type="submit" class="gap-2 shrink-0 cursor-pointer" disabled={searching}>
+			<Button
+				type="submit"
+				class="gap-2 shrink-0 cursor-pointer {prefs.appLayout === 'applemusic' ? 'rounded-full h-8 px-4 text-xs' : ''}"
+				disabled={searching}
+			>
 				<HugeiconsIcon icon={Search01Icon} class="h-4 w-4" />
 				{searching ? 'Searching…' : 'Search'}
 			</Button>
@@ -205,7 +209,7 @@
 				<Button
 					type="button"
 					variant="outline"
-					class="gap-1.5 shrink-0 cursor-pointer text-muted-foreground hover:text-foreground hover:bg-muted/80"
+					class="gap-1.5 shrink-0 cursor-pointer text-muted-foreground hover:text-foreground hover:bg-muted/80 {prefs.appLayout === 'applemusic' ? 'rounded-full h-8 px-3 text-xs border-border/50' : ''}"
 					onclick={resetSearch}
 					title="Reset last search"
 				>
