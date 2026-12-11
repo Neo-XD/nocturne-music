@@ -161,7 +161,7 @@
 	<div class="pointer-events-none fixed top-0 left-0 right-0 z-[60] flex h-8 select-none items-start justify-end">
 		<div data-tauri-drag-region class="pointer-events-auto h-full flex-1"></div>
 		<div
-			class="pointer-events-auto flex h-8 items-center gap-0.5 rounded-bl-2xl border-b border-l border-border/60 bg-card/80 dark:bg-[#141418]/82 pl-2.5 pr-1.5 backdrop-blur-2xl shadow-sm transition-colors duration-200"
+			class="pointer-events-auto flex h-8 items-center gap-0.5 rounded-bl-2xl border-b border-l border-border/40 dark:border-white/[0.1] bg-card/30 dark:bg-black/25 pl-2.5 pr-1.5 backdrop-blur-2xl transition-colors duration-200"
 		>
 			<button
 				class="flex h-6 w-7 items-center justify-center rounded-md text-muted-foreground transition-all duration-150 hover:bg-foreground/10 hover:text-foreground active:scale-95 cursor-pointer"
@@ -212,8 +212,8 @@
 <header
 	data-tauri-drag-region
 	class="app-titlebar z-[60] flex h-10.5 shrink-0 select-none items-center justify-between {prefs.floatingTopBar
-		? 'app-floating-panel mx-2 mt-2 rounded-2xl border border-border/70 bg-card/75 backdrop-blur-xl px-2 shadow-none'
-		: 'relative border-b border-border/60 bg-card/75 backdrop-blur-xl px-1 shadow-none'}"
+		? 'app-floating-panel mx-2 mt-2 rounded-2xl border border-border/60 bg-card/50 backdrop-blur-xl px-2 shadow-none'
+		: 'relative border-b border-border/50 bg-card/50 backdrop-blur-xl px-1 shadow-none'}"
 >
 	<div data-tauri-drag-region class="flex h-full items-center shrink-0">
 		<!-- pointer-events-none: the logo is decoration; clicks on it should drag the window. -->

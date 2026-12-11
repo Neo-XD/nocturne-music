@@ -167,10 +167,13 @@
 	const collapsed = $derived(isSmallScreen || ((ui.sidebarCollapsed || isNowPlaying) && !ui.sidebarForceExpanded));
 	const wide = (cls: string) => (collapsed ? '' : cls);
 
+	let isResizing = $state(false);
+
 	function startResize(e: MouseEvent) {
 		e.preventDefault();
 		const startX = e.clientX;
 		const startWidth = ui.sidebarWidth;
+		isResizing = true;
 
 		function onMouseMove(ev: MouseEvent) {
 			const delta = ev.clientX - startX;
@@ -179,6 +182,7 @@
 		}
 
 		function onMouseUp() {
+			isResizing = false;
 			window.removeEventListener('mousemove', onMouseMove);
 			window.removeEventListener('mouseup', onMouseUp);
 		}
@@ -200,9 +204,11 @@
 <aside
 	style="{prefs.appLayout === 'applemusic'
 		? `height: 100%; width: ${collapsed ? '76px' : '236px'};`
-		: `${prefs.floatingSidebarLeft ? 'height: calc(100% - 1rem);' : 'height: 100%;'} width: ${collapsed ? '4rem' : `${ui.sidebarWidth}px`};`}"
-	class="relative z-30 flex shrink-0 flex-col p-3 text-sidebar-foreground transition-[width,border-radius,margin] duration-300 ease-out {prefs.appLayout === 'applemusic'
-		? 'bg-sidebar/75 dark:bg-black/35 backdrop-blur-2xl border-r border-border/50 dark:border-white/[0.08] rounded-none m-0 shadow-none'
+		: `${prefs.floatingSidebarLeft ? 'height: calc(100% - 1rem);' : 'height: 100%;'} width: ${collapsed ? '4rem' : `${ui.sidebarWidth}px`};`} contain: layout style; transform: translateZ(0);"
+	class="relative z-30 flex shrink-0 flex-col overflow-hidden p-3 text-sidebar-foreground will-change-[width] {isResizing
+		? 'transition-none'
+		: 'transition-[width,border-radius,margin] duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)]'} {prefs.appLayout === 'applemusic'
+		? 'bg-sidebar/75 dark:bg-black/35 backdrop-blur-xl border-r border-border/50 dark:border-white/[0.08] rounded-none m-0 shadow-none'
 		: prefs.floatingSidebarLeft
 			? 'app-floating-panel m-2 rounded-2xl border border-border/70 shadow-xl backdrop-blur-xl bg-sidebar/80'
 			: 'bg-sidebar border-r border-border/70 rounded-none m-0 shadow-none'}"
@@ -217,14 +223,17 @@
 	{/if}
 
 	<div data-tauri-drag-region class="flex items-center justify-between px-1 py-1 {prefs.appLayout === 'applemusic' ? 'mb-1 h-10' : ''}">
-		{#if !collapsed}
-			<div data-tauri-drag-region class="flex items-center gap-2 pl-1">
-				{#if prefs.appLayout === 'applemusic'}
-					<img src={logo} alt="" class="pointer-events-none h-5 w-5 rounded-md" />
-				{/if}
-				<span class="font-heading text-lg font-bold tracking-tight">Nocturne</span>
-			</div>
-		{/if}
+		<div
+			data-tauri-drag-region
+			class="flex items-center gap-2 overflow-hidden whitespace-nowrap transition-[max-width,opacity,padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] {collapsed
+				? 'max-w-0 opacity-0 pl-0 pointer-events-none'
+				: 'max-w-[140px] opacity-100 pl-1'}"
+		>
+			{#if prefs.appLayout === 'applemusic'}
+				<img src={logo} alt="" class="pointer-events-none h-5 w-5 shrink-0 rounded-md" />
+			{/if}
+			<span class="font-heading text-lg font-bold tracking-tight">Nocturne</span>
+		</div>
 		<div class="flex items-center gap-0.5 {collapsed ? 'w-full justify-center' : ''}">
 			{#if prefs.appLayout === 'applemusic' && !collapsed}
 				<button
@@ -276,26 +285,26 @@
 			<a
 				href="/"
 				title="Home"
-				class="group relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-all duration-150 active:scale-[0.98] {collapsed ? 'justify-center' : 'justify-start'} {isActive('/') ? 'bg-primary/15 text-primary font-semibold' : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground'}"
+				class="group relative flex items-center rounded-xl px-3.5 py-2 text-[13px] font-medium transition-all duration-200 active:scale-[0.98] {collapsed ? 'gap-0' : 'gap-2.5'} {isActive('/') ? 'bg-primary/15 text-primary font-semibold' : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground'}"
 			>
 				<HugeiconsIcon icon={Home01Icon} class="h-[18px] w-[18px] shrink-0" />
-				{#if !collapsed}<span class="truncate">Home</span>{/if}
+				<span class="overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] {collapsed ? 'max-w-0 opacity-0' : 'max-w-[140px] opacity-100'}">Home</span>
 			</a>
 			<a
 				href="/search"
 				title="Search"
-				class="group relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-all duration-150 active:scale-[0.98] {collapsed ? 'justify-center' : 'justify-start'} {isActive('/search') ? 'bg-primary/15 text-primary font-semibold' : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground'}"
+				class="group relative flex items-center rounded-xl px-3.5 py-2 text-[13px] font-medium transition-all duration-200 active:scale-[0.98] {collapsed ? 'gap-0' : 'gap-2.5'} {isActive('/search') ? 'bg-primary/15 text-primary font-semibold' : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground'}"
 			>
 				<HugeiconsIcon icon={Search01Icon} class="h-[18px] w-[18px] shrink-0" />
-				{#if !collapsed}<span class="truncate">Search</span>{/if}
+				<span class="overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] {collapsed ? 'max-w-0 opacity-0' : 'max-w-[140px] opacity-100'}">Search</span>
 			</a>
 			<a
 				href="/library"
 				title="Library"
-				class="group relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-all duration-150 active:scale-[0.98] {collapsed ? 'justify-center' : 'justify-start'} {isActive('/library') ? 'bg-primary/15 text-primary font-semibold' : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground'}"
+				class="group relative flex items-center rounded-xl px-3.5 py-2 text-[13px] font-medium transition-all duration-200 active:scale-[0.98] {collapsed ? 'gap-0' : 'gap-2.5'} {isActive('/library') ? 'bg-primary/15 text-primary font-semibold' : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground'}"
 			>
 				<HugeiconsIcon icon={LibraryIcon} class="h-[18px] w-[18px] shrink-0" />
-				{#if !collapsed}<span class="truncate">Library</span>{/if}
+				<span class="overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] {collapsed ? 'max-w-0 opacity-0' : 'max-w-[140px] opacity-100'}">Library</span>
 			</a>
 			{@render statsRow()}
 

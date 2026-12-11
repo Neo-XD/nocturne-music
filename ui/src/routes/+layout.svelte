@@ -49,6 +49,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { lyricSelector } from '$lib/lyric-selector.svelte';
 	import { auth, initApp, np, playback, prefs, ui } from '$lib/player.svelte';
+	import { watchLimusic } from '$lib/limusic.svelte';
 	import { win, initWin, setWindowFullscreen, onFullscreenExit } from '$lib/win.svelte';
 	import { initZoom } from '$lib/zoom';
 	import { initShortcuts } from '$lib/shortcuts.svelte';
@@ -199,11 +200,13 @@
 		checkForUpdatesQuiet();
 		const updateTimer = setInterval(checkForUpdatesQuiet, QUIET_INTERVAL_MS);
 		const teardownApp = initApp();
+		const teardownLimusic = watchLimusic();
 		const teardownZoom = initZoom();
 		const teardownShortcuts = initShortcuts();
 		return () => {
 			clearInterval(updateTimer);
 			teardownApp();
+			teardownLimusic();
 			teardownWin();
 			teardownZoom();
 			teardownShortcuts();
@@ -305,7 +308,11 @@
 
 			<!-- dragScroll: dragging a card up to home's Shortcuts grid has to be possible from anywhere in
 			     the feed, so aiming at the top edge scrolls this container while the drag is in flight. -->
-			<main class="min-w-0 flex-1 overflow-y-auto {prefs.appLayout === 'applemusic' ? 'pt-2 pb-28' : ''}" {@attach dragScroll}>
+			<main
+				style="contain: layout style;"
+				class="min-w-0 flex-1 overflow-y-auto {prefs.appLayout === 'applemusic' ? 'pt-2 pb-28' : ''}"
+				{@attach dragScroll}
+			>
 				<!-- Remount the current page on sign-in/out or manual refresh so it refetches. -->
 				{#key `${auth.epoch}:${ui.epoch}`}
 					{#key page.url.pathname}
@@ -344,17 +351,21 @@
 				<div
 					class={isExpandedLyrics
 						? 'contents'
-						: `relative z-20 flex h-full shrink-0 flex-col overflow-hidden ${isResizingSidebar
+						: `relative z-20 flex h-full shrink-0 flex-col overflow-hidden will-change-[width] ${isResizingSidebar
 								? 'transition-none'
-								: 'transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'}`}
-					style={isExpandedLyrics ? undefined : `width: min(${currentSidebarWidth}px, 50vw);`}
-					transition:slide={{ axis: 'x', duration: 250, easing: cubicOut }}
+								: 'transition-[width] duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)]'}`}
+					style={isExpandedLyrics ? undefined : `width: min(${currentSidebarWidth}px, 50vw); contain: layout style; transform: translateZ(0);`}
+					transition:slide={{ axis: 'x', duration: 300, easing: cubicOut }}
 				>
-					<div class={isExpandedLyrics ? 'contents' : 'relative h-full w-full overflow-hidden'}>
+					<!-- Fixed inner width prevents inner content from reflowing/stuttering while the sidebar slides open/shut. -->
+					<div
+						class={isExpandedLyrics ? 'contents' : 'relative h-full shrink-0 overflow-hidden'}
+						style={isExpandedLyrics ? undefined : `width: min(${currentSidebarWidth}px, 50vw);`}
+					>
 						{#key activeRightSidebar}
 							<div
 								class={isExpandedLyrics ? 'contents' : 'h-full w-full'}
-								in:fly={{ x: 28, duration: 220, easing: cubicOut }}
+								in:fade={{ duration: 160 }}
 							>
 								{#if activeRightSidebar === 'lyrics'}
 									<LyricsPanel
