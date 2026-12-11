@@ -189,11 +189,57 @@ export interface LyricsSubmission {
 	instrumental?: boolean;
 }
 
+const SUBMISSIONS_KEY = 'nocturne_limusic_submissions';
+
+export type SubmissionStatus = 'pending' | 'published' | 'approved' | 'fixed' | 'rejected' | 'takedown';
+
+export interface LimusicSubmissionRecord {
+	videoId: string;
+	title: string;
+	artist: string;
+	revision: number;
+	submittedAt: number;
+	status: SubmissionStatus;
+	reason?: string | null;
+}
+
+export function getLocalSubmissions(): LimusicSubmissionRecord[] {
+	if (typeof localStorage === 'undefined') return [];
+	try {
+		const raw = JSON.parse(localStorage.getItem(SUBMISSIONS_KEY) || '[]');
+		return Array.isArray(raw) ? raw : [];
+	} catch {
+		return [];
+	}
+}
+
+export function saveLocalSubmissions(list: LimusicSubmissionRecord[]) {
+	if (typeof localStorage === 'undefined') return;
+	try {
+		localStorage.setItem(SUBMISSIONS_KEY, JSON.stringify(list.slice(0, 100)));
+	} catch {}
+}
+
+function recordLocalSubmission(s: LyricsSubmission, revision: number, status: 'pending' | 'published') {
+	const existing = getLocalSubmissions().filter(
+		(item) => !(item.videoId === s.videoId && item.revision === revision)
+	);
+	existing.unshift({
+		videoId: s.videoId,
+		title: s.title,
+		artist: s.artist,
+		revision,
+		submittedAt: Math.floor(Date.now() / 1000),
+		status
+	});
+	saveLocalSubmissions(existing);
+}
+
 /** THE SUBMIT SEAM. The editor calls this and nothing else to send a lyric. A transport failure
  *  is an `unavailable` answer, never a throw. */
 export async function submitLyrics(s: LyricsSubmission): Promise<api.LimusicSubmitted> {
 	try {
-		return await api.limusicSubmit({
+		const result = await api.limusicSubmit({
 			video_id: s.videoId,
 			lines: s.lines,
 			title: s.title,
@@ -204,6 +250,10 @@ export async function submitLyrics(s: LyricsSubmission): Promise<api.LimusicSubm
 			singers: s.singers,
 			instrumental: s.instrumental
 		});
+		if (result.kind === 'published' || result.kind === 'pending') {
+			recordLocalSubmission(s, result.revision, result.kind);
+		}
+		return result;
 	} catch {
 		return { kind: 'failed', code: 'unavailable', detail: null };
 	}

@@ -136,7 +136,7 @@
 	import { limusic } from '$lib/limusic.svelte';
 	import { listDrafts } from '$lib/lyricsedit';
 	import LimusicAccountSettings from '$lib/components/LimusicAccountSettings.svelte';
-	import LimusicNotes from '$lib/components/LimusicNotes.svelte';
+	import LimusicSubmissions from '$lib/components/LimusicSubmissions.svelte';
 	import LyricsDraftsDialog from '$lib/components/LyricsDraftsDialog.svelte';
 	import { getVersion } from '@tauri-apps/api/app';
 
@@ -3299,7 +3299,7 @@
 							<LimusicAccountSettings />
 						</section>
 
-						<LimusicNotes group={GROUP} label={LABEL} />
+						<LimusicSubmissions group={GROUP} label={LABEL} />
 
 						<section class={GROUP}>
 							<h3 class={LABEL}>{t('limusic.drafts.title')}</h3>
