@@ -109,6 +109,7 @@
 		custom,
 		effective,
 		applyTheme,
+		pushLook,
 		toggleGlassyTheme,
 		setCustom,
 		resetCustom,
@@ -2024,6 +2025,23 @@
 										}
 									}}
 								>
+						<!-- Device Link Theme Sync -->
+						<div class="mb-4 flex items-center justify-between gap-4 rounded-xl border border-border/80 bg-card/60 p-3 backdrop-blur-md">
+							<div>
+								<div class="text-xs font-semibold uppercase tracking-wider text-foreground">Match Linked Devices</div>
+								<div class="text-xs text-muted-foreground">
+									Sync colour scheme, light/dark mode, and accent with paired Nocturne mobile &amp; PC devices.
+								</div>
+							</div>
+							<Switch
+								checked={link.matchTheme}
+								onCheckedChange={(on) => {
+									link.matchTheme = on;
+									api.linkSetMatchTheme(on).catch(() => {});
+								}}
+							/>
+						</div>
+
 						<!-- Customization Mode Segmented Switch -->
 						<div class="mb-4 flex items-center justify-between rounded-xl border border-border/80 bg-card/60 p-3 backdrop-blur-md">
 							<div>
@@ -4405,7 +4423,10 @@
 		{#each MODES as m (m.id)}
 			<button
 				type="button"
-				onclick={() => setMode(m.id)}
+				onclick={() => {
+					setMode(m.id);
+					pushLook(true);
+				}}
 				aria-pressed={userPrefersMode.current === m.id}
 				class="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors {userPrefersMode.current ===
 				m.id

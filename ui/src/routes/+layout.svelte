@@ -15,7 +15,7 @@
 	import { getCurrentWindow } from '@tauri-apps/api/window';
 	import { fly, fade, slide } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
-	import { theme, appearance, applyArtworkAccent, prewarmArtworkAccent, initTheme } from '$lib/theme.svelte';
+	import { theme, appearance, applyArtworkAccent, prewarmArtworkAccent, initTheme, watchLinkedTheme } from '$lib/theme.svelte';
 	import { thumb } from '$lib/thumb';
 	import { blockForeignDrag, dragScroll } from '$lib/dnd';
 	import { notePress, skipSelectClick, suppressNative } from '$lib/menu';
@@ -201,12 +201,14 @@
 		const updateTimer = setInterval(checkForUpdatesQuiet, QUIET_INTERVAL_MS);
 		const teardownApp = initApp();
 		const teardownLimusic = watchLimusic();
+		const teardownThemeSync = watchLinkedTheme();
 		const teardownZoom = initZoom();
 		const teardownShortcuts = initShortcuts();
 		return () => {
 			clearInterval(updateTimer);
 			teardownApp();
 			teardownLimusic();
+			teardownThemeSync();
 			teardownWin();
 			teardownZoom();
 			teardownShortcuts();

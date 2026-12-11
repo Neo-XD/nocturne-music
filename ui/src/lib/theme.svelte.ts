@@ -13,8 +13,8 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { hexToHsv, isLight, nearestHue } from './color';
 import { artworkAccent, warmAccent } from './artcolor';
-import { allowFontFile, getDesktopEnvironment } from './api';
-import { toggleMode as baseToggleMode } from 'mode-watcher';
+import { allowFontFile, getDesktopEnvironment, linkSyncLook, onLinkSyncTheme } from './api';
+import { setMode as baseSetMode, toggleMode as baseToggleMode, userPrefersMode } from 'mode-watcher';
 
 export type ThemeId =
 	| 'monochrome'
@@ -371,6 +371,7 @@ export function applyTheme(id: ThemeId): void {
 	persist();
 	apply();
 	localStorage.setItem(KEY, theme.id);
+	pushLook(true);
 }
 
 export function toggleGlassyTheme(enabled: boolean): void {
@@ -393,6 +394,7 @@ export function setCustom(patch: Partial<Custom>): void {
 	Object.assign(custom, patch);
 	apply();
 	persist();
+	pushLook(true);
 }
 
 /** Drops the overrides. Loaded font *files* stay: they're assets, not a setting. */
@@ -713,5 +715,68 @@ export function smoothToggleMode(event?: MouseEvent): void {
 
 	transition.finished.finally(() => {
 		root.classList.remove('theme-transition');
+		pushLook(true);
 	});
+}
+
+// --- Device Link theme sync (`devicelink_sync.rs`) ------------------------------------------
+
+export interface LinkedLook {
+	theme?: string;
+	mode?: 'light' | 'dark' | 'system';
+	accent?: string | null;
+	hue?: number | null;
+	radius_px?: number | null;
+}
+
+function currentLook(): LinkedLook {
+	return {
+		theme: theme.id,
+		mode: (userPrefersMode.current as 'light' | 'dark' | 'system' | undefined) ?? 'system',
+		accent: custom.accent,
+		hue: custom.hue,
+		radius_px: custom.radius
+	};
+}
+
+let lookPushTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function pushLook(user = false): void {
+	if (typeof window === 'undefined') return;
+	clearTimeout(lookPushTimer);
+	const send = () => {
+		linkSyncLook(currentLook(), user).catch(() => {});
+	};
+	if (user) lookPushTimer = setTimeout(send, 350);
+	else send();
+}
+
+export function applyLinkedLook(raw: unknown): void {
+	if (!raw || typeof raw !== 'object') return;
+	const look = raw as LinkedLook;
+	if (typeof look.theme === 'string' && THEMES.some((t) => t.id === look.theme)) {
+		theme.id = look.theme as ThemeId;
+		localStorage.setItem(KEY, theme.id);
+	}
+	if (look.mode === 'light' || look.mode === 'dark' || look.mode === 'system') {
+		baseSetMode(look.mode);
+	}
+	if (look.accent !== undefined) {
+		custom.accent = typeof look.accent === 'string' && look.accent.trim() ? look.accent : null;
+	}
+	if (look.hue !== undefined) {
+		custom.hue = typeof look.hue === 'number' && Number.isFinite(look.hue) ? look.hue : null;
+	}
+	if (look.radius_px !== undefined) {
+		custom.radius = typeof look.radius_px === 'number' && Number.isFinite(look.radius_px) ? look.radius_px : null;
+	}
+	persist();
+	apply();
+	pushLook(false);
+}
+
+export function watchLinkedTheme(): () => void {
+	pushLook(false);
+	const sub = onLinkSyncTheme((payload) => applyLinkedLook(payload));
+	return () => void sub.then((u) => u());
 }

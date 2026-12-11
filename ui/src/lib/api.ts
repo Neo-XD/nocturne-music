@@ -682,9 +682,10 @@ export const linkPlayOn = (deviceId: string) => invoke<void>('link_play_on', { d
 export const onLinkState = (cb: (s: LinkState) => void): Promise<UnlistenFn> =>
 	listen<LinkState>('link-state', (e) => cb(e.payload));
 export const onLinkSearches = (cb: (s: unknown) => void): Promise<UnlistenFn> =>
-	listen<unknown>('link-searches', (e) => cb(e.payload));
+	listen<unknown>('link-sync-searches', (e) => cb(e.payload));
 export const onLinkLook = (cb: (l: unknown) => void): Promise<UnlistenFn> =>
-	listen<unknown>('link-look', (e) => cb(e.payload));
+	listen<unknown>('link-sync-theme', (e) => cb(e.payload));
+export const onLinkSyncTheme = onLinkLook;
 export const onLinkHistory = (cb: () => void): Promise<UnlistenFn> =>
 	listen<void>('link-history', () => cb());
 
