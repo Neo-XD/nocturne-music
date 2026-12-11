@@ -285,18 +285,6 @@
 				{/if}
 				<div class="absolute inset-0 bg-background/25 dark:bg-black/25"></div>
 			</div>
-		{:else if prefs.appLayout === 'applemusic' && playback.now?.thumbnail}
-			<div class="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none">
-				{#key playback.now.videoId}
-					<img
-						src={thumb(playback.now.thumbnail, 480)}
-						alt=""
-						in:fade={{ duration: 700 }}
-						class="absolute inset-0 h-full w-full scale-125 object-cover opacity-20 dark:opacity-[0.16] blur-3xl saturate-150 transition-all duration-1000"
-					/>
-				{/key}
-				<div class="absolute inset-0 bg-gradient-to-b from-background/55 via-background/75 to-background/92"></div>
-			</div>
 		{/if}
 
 		<ResizeBorders />
