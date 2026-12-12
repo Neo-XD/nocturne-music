@@ -1,0 +1,43 @@
+[package]
+name = "spotify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Embedded Spotify stack (Spotifast-derived librespot 0.8 + Spirc + Soloist Lossless + dual-grant PKCE + Web API & session reads)"
+
+[dependencies]
+innertube = { path = "../innertube" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util", "process", "fs"] }
+tracing = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+futures-util = { workspace = true }
+rand = { workspace = true }
+
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli", "json", "stream"] }
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+
+librespot-core = { version = "0.8", default-features = false, features = ["rustls-tls-webpki-roots"] }
+librespot-oauth = { version = "0.8", default-features = false, features = ["rustls-tls-webpki-roots"] }
+librespot-playback = { version = "0.8", default-features = false, features = ["rustls-tls-webpki-roots", "rodio-backend"] }
+librespot-connect = { version = "0.8", default-features = false, features = ["rustls-tls-webpki-roots"] }
+librespot-metadata = { version = "0.8", default-features = false }
+librespot-protocol = { version = "0.8", default-features = false }
+protobuf = "3"
+
+base64 = "0.22"
+sha1 = "0.10"
+sha2 = "0.10"
+urlencoding = "2"
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }

@@ -195,22 +195,20 @@
 			<div class="mb-1.5 flex items-center justify-between">
 				<span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">App Mode</span>
 				<span class="text-[10px] text-muted-foreground/80">
-					{spotifyRunning ? 'Spotify Connect · Experimental' : 'YouTube Music'}
+					{spotifyRunning ? 'Spotify' : 'YouTube Music'}
 				</span>
 			</div>
-			<div class="grid {ytmSignedIn || !spotifySignedIn ? 'grid-cols-2' : 'grid-cols-1'} gap-1 rounded-lg border border-border/60 bg-muted/40 p-1">
-				{#if ytmSignedIn || !spotifySignedIn}
-					<button
-						type="button"
-						disabled={switchingMode}
-						onclick={() => setAppMode('ytm')}
-						class="cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium transition {!spotifyRunning
-							? 'bg-background text-foreground shadow-xs'
-							: 'text-muted-foreground hover:text-foreground'}"
-					>
-						YouTube Music
-					</button>
-				{/if}
+			<div class="grid grid-cols-2 gap-1 rounded-lg border border-border/60 bg-muted/40 p-1">
+				<button
+					type="button"
+					disabled={switchingMode}
+					onclick={() => setAppMode('ytm')}
+					class="cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium transition {!spotifyRunning
+						? 'bg-background text-foreground shadow-xs'
+						: 'text-muted-foreground hover:text-foreground'}"
+				>
+					YouTube Music
+				</button>
 				<button
 					type="button"
 					disabled={switchingMode}
@@ -219,7 +217,7 @@
 						? 'bg-[#1DB954]/20 text-[#1DB954] shadow-xs'
 						: 'text-muted-foreground hover:text-foreground'}"
 				>
-					Spotify <span class="text-[9px] opacity-80">Exp</span>
+					Spotify
 				</button>
 			</div>
 		</div>

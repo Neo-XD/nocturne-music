@@ -15,7 +15,7 @@ use tauri::{Emitter, State};
 use crate::state::{AppState, ON_REPEAT_ID, ON_REPEAT_LIMIT, ON_REPEAT_WINDOW_SECS};
 
 type St<'a> = State<'a, Arc<AppState>>;
-type SpotifyCatSt<'a> = State<'a, Arc<crate::spotify_catalog::SpotifyCatalog>>;
+type SpotifyCatSt<'a> = State<'a, Arc<spotify::SpotifyStack>>;
 
 #[tauri::command]
 pub async fn search(
@@ -72,54 +72,10 @@ pub async fn search_cards(
 
 /// Play a track (from a search result). The UI passes the full item so we can seed the queue
 /// with its metadata without another round-trip.
-/// Returns the Spotify Connect device ID for Nocturne's local Soloist engine when online.
-async fn preferred_soloist_device_id(
-    spotify: &crate::spotify_hybrid::SpotifyHybridManager,
-    sp_cat: &crate::spotify_catalog::SpotifyCatalog,
-) -> Option<String> {
-    let st = spotify.status().await;
-    if !st.running {
-        return None;
-    }
-    let want = spotify.get_config().device_name;
-    let devices = sp_cat.connect_devices().await.ok()?;
-    // Prefer Nocturne's Soloist Connect device when running; otherwise let any active device stay.
-    if st.active_backend == "soloist" {
-        if let Some(d) = devices.iter().find(|d| d.name.eq_ignore_ascii_case(&want)) {
-            return Some(d.id.clone());
-        }
-    }
-    if devices.iter().any(|d| d.is_active) {
-        return None;
-    }
-    devices.into_iter().find(|d| d.name.eq_ignore_ascii_case(&want)).map(|d| d.id)
-}
-
 #[tauri::command]
-pub async fn play(
-    state: St<'_>,
-    spotify: SpotifySt<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-    item: SongItem,
-) -> Result<(), String> {
-    if let Some(uri) = crate::spotify_catalog::spotify_track_uri(&item.video_id) {
-        let st = spotify.status().await;
-        let preferred = preferred_soloist_device_id(spotify.inner(), sp_cat.inner()).await;
-        // Prefer Soloist Connect device when online, falling back to active Connect device or WS.
-        if sp_cat.web_play_uris(&[uri.clone()], preferred.as_deref()).await.is_err()
-            && (preferred.is_none() || sp_cat.web_play_uris(&[uri.clone()], None).await.is_err())
-        {
-            if st.ws_connected {
-                let _ = spotify
-                    .send_command(
-                        serde_json::json!({ "type": "command", "command": "play", "uri": uri }),
-                    )
-                    .await;
-            } else {
-                return Err("No active Spotify Connect device found. Open Spotify or start Soloist in Settings → Spotify.".to_string());
-            }
-        }
-        let quality = if st.running { st.quality_tier } else { "Spotify Connect".to_string() };
+pub async fn play(state: St<'_>, spotify: SpotifySt<'_>, item: SongItem) -> Result<(), String> {
+    if let Some(uri) = spotify::spotify_track_uri(&item.video_id) {
+        let quality = spotify.play_uris(&[uri], 0).await?;
         state.inner().clone().announce_spotify_track(item, &quality).await;
         return Ok(());
     }
@@ -127,41 +83,16 @@ pub async fn play(
     if state.music_source() == crate::state::MusicSource::Spotify
         && crate::local::is_local_song(&item.video_id)
     {
-        if spotify.status().await.ws_connected {
-            let _ = spotify
-                .send_command(serde_json::json!({ "type": "command", "command": "pause" }))
-                .await;
-        }
+        let _ = spotify.pause().await;
     }
     state.inner().clone().play_song(item).await;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn play_index(
-    state: St<'_>,
-    spotify: SpotifySt<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-    index: usize,
-) -> Result<(), String> {
+pub async fn play_index(state: St<'_>, spotify: SpotifySt<'_>, index: usize) -> Result<(), String> {
     if let Some((_, uris)) = state.spotify_queue_uris_from(index).await {
-        let st = spotify.status().await;
-        let first_uri = uris.first().cloned().unwrap_or_default();
-        let preferred = preferred_soloist_device_id(spotify.inner(), sp_cat.inner()).await;
-        if sp_cat.web_play_uris(&uris, preferred.as_deref()).await.is_err()
-            && (preferred.is_none() || sp_cat.web_play_uris(&uris, None).await.is_err())
-        {
-            if st.ws_connected && !first_uri.is_empty() {
-                let _ = spotify
-                    .send_command(
-                        serde_json::json!({ "type": "command", "command": "play", "uri": first_uri }),
-                    )
-                    .await;
-            } else {
-                return Err("No active Spotify Connect device found.".to_string());
-            }
-        }
-        let quality = if st.running { st.quality_tier } else { "Spotify Connect".to_string() };
+        let quality = spotify.play_uris(&uris, 0).await?;
         state.inner().clone().select_spotify_queue_index(index, &quality).await;
         return Ok(());
     }
@@ -221,36 +152,19 @@ pub async fn clear_queued(state: St<'_>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn next_track(
-    state: St<'_>,
-    spotify: SpotifySt<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-) -> Result<(), String> {
+pub async fn next_track(state: St<'_>, spotify: SpotifySt<'_>) -> Result<(), String> {
     if state.music_source() == crate::state::MusicSource::Spotify && state.player.is_idle() {
-        let st = spotify.status().await;
         if let Some(next_idx) = state.spotify_next_queue_index().await {
             if let Some((_, uris)) = state.spotify_queue_uris_from(next_idx).await {
-                if sp_cat.web_play_uris(&uris, None).await.is_err() && st.ws_connected {
-                    let _ = spotify
-                        .send_command(
-                            serde_json::json!({ "type": "command", "command": "skip_next" }),
-                        )
-                        .await;
-                }
-                let quality =
-                    if st.running { st.quality_tier } else { "Spotify Connect".to_string() };
+                let quality = spotify
+                    .play_uris(&uris, 0)
+                    .await
+                    .unwrap_or_else(|_| "Spotify Connect".to_string());
                 state.inner().clone().select_spotify_queue_index(next_idx, &quality).await;
                 return Ok(());
             }
         }
-        if !st.ws_connected
-            || spotify
-                .send_command(serde_json::json!({ "type": "command", "command": "skip_next" }))
-                .await
-                .is_err()
-        {
-            let _ = sp_cat.web_next().await;
-        }
+        let _ = spotify.next().await;
         return Ok(());
     }
     state.inner().clone().next_in_queue().await;
@@ -258,47 +172,24 @@ pub async fn next_track(
 }
 
 #[tauri::command]
-pub async fn prev_track(
-    state: St<'_>,
-    spotify: SpotifySt<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-) -> Result<(), String> {
+pub async fn prev_track(state: St<'_>, spotify: SpotifySt<'_>) -> Result<(), String> {
     if state.music_source() == crate::state::MusicSource::Spotify && state.player.is_idle() {
-        let st = spotify.status().await;
         if state.current_position() > 3.0 {
-            if sp_cat.web_seek(0).await.is_err() && st.ws_connected {
-                let _ = spotify
-                    .send_command(
-                        serde_json::json!({ "type": "command", "command": "seek", "position_ms": 0 }),
-                    )
-                    .await;
-            }
+            let _ = spotify.seek(0).await;
             state.set_spotify_position(0.0);
             return Ok(());
         }
         if let Some(prev_idx) = state.spotify_prev_queue_index().await {
             if let Some((_, uris)) = state.spotify_queue_uris_from(prev_idx).await {
-                if sp_cat.web_play_uris(&uris, None).await.is_err() && st.ws_connected {
-                    let _ = spotify
-                        .send_command(
-                            serde_json::json!({ "type": "command", "command": "skip_prev" }),
-                        )
-                        .await;
-                }
-                let quality =
-                    if st.running { st.quality_tier } else { "Spotify Connect".to_string() };
+                let quality = spotify
+                    .play_uris(&uris, 0)
+                    .await
+                    .unwrap_or_else(|_| "Spotify Connect".to_string());
                 state.inner().clone().select_spotify_queue_index(prev_idx, &quality).await;
                 return Ok(());
             }
         }
-        if !st.ws_connected
-            || spotify
-                .send_command(serde_json::json!({ "type": "command", "command": "skip_prev" }))
-                .await
-                .is_err()
-        {
-            let _ = sp_cat.web_previous().await;
-        }
+        let _ = spotify.previous().await;
         return Ok(());
     }
     state.inner().clone().prev_in_queue().await;
@@ -325,26 +216,13 @@ pub async fn set_repeat(state: St<'_>, mode: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn toggle_pause(
-    state: St<'_>,
-    spotify: SpotifySt<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-) -> Result<(), String> {
+pub async fn toggle_pause(state: St<'_>, spotify: SpotifySt<'_>) -> Result<(), String> {
     if state.music_source() == crate::state::MusicSource::Spotify && state.player.is_idle() {
-        let st = spotify.status().await;
         let is_playing = state.is_playing();
-        let cmd = if is_playing { "pause" } else { "play" };
-        if !st.ws_connected
-            || spotify
-                .send_command(serde_json::json!({ "type": "command", "command": cmd }))
-                .await
-                .is_err()
-        {
-            if is_playing {
-                let _ = sp_cat.web_pause().await;
-            } else {
-                let _ = sp_cat.web_resume().await;
-            }
+        if is_playing {
+            let _ = spotify.pause().await;
+        } else {
+            let _ = spotify.resume().await;
         }
         state.set_spotify_playing_state(!is_playing);
         return Ok(());
@@ -354,25 +232,10 @@ pub async fn toggle_pause(
 }
 
 #[tauri::command]
-pub async fn seek(
-    state: St<'_>,
-    spotify: SpotifySt<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-    position: f64,
-) -> Result<(), String> {
+pub async fn seek(state: St<'_>, spotify: SpotifySt<'_>, position: f64) -> Result<(), String> {
     if state.music_source() == crate::state::MusicSource::Spotify && state.player.is_idle() {
-        let st = spotify.status().await;
         let pos_ms = (position.max(0.0) * 1000.0) as u64;
-        if !st.ws_connected
-            || spotify
-                .send_command(
-                    serde_json::json!({ "type": "command", "command": "seek", "position_ms": pos_ms }),
-                )
-                .await
-                .is_err()
-        {
-            let _ = sp_cat.web_seek(pos_ms).await;
-        }
+        let _ = spotify.seek(pos_ms).await;
         state.set_spotify_position(position);
         return Ok(());
     }
@@ -381,25 +244,10 @@ pub async fn seek(
 }
 
 #[tauri::command]
-pub async fn set_volume(
-    state: St<'_>,
-    spotify: SpotifySt<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-    volume: i64,
-) -> Result<(), String> {
+pub async fn set_volume(state: St<'_>, spotify: SpotifySt<'_>, volume: i64) -> Result<(), String> {
     if state.music_source() == crate::state::MusicSource::Spotify && state.player.is_idle() {
-        let st = spotify.status().await;
         let pct = volume.clamp(0, 100) as u8;
-        if !st.ws_connected
-            || spotify
-                .send_command(
-                    serde_json::json!({ "type": "command", "command": "set_volume", "volume": pct }),
-                )
-                .await
-                .is_err()
-        {
-            let _ = sp_cat.web_volume(pct).await;
-        }
+        let _ = spotify.set_volume(pct).await;
         let _ = state.app.emit("volume", volume);
         return Ok(());
     }
@@ -1251,7 +1099,7 @@ pub async fn get_browse_grid(
 pub async fn play_playlist(
     state: St<'_>,
     spotify: SpotifySt<'_>,
-    sp_cat: SpotifyCatSt<'_>,
+    _sp_cat: SpotifyCatSt<'_>,
     items: Vec<SongItem>,
     start: Option<usize>,
     source_id: Option<String>,
@@ -1275,19 +1123,7 @@ pub async fn play_playlist(
             .await;
         let play_idx = if do_shuffle { 0 } else { start_idx };
         if let Some((_, uris)) = state.spotify_queue_uris_from(play_idx).await {
-            let first_uri = uris.first().cloned().unwrap_or_default();
-            let preferred = preferred_soloist_device_id(spotify.inner(), sp_cat.inner()).await;
-            if sp_cat.web_play_uris(&uris, preferred.as_deref()).await.is_err()
-                && (preferred.is_none() || sp_cat.web_play_uris(&uris, None).await.is_err())
-                && st.ws_connected
-                && !first_uri.is_empty()
-            {
-                let _ = spotify
-                    .send_command(
-                        serde_json::json!({ "type": "command", "command": "play", "uri": first_uri }),
-                    )
-                    .await;
-            }
+            let _ = spotify.play_uris(&uris, 0).await;
         }
         return Ok(());
     }
@@ -3483,7 +3319,7 @@ pub async fn fetch_image_data_url(url: String) -> Result<String, String> {
 
 // --- Hybrid Spotify Engine (Soloist Lossless + librespot 320 kbps) --------------------------
 
-type SpotifySt<'a> = tauri::State<'a, Arc<crate::spotify_hybrid::SpotifyHybridManager>>;
+type SpotifySt<'a> = tauri::State<'a, Arc<spotify::SpotifyStack>>;
 
 #[tauri::command]
 pub fn spotify_hybrid_get_config(
@@ -3545,7 +3381,7 @@ pub async fn spotify_hybrid_login_librespot(
     state: St<'_>,
     spotify: SpotifySt<'_>,
 ) -> Result<crate::spotify_hybrid::SpotifyHybridStatus, String> {
-    let status = spotify.login_librespot().await?;
+    let status = spotify.login_librespot(|url| open_url_in_system_browser(url)).await?;
     let _ = state.player.pause();
     state.link.suspend();
     Ok(status)
@@ -3580,13 +3416,7 @@ pub async fn set_music_source(
 ) -> Result<String, String> {
     let target = crate::state::MusicSource::from_str(&source);
     if target == crate::state::MusicSource::Ytm {
-        // Behave as if Spotify client is closed: pause active Connect playback and kill Soloist/librespot.
-        if spotify.status().await.ws_connected {
-            let _ = spotify
-                .send_command(serde_json::json!({ "type": "command", "command": "pause" }))
-                .await;
-        }
-        let _ = sp_cat.web_pause().await;
+        let _ = spotify.pause().await;
         spotify.stop().await;
     }
     state.inner().clone().switch_music_source(target).await?;
@@ -3623,9 +3453,10 @@ pub async fn spotify_pkce_login(
 }
 
 #[tauri::command]
-pub fn spotify_logout(sp_cat: SpotifyCatSt<'_>) -> crate::spotify_catalog::SpotifyAuthStatus {
-    sp_cat.logout();
-    sp_cat.auth_status()
+pub async fn spotify_logout(
+    sp_cat: SpotifyCatSt<'_>,
+) -> Result<crate::spotify_catalog::SpotifyAuthStatus, String> {
+    Ok(sp_cat.logout().await)
 }
 
 #[tauri::command]

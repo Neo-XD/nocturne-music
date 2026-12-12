@@ -1549,6 +1549,9 @@ export interface SpotifyHybridConfig {
 	soloistPath: string | null;
 	librespotPath: string | null;
 	soloistApiKey: string;
+	bitrateKbps?: number;
+	normalisation?: boolean;
+	gapless?: boolean;
 }
 
 export interface SpotifyTrackState {
@@ -1622,6 +1625,7 @@ export type MusicSource = 'ytm' | 'spotify';
 export interface SpotifyAuthStatus {
 	loggedIn: boolean;
 	clientIdConfigured: boolean;
+	playbackLoggedIn?: boolean;
 	spDcConfigured: boolean;
 	displayName: string | null;
 	avatarUrl: string | null;

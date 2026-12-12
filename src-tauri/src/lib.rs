@@ -417,29 +417,21 @@ pub fn run() {
             let hotkeys_cfg = hotkeys::load_config(&app_state.db);
             let hotkeys_mgr = Arc::new(hotkeys::HotkeysManager::new(hotkeys_cfg.clone()));
             app.manage(hotkeys_mgr.clone());
-            let spotify_mgr = Arc::new(spotify_hybrid::SpotifyHybridManager::new(
-                handle.clone(),
-                app_state.db.clone(),
-            ));
-            app.manage(spotify_mgr.clone());
-            let spotify_cat = Arc::new(spotify_catalog::SpotifyCatalog::new(app_state.db.clone()));
-            app.manage(spotify_cat.clone());
-            // On boot in Spotify Mode: check for active audio on other Spotify Connect devices first,
-            // then auto-start Soloist or bundled librespot in the background.
+            let spotify_stack = spotify_hybrid::new_stack(handle.clone(), app_state.db.clone());
+            app.manage(spotify_stack.clone());
+            // On boot in Spotify Mode: sync active Connect playback and start embedded librespot / Soloist.
             if app_state.music_source() == state::MusicSource::Spotify {
-                let mgr = spotify_mgr.clone();
-                let cat = spotify_cat.clone();
+                let sp = spotify_stack.clone();
                 let st = app_state.clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = cat.valid_access_token().await;
-                    if let Ok(Some(remote)) = cat.web_current_playback().await {
+                    let _ = sp.valid_access_token().await;
+                    if let Ok(Some(remote)) = sp.web_current_playback().await {
                         st.sync_spotify_remote_playback(remote).await;
                     }
-                    if let Err(e) = mgr.check_and_update_soloist(false).await {
-                        tracing::debug!(error = %e, "Soloist 24h update check skipped");
-                    }
-                    if mgr.can_autostart() {
-                        if let Err(e) = mgr.start().await {
+                    if sp.auth_status().playback_logged_in
+                        || sp.get_config().soloist_api_key.trim().len() > 0
+                    {
+                        if let Err(e) = sp.start().await {
                             tracing::warn!(error = %e, "Spotify engine autostart failed");
                         }
                     }
@@ -891,8 +883,8 @@ pub fn run() {
             }
 
             if let tauri::RunEvent::Exit = &event {
-                if let Some(mgr) = handle.try_state::<Arc<spotify_hybrid::SpotifyHybridManager>>() {
-                    tauri::async_runtime::block_on(mgr.stop());
+                if let Some(sp) = handle.try_state::<Arc<spotify::SpotifyStack>>() {
+                    tauri::async_runtime::block_on(sp.stop());
                 }
             }
 
