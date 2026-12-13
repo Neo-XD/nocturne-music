@@ -14,7 +14,7 @@
 		type AppLayoutMode
 	} from '$lib/player.svelte';
 	import { applyTheme, pushLook, theme, THEMES } from '$lib/theme.svelte';
-	import LogoMark from '$lib/components/LogoMark.svelte';
+	import logo from '$lib/assets/icon.png';
 	import SpotifyIcon from '$lib/components/icons/SpotifyIcon.svelte';
 	import DiscordIcon from '$lib/components/DiscordIcon.svelte';
 	import { Button } from '$lib/components/ui/button';
@@ -180,7 +180,7 @@
 			<!-- Top bar: Brand + step indicator -->
 			<div class="flex items-center justify-between border-b border-border/50 px-6 py-4">
 				<div class="flex items-center gap-2.5">
-					<LogoMark class="size-7 text-primary" />
+					<img src={logo} alt="Nocturne" class="size-7 rounded-lg object-contain" />
 					<span class="text-sm font-semibold tracking-tight">Nocturne</span>
 				</div>
 				<div class="flex items-center gap-2">
