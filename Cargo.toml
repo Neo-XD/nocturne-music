@@ -4,7 +4,6 @@ members = [
     "crates/innertube",
     "crates/player",
     "crates/listen-protocol",
-    "crates/spotify",
     "crates/sync-server",
     "src-tauri",
 ]

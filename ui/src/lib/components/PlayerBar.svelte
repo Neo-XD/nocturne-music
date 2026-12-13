@@ -33,7 +33,7 @@
 		np,
 		prefs,
 		playback,
-		isSpotifyMode,
+		// Audio FX is always available.
 		commitVolume,
 		cycleRepeat,
 		dragVolume,
@@ -322,20 +322,18 @@
 
 			<!-- Right: Glyph-only utility cluster (FX, Lyrics, Queue, Volume, Expand) -->
 			<div class="flex items-center gap-0.5 shrink-0">
-				{#if !isSpotifyMode()}
-					<button
-						type="button"
-						onclick={() => (fxOpen = true)}
-						aria-label="Audio effects"
-						title="Audio effects & presets"
-						class="relative flex h-7 w-7 items-center justify-center rounded-full transition-all duration-150 hover:text-foreground active:scale-90 cursor-pointer {fxOpen || fxActive ? 'text-primary' : 'text-muted-foreground'}"
-					>
-						<HugeiconsIcon icon={AudioWave02Icon} class="h-4 w-4" />
-						{#if fxActive}
-							<span class="absolute bottom-0.5 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
-						{/if}
-					</button>
-				{/if}
+				<button
+					type="button"
+					onclick={() => (fxOpen = true)}
+					aria-label="Audio effects"
+					title="Audio effects & presets"
+					class="relative flex h-7 w-7 items-center justify-center rounded-full transition-all duration-150 hover:text-foreground active:scale-90 cursor-pointer {fxOpen || fxActive ? 'text-primary' : 'text-muted-foreground'}"
+				>
+					<HugeiconsIcon icon={AudioWave02Icon} class="h-4 w-4" />
+					{#if fxActive}
+						<span class="absolute bottom-0.5 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
+					{/if}
+				</button>
 				{#if prefs.visibleIcons.playerbar.lyrics}
 					<button
 						type="button"
@@ -700,24 +698,22 @@
 					<HugeiconsIcon icon={MinimizeScreenIcon} class="h-5 w-5" />
 				</Button>
 			{/if}
-			{#if !isSpotifyMode()}
-				<Button
-					variant={fxOpen ? 'secondary' : 'ghost'}
-					size="icon-sm"
-					onclick={() => (fxOpen = true)}
-					aria-label="Audio effects"
-					title="Audio effects & presets"
-					class="relative"
-				>
-					<HugeiconsIcon
-						icon={AudioWave02Icon}
-						class="h-5 w-5 {fxActive ? 'text-primary' : ''}"
-					/>
-					{#if fxActive}
-						<span class="absolute bottom-0.5 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
-					{/if}
-				</Button>
-			{/if}
+			<Button
+				variant={fxOpen ? 'secondary' : 'ghost'}
+				size="icon-sm"
+				onclick={() => (fxOpen = true)}
+				aria-label="Audio effects"
+				title="Audio effects & presets"
+				class="relative"
+			>
+				<HugeiconsIcon
+					icon={AudioWave02Icon}
+					class="h-5 w-5 {fxActive ? 'text-primary' : ''}"
+				/>
+				{#if fxActive}
+					<span class="absolute bottom-0.5 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
+				{/if}
+			</Button>
 			{#if prefs.visibleIcons.playerbar.lyrics}
 				<Button
 					variant={lyricsOpen ? 'secondary' : 'ghost'}

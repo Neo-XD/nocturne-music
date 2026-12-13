@@ -29,8 +29,6 @@ mod potoken;
 pub mod recognition;
 pub mod romanize;
 mod session;
-pub mod spotify_catalog;
-pub mod spotify_hybrid;
 mod state;
 #[cfg(target_os = "windows")]
 mod taskbar;
@@ -417,29 +415,6 @@ pub fn run() {
             let hotkeys_cfg = hotkeys::load_config(&app_state.db);
             let hotkeys_mgr = Arc::new(hotkeys::HotkeysManager::new(hotkeys_cfg.clone()));
             app.manage(hotkeys_mgr.clone());
-            let spotify_stack = spotify_hybrid::new_stack(handle.clone(), app_state.clone());
-            app.manage(spotify_stack.clone());
-            // On boot in Spotify Mode: sync active Connect playback and start embedded librespot / Soloist.
-            if app_state.music_source() == state::MusicSource::Spotify {
-                let sp = spotify_stack.clone();
-                let st = app_state.clone();
-                tauri::async_runtime::spawn(async move {
-                    let _ = sp.valid_access_token().await;
-                    if let Ok(Some(remote)) = sp.web_current_playback().await {
-                        st.sync_spotify_remote_playback(remote).await;
-                    }
-                    if sp.auth_status().playback_logged_in
-                        || sp.get_config().soloist_api_key.trim().len() > 0
-                    {
-                        if let Err(e) = sp.start().await {
-                            tracing::warn!(error = %e, "Spotify engine autostart failed");
-                        }
-                    }
-                });
-            }
-            if app_state.music_source() == state::MusicSource::Spotify {
-                spotify_hybrid::set_mode_active(true);
-            }
             let reg_res = hotkeys_mgr.apply_config(&handle, hotkeys_cfg);
             if !reg_res.success {
                 tracing::warn!(errors = ?reg_res.errors, "some global hotkeys could not be registered on startup");
@@ -789,26 +764,6 @@ pub fn run() {
             commands::create_comment_reply,
             commands::get_local_stats,
             commands::lastfm_stats,
-            commands::spotify_hybrid_get_config,
-            commands::spotify_hybrid_save_config,
-            commands::spotify_hybrid_status,
-            commands::spotify_hybrid_refresh,
-            commands::spotify_hybrid_start,
-            commands::spotify_hybrid_stop,
-            commands::spotify_hybrid_pair_soloist,
-            commands::spotify_hybrid_login_librespot,
-            commands::spotify_hybrid_download_soloist,
-            commands::spotify_hybrid_command,
-            commands::get_music_source,
-            commands::set_music_source,
-            commands::spotify_auth_status,
-            commands::spotify_save_credentials,
-            commands::spotify_pkce_login,
-            commands::spotify_logout,
-            commands::spotify_connect_devices,
-            commands::spotify_transfer_playback,
-            commands::spotify_rootlist_folders,
-            commands::spotify_sync_remote_playback,
             commands::fetch_image_data_url,
             commands::get_app_logs,
         ])
@@ -881,12 +836,6 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = &event {
                 tray::show_main(handle);
-            }
-
-            if let tauri::RunEvent::Exit = &event {
-                if let Some(sp) = handle.try_state::<Arc<spotify::SpotifyStack>>() {
-                    tauri::async_runtime::block_on(sp.stop());
-                }
             }
 
             // The hidden cipher/PoToken webviews are windows too, so closing the main window no

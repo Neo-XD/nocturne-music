@@ -15,17 +15,9 @@ use tauri::{Emitter, State};
 use crate::state::{AppState, ON_REPEAT_ID, ON_REPEAT_LIMIT, ON_REPEAT_WINDOW_SECS};
 
 type St<'a> = State<'a, Arc<AppState>>;
-type SpotifyCatSt<'a> = State<'a, Arc<spotify::SpotifyStack>>;
 
 #[tauri::command]
-pub async fn search(
-    state: St<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-    query: String,
-) -> Result<Vec<SongItem>, String> {
-    if state.music_source() == crate::state::MusicSource::Spotify {
-        return sp_cat.search_songs(&query).await;
-    }
+pub async fn search(state: St<'_>, query: String) -> Result<Vec<SongItem>, String> {
     let client = state.clients.get(innertube::METADATA_CLIENT).ok_or("metadata client missing")?;
     let result = state.it.search_songs(client, &query).await.map_err(|e| e.to_string())?;
     Ok(result.items)
@@ -33,24 +25,14 @@ pub async fn search(
 
 #[tauri::command]
 pub async fn search_videos(state: St<'_>, query: String) -> Result<Vec<SongItem>, String> {
-    if state.music_source() == crate::state::MusicSource::Spotify {
-        return Ok(Vec::new());
-    }
     let client = metadata_client(&state)?;
     let result = state.it.search_videos(client, &query).await.map_err(|e| e.to_string())?;
     Ok(result.items)
 }
 
-/// Unfiltered search â†’ categorized sections for the search page.
+/// Unfiltered search → categorized sections for the search page.
 #[tauri::command]
-pub async fn search_all(
-    state: St<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-    query: String,
-) -> Result<SearchResults, String> {
-    if state.music_source() == crate::state::MusicSource::Spotify {
-        return sp_cat.search_all(&query).await;
-    }
+pub async fn search_all(state: St<'_>, query: String) -> Result<SearchResults, String> {
     let client = metadata_client(&state)?;
     state.it.search_all(client, &query).await.map_err(|e| e.to_string())
 }
@@ -59,13 +41,9 @@ pub async fn search_all(
 #[tauri::command]
 pub async fn search_cards(
     state: St<'_>,
-    sp_cat: SpotifyCatSt<'_>,
     query: String,
     category: String,
 ) -> Result<Vec<BrowseItem>, String> {
-    if state.music_source() == crate::state::MusicSource::Spotify {
-        return sp_cat.search_cards(&query, &category).await;
-    }
     let client = metadata_client(&state)?;
     state.it.search_cards(client, &query, &category).await.map_err(|e| e.to_string())
 }
@@ -73,29 +51,13 @@ pub async fn search_cards(
 /// Play a track (from a search result). The UI passes the full item so we can seed the queue
 /// with its metadata without another round-trip.
 #[tauri::command]
-pub async fn play(state: St<'_>, spotify: SpotifySt<'_>, item: SongItem) -> Result<(), String> {
-    if let Some(uri) = spotify::spotify_track_uri(&item.video_id) {
-        let quality = spotify.play_uris(&[uri], 0).await?;
-        state.inner().clone().announce_spotify_track(item, &quality).await;
-        return Ok(());
-    }
-    // Local files work in both YTM and Spotify mode via mpv.
-    if state.music_source() == crate::state::MusicSource::Spotify
-        && crate::local::is_local_song(&item.video_id)
-    {
-        let _ = spotify.pause().await;
-    }
+pub async fn play(state: St<'_>, item: SongItem) -> Result<(), String> {
     state.inner().clone().play_song(item).await;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn play_index(state: St<'_>, spotify: SpotifySt<'_>, index: usize) -> Result<(), String> {
-    if let Some((_, uris)) = state.spotify_queue_uris_from(index).await {
-        let quality = spotify.play_uris(&uris, 0).await?;
-        state.inner().clone().select_spotify_queue_index(index, &quality).await;
-        return Ok(());
-    }
+pub async fn play_index(state: St<'_>, index: usize) -> Result<(), String> {
     state.inner().clone().play_index(index).await;
     Ok(())
 }
@@ -152,46 +114,13 @@ pub async fn clear_queued(state: St<'_>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn next_track(state: St<'_>, spotify: SpotifySt<'_>) -> Result<(), String> {
-    if state.music_source() == crate::state::MusicSource::Spotify && state.player.is_idle() {
-        if let Some(next_idx) = state.spotify_next_queue_index().await {
-            if let Some((_, uris)) = state.spotify_queue_uris_from(next_idx).await {
-                let quality = spotify
-                    .play_uris(&uris, 0)
-                    .await
-                    .unwrap_or_else(|_| "Spotify Connect".to_string());
-                state.inner().clone().select_spotify_queue_index(next_idx, &quality).await;
-                return Ok(());
-            }
-        }
-        let _ = spotify.next().await;
-        return Ok(());
-    }
+pub async fn next_track(state: St<'_>) -> Result<(), String> {
     state.inner().clone().next_in_queue().await;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn prev_track(state: St<'_>, spotify: SpotifySt<'_>) -> Result<(), String> {
-    if state.music_source() == crate::state::MusicSource::Spotify && state.player.is_idle() {
-        if state.current_position() > 3.0 {
-            let _ = spotify.seek(0).await;
-            state.set_spotify_position(0.0);
-            return Ok(());
-        }
-        if let Some(prev_idx) = state.spotify_prev_queue_index().await {
-            if let Some((_, uris)) = state.spotify_queue_uris_from(prev_idx).await {
-                let quality = spotify
-                    .play_uris(&uris, 0)
-                    .await
-                    .unwrap_or_else(|_| "Spotify Connect".to_string());
-                state.inner().clone().select_spotify_queue_index(prev_idx, &quality).await;
-                return Ok(());
-            }
-        }
-        let _ = spotify.previous().await;
-        return Ok(());
-    }
+pub async fn prev_track(state: St<'_>) -> Result<(), String> {
     state.inner().clone().prev_in_queue().await;
     Ok(())
 }
@@ -216,41 +145,19 @@ pub async fn set_repeat(state: St<'_>, mode: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn toggle_pause(state: St<'_>, spotify: SpotifySt<'_>) -> Result<(), String> {
-    if state.music_source() == crate::state::MusicSource::Spotify && state.player.is_idle() {
-        let is_playing = state.is_playing();
-        if is_playing {
-            let _ = spotify.pause().await;
-        } else {
-            let _ = spotify.resume().await;
-        }
-        state.set_spotify_playing_state(!is_playing);
-        return Ok(());
-    }
+pub async fn toggle_pause(state: St<'_>) -> Result<(), String> {
     state.inner().clone().resume_or_toggle().await;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn seek(state: St<'_>, spotify: SpotifySt<'_>, position: f64) -> Result<(), String> {
-    if state.music_source() == crate::state::MusicSource::Spotify && state.player.is_idle() {
-        let pos_ms = (position.max(0.0) * 1000.0) as u64;
-        let _ = spotify.seek(pos_ms).await;
-        state.set_spotify_position(position);
-        return Ok(());
-    }
+pub async fn seek(state: St<'_>, position: f64) -> Result<(), String> {
     // Routed through AppState so a Listen Together host broadcasts the seek and a guest is blocked.
     state.user_seek(position).await
 }
 
 #[tauri::command]
-pub async fn set_volume(state: St<'_>, spotify: SpotifySt<'_>, volume: i64) -> Result<(), String> {
-    if state.music_source() == crate::state::MusicSource::Spotify && state.player.is_idle() {
-        let pct = volume.clamp(0, 100) as u8;
-        let _ = spotify.set_volume(pct).await;
-        let _ = state.app.emit("volume", volume);
-        return Ok(());
-    }
+pub async fn set_volume(state: St<'_>, volume: i64) -> Result<(), String> {
     if state.link_set_remote_volume(volume) {
         let _ = state.app.emit("volume", volume);
         return Ok(());
@@ -401,7 +308,6 @@ const UI_SETTINGS: &[&str] = &[
     "audio_device",
     "crossfade_seconds",
     "automix",
-    "music_source",
     "normalize_volume",
     "dolby_atmos",
     "direct_addon_streaming",
@@ -765,35 +671,19 @@ fn metadata_client(state: &Arc<AppState>) -> Result<&innertube::YouTubeClient, S
 }
 
 #[tauri::command]
-pub async fn get_home(
-    state: St<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-    params: Option<String>,
-) -> Result<HomePage, String> {
-    if state.music_source() == crate::state::MusicSource::Spotify {
-        return sp_cat.home().await;
-    }
+pub async fn get_home(state: St<'_>, params: Option<String>) -> Result<HomePage, String> {
     let client = metadata_client(&state)?;
     state.it.home(client, params.as_deref()).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn get_home_more(state: St<'_>, token: String) -> Result<HomePage, String> {
-    if state.music_source() == crate::state::MusicSource::Spotify {
-        return Ok(HomePage { chips: Vec::new(), sections: Vec::new(), continuation: None });
-    }
     let client = metadata_client(&state)?;
     state.it.home_continuation(client, &token).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub async fn get_library(
-    state: St<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-) -> Result<Vec<BrowseItem>, String> {
-    if state.music_source() == crate::state::MusicSource::Spotify {
-        return sp_cat.library_playlists().await;
-    }
+pub async fn get_library(state: St<'_>) -> Result<Vec<BrowseItem>, String> {
     let client = metadata_client(&state)?;
     // Signed out there is no YouTube library to ask for (the browse would come back as a sign-in
     // shell), but On Repeat is built from this machine's play history and is still real.
@@ -835,13 +725,7 @@ pub async fn get_library(
 /// Empty rather than an error when signed out: the Library page merges the user's local saves into
 /// these grids, so "nothing of yours on YouTube" is an answer, not a failure.
 #[tauri::command]
-pub async fn get_library_albums(
-    state: St<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-) -> Result<Vec<BrowseItem>, String> {
-    if state.music_source() == crate::state::MusicSource::Spotify {
-        return sp_cat.library_albums().await;
-    }
+pub async fn get_library_albums(state: St<'_>) -> Result<Vec<BrowseItem>, String> {
     if !state.it.is_logged_in() {
         return Ok(Vec::new());
     }
@@ -850,13 +734,7 @@ pub async fn get_library_albums(
 }
 
 #[tauri::command]
-pub async fn get_library_artists(
-    state: St<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-) -> Result<Vec<BrowseItem>, String> {
-    if state.music_source() == crate::state::MusicSource::Spotify {
-        return sp_cat.library_artists().await;
-    }
+pub async fn get_library_artists(state: St<'_>) -> Result<Vec<BrowseItem>, String> {
     if !state.it.is_logged_in() {
         return Ok(Vec::new());
     }
@@ -866,9 +744,6 @@ pub async fn get_library_artists(
 
 #[tauri::command]
 pub async fn get_library_subscriptions(state: St<'_>) -> Result<Vec<BrowseItem>, String> {
-    if state.music_source() == crate::state::MusicSource::Spotify {
-        return Ok(Vec::new());
-    }
     if !state.it.is_logged_in() {
         return Ok(Vec::new());
     }
@@ -884,18 +759,10 @@ pub async fn get_library_subscriptions(state: St<'_>) -> Result<Vec<BrowseItem>,
 #[tauri::command]
 pub async fn get_playlist(
     state: St<'_>,
-    sp_cat: SpotifyCatSt<'_>,
     id: String,
     sort: Option<PlaylistSort>,
     desc: Option<bool>,
 ) -> Result<PlaylistPage, String> {
-    if crate::spotify_catalog::is_spotify_id(&id)
-        || state.music_source() == crate::state::MusicSource::Spotify
-    {
-        if id != ON_REPEAT_ID {
-            return sp_cat.playlist(&id).await;
-        }
-    }
     if id == ON_REPEAT_ID {
         let items = on_repeat_songs(&state);
         return Ok(PlaylistPage {
@@ -991,25 +858,15 @@ fn now_secs() -> i64 {
 #[tauri::command]
 pub async fn get_playlist_more(
     state: St<'_>,
-    sp_cat: SpotifyCatSt<'_>,
     token: String,
 ) -> Result<PlaylistContinuation, String> {
-    if token.starts_with(crate::spotify_catalog::SP_CONT_PREFIX)
-        || state.music_source() == crate::state::MusicSource::Spotify
-    {
-        return sp_cat.playlist_more(&token).await;
-    }
     let client = metadata_client(&state)?;
     state.it.playlist_continuation(client, &token).await.map_err(|e| e.to_string())
 }
 
-/// An album page. `id` is the album browseId (`MPREâ€¦`).
+/// An album page. `id` is the album browseId (`MPRE…`).
 #[tauri::command]
-pub async fn get_album(
-    state: St<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-    id: String,
-) -> Result<AlbumPage, String> {
+pub async fn get_album(state: St<'_>, id: String) -> Result<AlbumPage, String> {
     // A local album is built from SQLite, so it opens the same page while offline (local.rs).
     if let Some(key) = id.strip_prefix(crate::local::ALBUM_PREFIX) {
         return Ok(crate::local::album_page(&state.db, key));
@@ -1019,27 +876,13 @@ pub async fn get_album(
     if let Some(name) = id.strip_prefix(crate::local::ARTIST_PREFIX) {
         return Ok(crate::local::artist_page(&state.db, name));
     }
-    if crate::spotify_catalog::is_spotify_id(&id)
-        || state.music_source() == crate::state::MusicSource::Spotify
-    {
-        return sp_cat.album(&id).await;
-    }
     let client = metadata_client(&state)?;
     state.it.album(client, &id).await.map_err(|e| e.to_string())
 }
 
-/// An artist page. `id` is the channel browseId (`UCâ€¦`).
+/// An artist page. `id` is the channel browseId (`UC…`).
 #[tauri::command]
-pub async fn get_artist(
-    state: St<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-    id: String,
-) -> Result<ArtistPage, String> {
-    if crate::spotify_catalog::is_spotify_id(&id)
-        || state.music_source() == crate::state::MusicSource::Spotify
-    {
-        return sp_cat.artist(&id).await;
-    }
+pub async fn get_artist(state: St<'_>, id: String) -> Result<ArtistPage, String> {
     let client = metadata_client(&state)?;
     state.it.artist(client, &id).await.map_err(|e| e.to_string())
 }
@@ -1098,8 +941,6 @@ pub async fn get_browse_grid(
 #[tauri::command]
 pub async fn play_playlist(
     state: St<'_>,
-    spotify: SpotifySt<'_>,
-    _sp_cat: SpotifyCatSt<'_>,
     items: Vec<SongItem>,
     start: Option<usize>,
     source_id: Option<String>,
@@ -1107,26 +948,6 @@ pub async fn play_playlist(
     shuffle: Option<bool>,
     continuation: Option<String>,
 ) -> Result<(), String> {
-    let start_idx = start.unwrap_or(0).min(items.len().saturating_sub(1));
-    let is_spotify_list = items
-        .get(start_idx)
-        .and_then(|i| crate::spotify_catalog::spotify_track_uri(&i.video_id))
-        .is_some();
-    if is_spotify_list {
-        let do_shuffle = shuffle.unwrap_or(false);
-        let st = spotify.status().await;
-        let quality = if st.running { st.quality_tier } else { "Spotify Connect".to_string() };
-        state
-            .inner()
-            .clone()
-            .announce_spotify_queue(items, start_idx, source_id, source_name, do_shuffle, &quality)
-            .await;
-        let play_idx = if do_shuffle { 0 } else { start_idx };
-        if let Some((_, uris)) = state.spotify_queue_uris_from(play_idx).await {
-            let _ = spotify.play_uris(&uris, 0).await;
-        }
-        return Ok(());
-    }
     let state = state.inner().clone();
     state
         .play_tracks(items, start, source_id, source_name, shuffle.unwrap_or(false), continuation)
@@ -3315,232 +3136,6 @@ pub async fn fetch_image_data_url(url: String) -> Result<String, String> {
     }
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
     Ok(format!("data:{};base64,{}", content_type, b64))
-}
-
-// --- Hybrid Spotify Engine (Soloist Lossless + librespot 320 kbps) --------------------------
-
-type SpotifySt<'a> = tauri::State<'a, Arc<spotify::SpotifyStack>>;
-
-#[tauri::command]
-pub fn spotify_hybrid_get_config(
-    spotify: SpotifySt<'_>,
-) -> crate::spotify_hybrid::SpotifyHybridConfig {
-    spotify.get_config()
-}
-
-#[tauri::command]
-pub async fn spotify_hybrid_save_config(
-    spotify: SpotifySt<'_>,
-    config: crate::spotify_hybrid::SpotifyHybridConfig,
-) -> Result<crate::spotify_hybrid::SpotifyHybridStatus, String> {
-    Ok(spotify.save_config(config).await)
-}
-
-#[tauri::command]
-pub async fn spotify_hybrid_status(
-    spotify: SpotifySt<'_>,
-) -> Result<crate::spotify_hybrid::SpotifyHybridStatus, String> {
-    Ok(spotify.status().await)
-}
-
-#[tauri::command]
-pub async fn spotify_hybrid_refresh(
-    spotify: SpotifySt<'_>,
-) -> Result<crate::spotify_hybrid::SpotifyHybridStatus, String> {
-    Ok(spotify.refresh_detection().await)
-}
-
-#[tauri::command]
-pub async fn spotify_hybrid_start(
-    state: St<'_>,
-    spotify: SpotifySt<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-) -> Result<crate::spotify_hybrid::SpotifyHybridStatus, String> {
-    let _ = sp_cat.valid_access_token().await;
-    let status = spotify.start().await?;
-    // Spotify Mode uses Spotify Connect instead of Nocturne Play Anywhere and pauses YTM playback.
-    let _ = state.player.pause();
-    state.link.suspend();
-    Ok(status)
-}
-
-#[tauri::command]
-pub async fn spotify_hybrid_stop(state: St<'_>, spotify: SpotifySt<'_>) -> Result<(), String> {
-    spotify.stop().await;
-    state.link.resume();
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn spotify_hybrid_pair_soloist(spotify: SpotifySt<'_>) -> Result<String, String> {
-    spotify.pair_soloist().await
-}
-
-#[tauri::command]
-pub async fn spotify_hybrid_login_librespot(
-    state: St<'_>,
-    spotify: SpotifySt<'_>,
-) -> Result<crate::spotify_hybrid::SpotifyHybridStatus, String> {
-    let status = spotify.login_librespot(|url| open_url_in_system_browser(url)).await?;
-    let _ = state.player.pause();
-    state.link.suspend();
-    Ok(status)
-}
-
-#[tauri::command]
-pub async fn spotify_hybrid_download_soloist(
-    spotify: SpotifySt<'_>,
-) -> Result<crate::spotify_hybrid::SpotifyHybridStatus, String> {
-    spotify.download_soloist().await
-}
-
-#[tauri::command]
-pub async fn spotify_hybrid_command(
-    spotify: SpotifySt<'_>,
-    payload: serde_json::Value,
-) -> Result<(), String> {
-    spotify.send_command(payload).await
-}
-
-#[tauri::command]
-pub fn get_music_source(state: St<'_>) -> String {
-    state.music_source().as_str().to_string()
-}
-
-#[tauri::command]
-pub async fn set_music_source(
-    state: St<'_>,
-    spotify: SpotifySt<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-    source: String,
-) -> Result<String, String> {
-    let target = crate::state::MusicSource::from_str(&source);
-    if target == crate::state::MusicSource::Ytm {
-        let _ = spotify.pause().await;
-        spotify.stop().await;
-    }
-    state.inner().clone().switch_music_source(target).await?;
-    if target == crate::state::MusicSource::Spotify {
-        let _ = sp_cat.valid_access_token().await;
-        if let Ok(Some(remote)) = sp_cat.web_current_playback().await {
-            state.inner().clone().sync_spotify_remote_playback(remote).await;
-        }
-        let _ = spotify.start().await;
-    }
-    Ok(target.as_str().to_string())
-}
-
-#[tauri::command]
-pub fn spotify_auth_status(sp_cat: SpotifyCatSt<'_>) -> crate::spotify_catalog::SpotifyAuthStatus {
-    sp_cat.auth_status()
-}
-
-#[tauri::command]
-pub fn spotify_save_credentials(
-    sp_cat: SpotifyCatSt<'_>,
-    client_id: String,
-    sp_dc: Option<String>,
-) -> crate::spotify_catalog::SpotifyAuthStatus {
-    sp_cat.save_credentials(&client_id, sp_dc.as_deref());
-    sp_cat.auth_status()
-}
-
-#[tauri::command]
-pub async fn spotify_pkce_login(
-    sp_cat: SpotifyCatSt<'_>,
-) -> Result<crate::spotify_catalog::SpotifyAuthStatus, String> {
-    sp_cat.start_pkce_login(|url| open_url_in_system_browser(url)).await
-}
-
-#[tauri::command]
-pub async fn spotify_logout(
-    sp_cat: SpotifyCatSt<'_>,
-) -> Result<crate::spotify_catalog::SpotifyAuthStatus, String> {
-    Ok(sp_cat.logout().await)
-}
-
-#[tauri::command]
-pub async fn spotify_connect_devices(
-    sp_cat: SpotifyCatSt<'_>,
-) -> Result<Vec<crate::spotify_catalog::SpotifyConnectDevice>, String> {
-    sp_cat.connect_devices().await
-}
-
-#[tauri::command]
-pub async fn spotify_transfer_playback(
-    sp_cat: SpotifyCatSt<'_>,
-    device_id: String,
-    play: Option<bool>,
-) -> Result<(), String> {
-    sp_cat.transfer_playback(&device_id, play.unwrap_or(true)).await
-}
-
-#[tauri::command]
-pub async fn spotify_rootlist_folders(
-    sp_cat: SpotifyCatSt<'_>,
-) -> Result<Vec<spotify::SpotifyRootlistFolder>, String> {
-    sp_cat.rootlist_folders().await
-}
-
-#[tauri::command]
-pub async fn spotify_sync_remote_playback(
-    state: St<'_>,
-    sp_cat: SpotifyCatSt<'_>,
-) -> Result<Option<String>, String> {
-    let Some(remote) = sp_cat.web_current_playback().await? else {
-        return Ok(None);
-    };
-    let label = match remote.device_name.as_deref() {
-        Some(dev) if !dev.is_empty() => format!("{} ({dev})", remote.item.title),
-        _ => remote.item.title.clone(),
-    };
-    state.inner().clone().sync_spotify_remote_playback(remote).await;
-    Ok(Some(label))
-}
-
-fn open_url_in_system_browser(url: &str) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        use windows::core::PCWSTR;
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-
-        // ShellExecuteW passes the URL directly without cmd.exe splitting query params on `&`.
-        let op: Vec<u16> = "open\0".encode_utf16().collect();
-        let target: Vec<u16> =
-            std::ffi::OsStr::new(url).encode_wide().chain(std::iter::once(0)).collect();
-        let res = unsafe {
-            ShellExecuteW(
-                None,
-                PCWSTR(op.as_ptr()),
-                PCWSTR(target.as_ptr()),
-                PCWSTR::null(),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            )
-        };
-        if (res.0 as isize) <= 32 {
-            return Err(format!("Failed to open browser (ShellExecuteW code {})", res.0 as isize));
-        }
-        return Ok(());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(url)
-            .spawn()
-            .map_err(|e| format!("Failed to open browser: {e}"))?;
-        return Ok(());
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(url)
-            .spawn()
-            .map_err(|e| format!("Failed to open browser: {e}"))?;
-        return Ok(());
-    }
 }
 
 #[derive(serde::Serialize)]

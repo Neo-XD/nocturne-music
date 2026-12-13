@@ -72,35 +72,7 @@
 	// How many of the leading rows are pinned — a rule under the last one explains the split.
 	const pinnedCount = $derived(playlists.filter((p) => personal.pins.includes(p.id)).length);
 
-	let spotifyFolders = $state<PlaylistFolder[]>([]);
-	let spotifyFolderCollapsed = $state<Record<string, boolean>>({});
-
-	$effect(() => {
-		if (ui.musicSource !== 'spotify') {
-			spotifyFolders = [];
-			return;
-		}
-		void ui.epoch;
-		void library.items.length;
-		api.spotifyRootlistFolders()
-			.then((list) => {
-				spotifyFolders = list.map((f) => ({
-					id: f.id,
-					name: f.name,
-					parentId: f.parentId,
-					playlistIds: f.playlistIds,
-					collapsed: Boolean(spotifyFolderCollapsed[f.id]),
-					createdAt: 0
-				}));
-			})
-			.catch(() => {});
-	});
-
-	const folders = $derived(
-		ui.musicSource === 'spotify' && spotifyFolders.length > 0
-			? spotifyFolders.map((f) => ({ ...f, collapsed: Boolean(spotifyFolderCollapsed[f.id]) }))
-			: (personal.folders ?? [])
-	);
+	const folders = $derived(personal.folders ?? []);
 	const rootFolders = $derived(folders.filter((f) => !f.parentId));
 	const unfiledPlaylists = $derived(
 		playlists.filter((pl) => !folders.some((f) => f.playlistIds.includes(pl.id)))
@@ -135,17 +107,6 @@
 
 	let dragOverFolderId = $state<string | null>(null);
 	let dragOverRoot = $state(false);
-
-	function handleToggleFolder(id: string) {
-		if (id.startsWith('sp_folder:')) {
-			spotifyFolderCollapsed = {
-				...spotifyFolderCollapsed,
-				[id]: !spotifyFolderCollapsed[id]
-			};
-			return;
-		}
-		toggleFolderCollapsed(id);
-	}
 
 	function handleCreateFolder() {
 		const name = newFolderName.trim();
@@ -462,7 +423,7 @@
 									<button
 										type="button"
 										class="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
-										onclick={() => handleToggleFolder(folder.id)}
+										onclick={() => toggleFolderCollapsed(folder.id)}
 									>
 										<HugeiconsIcon
 											icon={folder.collapsed ? ArrowRight01Icon : ArrowDown01Icon}

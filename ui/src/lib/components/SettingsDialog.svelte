@@ -81,7 +81,6 @@
 	import DiscordSettings from '$lib/components/DiscordSettings.svelte';
 	import DiscordIcon from '$lib/components/DiscordIcon.svelte';
 	import ScrobbleSettings from '$lib/components/ScrobbleSettings.svelte';
-	import SpotifyHybridSettings from '$lib/components/SpotifyHybridSettings.svelte';
 	import LastFmIcon from '$lib/components/LastFmIcon.svelte';
 	import GlobalHotkeysSettings from '$lib/components/GlobalHotkeysSettings.svelte';
 	import {
@@ -144,7 +143,7 @@
 	let draftsOpen = $state(false);
 	let draftCount = $state(0);
 
-	type TabId = 'general' | 'themes' | 'playback' | 'addons' | 'spotify' | 'discord' | 'scrobbling' | 'sync' | 'performance' | 'lyrics' | 'contributing' | 'keybindings' | 'data' | 'about';
+	type TabId = 'general' | 'themes' | 'playback' | 'addons' | 'discord' | 'scrobbling' | 'sync' | 'performance' | 'lyrics' | 'contributing' | 'keybindings' | 'data' | 'about';
 	type TabSection = 'App' | 'Audio & Playback' | 'Integrations' | 'System';
 	const TABS: { id: TabId; section: TabSection; label: string; hint: string; icon?: typeof Settings02Icon; customIcon?: any }[] = [
 		{ id: 'general', section: 'App', label: 'General', hint: 'History, integrations and how the app starts.', icon: Settings02Icon },
@@ -155,7 +154,6 @@
 		{ id: 'contributing', section: 'Audio & Playback', label: 'Contribute', hint: '', icon: Edit02Icon },
 		{ id: 'addons', section: 'Audio & Playback', label: 'Streaming Addons', hint: 'Community extensions to resolve FLAC, Hi-Res, and Dolby Atmos audio.', icon: Link04Icon },
 		{ id: 'sync', section: 'Integrations', label: 'Nocturne Sync', hint: 'Pair and control playback across PC and mobile devices.', icon: Wifi01Icon },
-		{ id: 'spotify', section: 'Integrations', label: 'Spotify Mode (Experimental)', hint: 'Experimental: Soloist Lossless + librespot 320 kbps engine (may interfere with Nocturne Sync).', customIcon: SpotifyIcon },
 		{ id: 'discord', section: 'Integrations', label: 'Discord RPC', hint: 'Rich presence, custom activity text and live preview.', customIcon: DiscordIcon },
 		{ id: 'scrobbling', section: 'Integrations', label: 'Scrobbling', hint: 'What Last.fm & ListenBrainz get, timing rules and edits.', customIcon: LastFmIcon },
 		{ id: 'performance', section: 'System', label: 'Performance', hint: 'RAM usage, graphics, animation speed and resource optimizations.', icon: FlashIcon },
@@ -195,7 +193,6 @@
 		{ tab: 'discord', title: 'Discord Rich Presence', keywords: 'rpc activity status' },
 		{ tab: 'scrobbling', title: 'Last.fm & ListenBrainz Scrobbling', keywords: 'scrobble history account' },
 		{ tab: 'sync', title: 'Nocturne Sync & Device Link', keywords: 'phone remote pair listen together' },
-		{ tab: 'spotify', title: 'Spotify Hybrid Mode (Soloist & librespot)', keywords: 'spotify lossless soloist librespot 320 ogg connect' },
 		{ tab: 'performance', title: 'Ultra-Low RAM Usage', keywords: 'ram memory tray unload webview suspend background timers' },
 		{ tab: 'performance', title: 'Reduce Motion & Blur', keywords: 'gpu hardware acceleration lag fps' },
 		{ tab: 'lyrics', title: 'Lyrics Animation Style', keywords: 'am-lyrics mobile spicy og static' },
@@ -3138,8 +3135,6 @@
 						<DiscordSettings {settings} />
 					{:else if tab === 'scrobbling'}
 						<ScrobbleSettings {settings} />
-					{:else if tab === 'spotify'}
-						<SpotifyHybridSettings />
 					{:else if tab === 'sync'}
 						<section class={GROUP}>
 							<h3 class={LABEL}>Play Anywhere (Linked Devices)</h3>

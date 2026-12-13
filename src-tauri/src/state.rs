@@ -304,51 +304,6 @@ fn auth_selection_pending(db: &Db) -> bool {
     db.get_setting("account_selection_pending").as_deref() == Some("true")
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum MusicSource {
-    Ytm,
-    Spotify,
-}
-
-impl MusicSource {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Ytm => "ytm",
-            Self::Spotify => "spotify",
-        }
-    }
-
-    pub fn from_str(s: &str) -> Self {
-        if s.eq_ignore_ascii_case("spotify") {
-            Self::Spotify
-        } else {
-            Self::Ytm
-        }
-    }
-
-    fn queue_json_key(self) -> &'static str {
-        match self {
-            Self::Ytm => "queue_json",
-            Self::Spotify => "queue_json_spotify",
-        }
-    }
-
-    fn queue_index_key(self) -> &'static str {
-        match self {
-            Self::Ytm => "queue_index",
-            Self::Spotify => "queue_index_spotify",
-        }
-    }
-
-    fn queue_position_key(self) -> &'static str {
-        match self {
-            Self::Ytm => "queue_position",
-            Self::Spotify => "queue_position_spotify",
-        }
-    }
-}
-
 /// Startup compatibility: prefer the canonical model, then fall back to the pre-switcher setting.
 pub(crate) fn persisted_data_sync_id(db: &Db) -> Option<String> {
     selected_identity_from_db(db)
@@ -1160,12 +1115,6 @@ impl AppState {
         video_id: &str,
         is_upload: bool,
     ) -> Result<PlaybackData, ResolveError> {
-        // Spotify Mode disables all YouTube Music streaming so playback stays strictly on Spotify Connect.
-        if crate::spotify_hybrid::is_active() {
-            return Err(ResolveError::OfflineMode(
-                "Spotify Mode is active — YouTube Music streaming is disabled".into(),
-            ));
-        }
         // If downloaded in Nocturne, play directly from disk (zero network, works offline).
         if let Some(downloaded) =
             crate::download::get_downloaded_file(&self.app, &self.db, video_id)
@@ -1356,13 +1305,6 @@ impl AppState {
         duration_secs: Option<f64>,
         quality_override: Option<&str>,
     ) -> Result<PlaybackData, ResolveError> {
-        // Spotify Mode disables all YouTube Music downloads/streaming.
-        if crate::spotify_hybrid::is_active() {
-            return Err(ResolveError::OfflineMode(
-                "Spotify Mode is active — YouTube Music streaming is disabled".into(),
-            ));
-        }
-
         // If local library file, return it
         if let Some(path) = crate::local::song_path(video_id) {
             return crate::local::playback_data(video_id, path)
@@ -3381,265 +3323,8 @@ impl AppState {
         self.db.get_setting("autoplay").map(|v| v != "false").unwrap_or(true)
     }
 
-    pub fn music_source(&self) -> MusicSource {
-        self.db
-            .get_setting("music_source")
-            .as_deref()
-            .map(MusicSource::from_str)
-            .unwrap_or(MusicSource::Ytm)
-    }
-
-    /// Saves the outgoing source's queue/position, stops its engine, and restores the target source.
-    pub async fn switch_music_source(
-        self: &std::sync::Arc<Self>,
-        target: MusicSource,
-    ) -> Result<(), String> {
-        let current = self.music_source();
-        if current == target {
-            crate::spotify_hybrid::set_mode_active(target == MusicSource::Spotify);
-            return Ok(());
-        }
-
-        // Force-save outgoing queue and position before clearing in-memory state.
-        self.last_persisted_fingerprint.store(0, Ordering::Relaxed);
-        self.persist_queue().await;
-        let pos = self.current_position();
-        if pos > 0.0 {
-            self.db.set_setting(current.queue_position_key(), &pos.to_string());
-        }
-
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        let _ = self.player.stop();
-        {
-            let mut q = self.queue.lock().await;
-            *q = QueueState::default();
-        }
-        self.last_persisted_fingerprint.store(0, Ordering::Relaxed);
-
-        self.db.set_setting("music_source", target.as_str());
-        crate::spotify_hybrid::set_mode_active(target == MusicSource::Spotify);
-
-        if target == MusicSource::Spotify {
-            self.link.suspend();
-            if self.lt.in_room().await {
-                self.lt.leave().await;
-            }
-        } else {
-            self.link.resume();
-        }
-
-        self.restore_queue().await;
-        if self.queue.lock().await.items.is_empty() {
-            self.emit_queue().await;
-            let _ = self.app.emit("now-playing", serde_json::Value::Null);
-            let _ = self.app.emit("position", serde_json::json!({ "position": 0.0 }));
-            let _ = self.app.emit("duration", serde_json::json!({ "duration": 0.0 }));
-            let _ = self.app.emit("playback-state", "paused");
-        }
-        let _ =
-            self.app.emit("music-source-changed", serde_json::json!({ "source": target.as_str() }));
-        Ok(())
-    }
-
-    /// Updates queue, Discord RPC, MPRIS, and local history when a Spotify track starts playing.
-    pub async fn announce_spotify_track(
-        self: &std::sync::Arc<Self>,
-        item: SongItem,
-        quality: &str,
-    ) {
-        self.announce_spotify_queue(vec![item], 0, None, None, false, quality).await;
-    }
-
-    pub async fn announce_spotify_queue(
-        self: &std::sync::Arc<Self>,
-        mut items: Vec<SongItem>,
-        start: usize,
-        source_id: Option<String>,
-        source_name: Option<String>,
-        shuffle: bool,
-        quality: &str,
-    ) {
-        if items.is_empty() {
-            return;
-        }
-        let mut idx = start.min(items.len() - 1);
-        let shuffle_orig = if shuffle && items.len() > 1 {
-            let orig = items.clone();
-            let chosen = items.remove(idx);
-            use rand::seq::SliceRandom;
-            items.shuffle(&mut rand::thread_rng());
-            items.insert(0, chosen);
-            idx = 0;
-            Some(orig)
-        } else {
-            None
-        };
-        let item = items[idx].clone();
-        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = self.player.stop();
-        let dur_secs = parse_duration_secs(item.duration.as_deref()).unwrap_or(0.0);
-        {
-            let mut q = self.queue.lock().await;
-            q.items = items;
-            q.current = idx;
-            q.played_from = idx;
-            q.shuffle_orig = shuffle_orig;
-            q.source_id = source_id;
-            q.source_name = source_name;
-            q.duration = dur_secs;
-            q.current_client = Some("spotify".into());
-            q.current_audio_quality = Some(quality.to_string());
-            q.current_loudness_db = None;
-            q.lookahead_loaded = None;
-            q.lookahead_loudness_db = None;
-        }
-        self.latest_position.store(0.0f64.to_bits(), Ordering::SeqCst);
-        self.is_playing.store(true, Ordering::SeqCst);
-        self.emit_now_playing(&item, "spotify", Some(quality));
-        let _ = self.app.emit("position", serde_json::json!({ "position": 0.0 }));
-        if dur_secs > 0.0 {
-            let _ = self.app.emit("duration", serde_json::json!({ "duration": dur_secs }));
-        }
-        let _ = self.app.emit("playback-state", "playing");
-        self.media_set_playing(true);
-        self.emit_queue().await;
-        self.persist_queue().await;
-        self.spawn_spotify_position_ticker(gen, dur_secs);
-    }
-
-    pub async fn spotify_queue_uris_from(&self, index: usize) -> Option<(SongItem, Vec<String>)> {
-        let q = self.queue.lock().await;
-        let item = q.items.get(index)?.clone();
-        crate::spotify_catalog::spotify_track_uri(&item.video_id)?;
-        let uris: Vec<String> = q.items[index..]
-            .iter()
-            .filter_map(|i| crate::spotify_catalog::spotify_track_uri(&i.video_id))
-            .take(50)
-            .collect();
-        Some((item, uris))
-    }
-
-    pub async fn spotify_next_queue_index(&self) -> Option<usize> {
-        let q = self.queue.lock().await;
-        next_index(q.items.len(), q.current, q.repeat)
-    }
-
-    pub async fn spotify_prev_queue_index(&self) -> Option<usize> {
-        let q = self.queue.lock().await;
-        if q.items.is_empty() {
-            return None;
-        }
-        if q.current > 0 {
-            Some(q.current - 1)
-        } else if q.repeat == RepeatMode::All {
-            Some(q.items.len() - 1)
-        } else {
-            Some(0)
-        }
-    }
-
-    pub async fn select_spotify_queue_index(
-        self: &std::sync::Arc<Self>,
-        index: usize,
-        quality: &str,
-    ) {
-        let (item, dur_secs) = {
-            let mut q = self.queue.lock().await;
-            if index >= q.items.len() {
-                return;
-            }
-            q.seek_to(index);
-            q.current_client = Some("spotify".into());
-            q.current_audio_quality = Some(quality.to_string());
-            let item = q.items[index].clone();
-            let dur = parse_duration_secs(item.duration.as_deref()).unwrap_or(0.0);
-            q.duration = dur;
-            (item, dur)
-        };
-        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = self.player.stop();
-        self.latest_position.store(0.0f64.to_bits(), Ordering::SeqCst);
-        self.is_playing.store(true, Ordering::SeqCst);
-        self.emit_now_playing(&item, "spotify", Some(quality));
-        let _ = self.app.emit("position", serde_json::json!({ "position": 0.0 }));
-        if dur_secs > 0.0 {
-            let _ = self.app.emit("duration", serde_json::json!({ "duration": dur_secs }));
-        }
-        let _ = self.app.emit("playback-state", "playing");
-        self.media_set_playing(true);
-        self.emit_queue().await;
-        self.persist_queue().await;
-        self.spawn_spotify_position_ticker(gen, dur_secs);
-    }
-
-    pub fn set_spotify_playing_state(&self, playing: bool) {
-        self.is_playing.store(playing, Ordering::SeqCst);
-        let _ = self.app.emit("playback-state", if playing { "playing" } else { "paused" });
-        self.media_set_playing(playing);
-    }
-
-    /// Mirrors an already-active remote Spotify Connect session into Nocturne's player bar on boot.
-    pub async fn sync_spotify_remote_playback(
-        self: &std::sync::Arc<Self>,
-        remote: crate::spotify_catalog::SpotifyRemotePlayback,
-    ) {
-        if self.music_source() != MusicSource::Spotify {
-            return;
-        }
-        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        let dur_secs = if remote.duration_ms > 0 {
-            remote.duration_ms as f64 / 1000.0
-        } else {
-            parse_duration_secs(remote.item.duration.as_deref()).unwrap_or(0.0)
-        };
-        let pos_secs = (remote.progress_ms as f64 / 1000.0).max(0.0);
-        let item = remote.item;
-        {
-            let mut q = self.queue.lock().await;
-            if let Some(existing_idx) = q.items.iter().position(|t| t.video_id == item.video_id) {
-                q.seek_to(existing_idx);
-            } else {
-                q.items.insert(0, item.clone());
-                q.current = 0;
-                q.played_from = 0;
-            }
-            q.duration = dur_secs;
-            q.current_client = Some("spotify".into());
-            q.current_audio_quality = Some("SPOTIFY".into());
-        }
-        self.latest_position.store(pos_secs.to_bits(), Ordering::SeqCst);
-        self.is_playing.store(remote.is_playing, Ordering::SeqCst);
-        self.emit_now_playing(&item, "spotify", Some("SPOTIFY"));
-        let _ = self.app.emit("position", serde_json::json!({ "position": pos_secs }));
-        if dur_secs > 0.0 {
-            let _ = self.app.emit("duration", serde_json::json!({ "duration": dur_secs }));
-        }
-        let _ =
-            self.app.emit("playback-state", if remote.is_playing { "playing" } else { "paused" });
-        self.media_set_playing(remote.is_playing);
-        self.emit_queue().await;
-        if remote.is_playing {
-            self.spawn_spotify_position_ticker(gen, dur_secs);
-        }
-        tracing::info!(
-            device = ?remote.device_name,
-            title = %item.title,
-            is_playing = remote.is_playing,
-            "synced active remote Spotify Connect playback"
-        );
-    }
-
-    pub fn set_spotify_position(&self, pos_secs: f64) {
-        let clamped = pos_secs.max(0.0);
-        self.latest_position.store(clamped.to_bits(), Ordering::SeqCst);
-        let _ = self.app.emit("position", serde_json::json!({ "position": clamped }));
-    }
-
     /// Reconciles the displayed audio quality badge with libmpv's actual decoded stream parameters.
     pub async fn on_audio_stream_info(&self, info: player::AudioStreamInfo) {
-        if self.music_source() == MusicSource::Spotify {
-            return;
-        }
         let updated = {
             let mut q = self.queue.lock().await;
             let Some(item) = q.items.get(q.current).cloned() else {
@@ -3664,27 +3349,6 @@ impl AppState {
             (item, client, badge)
         };
         self.emit_now_playing(&updated.0, &updated.1, Some(&updated.2));
-    }
-
-    fn spawn_spotify_position_ticker(self: &std::sync::Arc<Self>, gen: u64, dur_secs: f64) {
-        let me = self.clone();
-        tauri::async_runtime::spawn(async move {
-            loop {
-                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                if me.generation.load(Ordering::SeqCst) != gen
-                    || me.music_source() != MusicSource::Spotify
-                {
-                    break;
-                }
-                if !me.is_playing.load(Ordering::SeqCst) {
-                    continue;
-                }
-                let cur = f64::from_bits(me.latest_position.load(Ordering::SeqCst));
-                let next = if dur_secs > 0.0 { (cur + 0.5).min(dur_secs) } else { cur + 0.5 };
-                me.latest_position.store(next.to_bits(), Ordering::SeqCst);
-                let _ = me.app.emit("position", serde_json::json!({ "position": next }));
-            }
-        });
     }
 
     pub fn normalize_volume_enabled(&self) -> bool {
@@ -3935,19 +3599,17 @@ impl AppState {
             });
             (index_json, blob)
         };
-        let src = self.music_source();
         if let Some(blob) = blob {
-            self.db.set_setting(src.queue_json_key(), &blob);
+            self.db.set_setting("queue_json", &blob);
         }
-        self.db.set_setting(src.queue_index_key(), &index_json);
+        self.db.set_setting("queue_index", &index_json);
     }
 
     /// Restore the last session's queue on startup — paused, not autoplaying (context/11). The
     /// saved position is applied when the user first hits play (see `start_current`). Emits
     /// `queue-changed` + `now-playing` so the UI shows the restored track.
     pub async fn restore_queue(self: &std::sync::Arc<Self>) {
-        let src = self.music_source();
-        let Some(json) = self.db.get_setting(src.queue_json_key()) else { return };
+        let Some(json) = self.db.get_setting("queue_json") else { return };
         let Ok(saved) = serde_json::from_str::<serde_json::Value>(&json) else { return };
         let items: Vec<SongItem> = saved
             .get("items")
@@ -3990,7 +3652,7 @@ impl AppState {
         let items_fp = queue_fingerprint(&items).to_string();
         if let Some(idx) = self
             .db
-            .get_setting(src.queue_index_key())
+            .get_setting("queue_index")
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
             .filter(|idx| idx.get("fp").and_then(|v| v.as_str()) == Some(items_fp.as_str()))
         {
@@ -4005,7 +3667,7 @@ impl AppState {
                 repeat = r;
             }
         }
-        let pos = self.db.get_setting(src.queue_position_key()).and_then(|s| s.parse::<f64>().ok());
+        let pos = self.db.get_setting("queue_position").and_then(|s| s.parse::<f64>().ok());
         if let Some(p) = pos.filter(|p| *p > 0.0) {
             *self.pending_seek.lock().unwrap() = Some((items[current].video_id.clone(), p));
             self.latest_position.store(p.to_bits(), Ordering::SeqCst);
@@ -4063,7 +3725,7 @@ impl AppState {
         let now = now_secs() as u64;
         if now.saturating_sub(self.last_pos_persist.load(Ordering::Relaxed)) >= 5 {
             self.last_pos_persist.store(now, Ordering::Relaxed);
-            self.db.set_setting(self.music_source().queue_position_key(), &pos.to_string());
+            self.db.set_setting("queue_position", &pos.to_string());
         }
         // Update the OS scrubber (~1s), throttled separately from the DB write. Discord rides the
         // same tick — not to redraw its bar (it runs its own clock off the timestamps we pushed)
@@ -4088,7 +3750,7 @@ impl AppState {
     /// Flush the latest known position to the DB immediately (e.g. on pause).
     pub fn flush_position(&self) {
         let pos = f64::from_bits(self.latest_position.load(Ordering::SeqCst));
-        self.db.set_setting(self.music_source().queue_position_key(), &pos.to_string());
+        self.db.set_setting("queue_position", &pos.to_string());
     }
 
     /// Clear both cache tiers (settings "Clear caches"): the SQLite URL cache + mpv's on-disk

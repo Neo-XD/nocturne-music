@@ -1646,7 +1646,6 @@ export async function startRadio(
 // Transient UI state for write actions.
 export const ui = $state({
 	epoch: 0,
-	musicSource: 'ytm' as api.MusicSource,
 	addSongs: null as SongItem[] | null, // add-to-playlist picker target(s), full items for optimistic appends
 	share: null as BrowseItem | null, // the share modal's target
 	toast: null as Toast | null,
@@ -1683,33 +1682,6 @@ export const ui = $state({
 export function refreshView() {
 	clearCached();
 	ui.epoch++;
-}
-
-export function isSpotifyMode(): boolean {
-	return ui.musicSource === 'spotify';
-}
-
-export async function initMusicSource() {
-	try {
-		ui.musicSource = await api.getMusicSource();
-	} catch {
-		ui.musicSource = 'ytm';
-	}
-	api.onMusicSourceChanged(({ source }) => {
-		if (ui.musicSource !== source) {
-			ui.musicSource = source;
-			refreshView();
-			loadLibrary(true).catch(() => {});
-		}
-	}).catch(() => {});
-}
-
-export async function switchMusicSource(target: api.MusicSource) {
-	const applied = await api.setMusicSource(target);
-	ui.musicSource = applied;
-	refreshView();
-	loadLibrary(true).catch(() => {});
-	return applied;
 }
 
 export function setSidebarWidth(width: number) {
@@ -1895,7 +1867,7 @@ let started = false;
 export function initApp(mini = false): () => void {
 	if (started) return () => {};
 	started = true;
-	initMusicSource();
+	// Music source init removed (YTM-only).
 	const subs = [
 		api.onNowPlaying((n) => {
 			playback.now = n;

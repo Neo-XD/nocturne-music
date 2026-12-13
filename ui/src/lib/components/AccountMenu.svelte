@@ -14,7 +14,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as api from '$lib/api';
 	import type { SavedAccount } from '$lib/api';
-	import { auth, openChannelPicker, switchMusicSource, toast, ui } from '$lib/player.svelte';
+	import { auth, openChannelPicker, toast, ui } from '$lib/player.svelte';
 	import { thumb } from '$lib/thumb';
 	import { anchorMenu, fitMenu, NO_ANCHOR, toBody } from '$lib/menu';
 
@@ -22,70 +22,10 @@
 	let anchor = $state(NO_ANCHOR);
 	let savedAccounts = $state<SavedAccount[]>([]);
 	let loadingAccounts = $state(false);
-	let spotifyRunning = $derived(ui.musicSource === 'spotify');
-	let switchingMode = $state(false);
-	let spotifyAuth = $state<api.SpotifyAuthStatus | null>(null);
 
 	const ytmSignedIn = $derived(Boolean(auth.account?.signedIn));
-	const spotifySignedIn = $derived(Boolean(spotifyAuth?.loggedIn));
-	const showSpotifyProfile = $derived(
-		spotifySignedIn && (!ytmSignedIn || ui.musicSource === 'spotify')
-	);
-	const displayAvatar = $derived(
-		showSpotifyProfile ? spotifyAuth?.avatarUrl : auth.account?.signedIn ? auth.account.thumbnail : null
-	);
-	const displayName = $derived(
-		showSpotifyProfile
-			? (spotifyAuth?.displayName ?? 'Spotify')
-			: ytmSignedIn
-				? (auth.account?.name ?? 'Account')
-				: 'Sign in'
-	);
-
-	$effect(() => {
-		// Keep top-bar Spotify profile in sync on boot and across mode/auth changes.
-		void ui.musicSource;
-		void ui.epoch;
-		api.spotifyAuthStatus()
-			.then((st) => {
-				spotifyAuth = st;
-			})
-			.catch(() => {});
-	});
-
-	async function loadSpotifyMode() {
-		try {
-			ui.musicSource = await api.getMusicSource();
-			spotifyAuth = await api.spotifyAuthStatus();
-		} catch {
-			// Keep current mode if backend is briefly unavailable.
-		}
-	}
-
-	async function setAppMode(target: 'ytm' | 'spotify') {
-		if (switchingMode) return;
-		if (target === ui.musicSource) return;
-		switchingMode = true;
-		try {
-			await switchMusicSource(target);
-			if (target === 'spotify') {
-				const authSt = await api.spotifyAuthStatus().catch(() => null);
-				if (authSt && !authSt.loggedIn) {
-					toast.info('Switched to Spotify Mode — connect your Spotify account in Settings');
-					menuOpen = false;
-					ui.settingsOpen = true;
-				} else {
-					toast.success('Switched to Spotify Mode (Play Anywhere paused; using Spotify Connect)');
-				}
-			} else {
-				toast.info('Switched to YouTube Music Mode');
-			}
-		} catch (e) {
-			toast.error(`Failed to switch mode: ${e}`);
-		} finally {
-			switchingMode = false;
-		}
-	}
+	const displayAvatar = $derived(auth.account?.signedIn ? auth.account.thumbnail : null);
+	const displayName = $derived(ytmSignedIn ? (auth.account?.name ?? 'Account') : 'Sign in');
 
 	async function loadAccounts() {
 		try {
@@ -104,7 +44,6 @@
 		menuOpen = !menuOpen;
 		if (menuOpen) {
 			loadAccounts();
-			loadSpotifyMode();
 		}
 	}
 
@@ -159,7 +98,7 @@
 		     clamps width to the content-box while height stays fixed → a vertical oval. Inline so it's
 		     immune to Preflight and to stale dev CSS. -->
 		<img
-			src={showSpotifyProfile ? displayAvatar : thumb(displayAvatar, 64)}
+			src={thumb(displayAvatar, 64)}
 			alt=""
 			style="width:1.25rem;height:1.25rem;max-width:none"
 			class="shrink-0 rounded-full object-cover ring-1 ring-border"
@@ -191,38 +130,6 @@
 		{@attach toBody}
 		{@attach fitMenu(anchor)}
 	>
-		<div class="mb-3">
-			<div class="mb-1.5 flex items-center justify-between">
-				<span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">App Mode</span>
-				<span class="text-[10px] text-muted-foreground/80">
-					{spotifyRunning ? 'Spotify' : 'YouTube Music'}
-				</span>
-			</div>
-			<div class="grid grid-cols-2 gap-1 rounded-lg border border-border/60 bg-muted/40 p-1">
-				<button
-					type="button"
-					disabled={switchingMode}
-					onclick={() => setAppMode('ytm')}
-					class="cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium transition {!spotifyRunning
-						? 'bg-background text-foreground shadow-xs'
-						: 'text-muted-foreground hover:text-foreground'}"
-				>
-					YouTube Music
-				</button>
-				<button
-					type="button"
-					disabled={switchingMode}
-					onclick={() => setAppMode('spotify')}
-					class="cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium transition {spotifyRunning
-						? 'bg-[#1DB954]/20 text-[#1DB954] shadow-xs'
-						: 'text-muted-foreground hover:text-foreground'}"
-				>
-					Spotify
-				</button>
-			</div>
-		</div>
-		<div class="mb-3 h-px bg-border/60"></div>
-
 		{#if savedAccounts.length > 0}
 			<div class="mb-2 flex items-center justify-between">
 				<span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Google Accounts</span>
