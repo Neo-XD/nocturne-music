@@ -107,7 +107,7 @@ impl SpotifyStack {
                 .store
                 .get(SETTING_DEVICE_NAME)
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "Nocturne".to_string()),
+                .unwrap_or_else(|| "Nocturne PC".to_string()),
             soloist_path: self.store.get(SETTING_SOLOIST_PATH).filter(|s| !s.trim().is_empty()),
             librespot_path: self.store.get(SETTING_LIBRESPOT_PATH).filter(|s| !s.trim().is_empty()),
             soloist_api_key: self.store.get(SETTING_API_KEY).unwrap_or_default(),
@@ -128,7 +128,7 @@ impl SpotifyStack {
     pub async fn save_config(&self, cfg: SpotifyHybridConfig) -> SpotifyHybridStatus {
         self.store.set(SETTING_ENGINE_MODE, cfg.mode.as_str());
         let name =
-            if cfg.device_name.trim().is_empty() { "Nocturne" } else { cfg.device_name.trim() };
+            if cfg.device_name.trim().is_empty() { "Nocturne PC" } else { cfg.device_name.trim() };
         self.store.set(SETTING_DEVICE_NAME, name);
         match cfg.soloist_path.as_deref().map(str::trim) {
             Some(p) if !p.is_empty() => self.store.set(SETTING_SOLOIST_PATH, p),
@@ -216,6 +216,16 @@ impl SpotifyStack {
         self.start_librespot(None, &cfg).await
     }
 
+    fn soloist_device_name(cfg: &SpotifyHybridConfig) -> String {
+        let base = cfg.device_name.trim();
+        let base = if base.is_empty() { "Nocturne PC" } else { base };
+        if base.to_ascii_lowercase().contains("(soloist)") {
+            base.to_string()
+        } else {
+            format!("{base} (Soloist)")
+        }
+    }
+
     async fn start_soloist(
         &self,
         binary: &PathBuf,
@@ -224,12 +234,13 @@ impl SpotifyStack {
         self.stop_librespot().await;
         let status_arc = Arc::clone(&self.status);
         let emitter = Arc::clone(&self.emit_status);
+        let soloist_name = Self::soloist_device_name(cfg);
         let port = self
             .soloist
             .start(
                 binary,
                 &self.soloist_data_dir(),
-                &cfg.device_name,
+                &soloist_name,
                 &cfg.soloist_api_key,
                 Arc::new(move |ss| {
                     if let Ok(mut st) = status_arc.try_write() {
@@ -366,10 +377,8 @@ impl SpotifyStack {
             "Soloist binary not installed yet. Click Download Soloist first.".to_string()
         })?;
         self.start_soloist(&bin, &cfg).await?;
-        Ok(format!(
-            "Soloist started as \"{}\". Select it in Spotify Connect to pair.",
-            cfg.device_name
-        ))
+        let soloist_name = Self::soloist_device_name(&cfg);
+        Ok(format!("Soloist started as \"{soloist_name}\". Select it in Spotify Connect to pair."))
     }
 
     pub async fn send_command(&self, payload: Value) -> Result<(), String> {
@@ -434,10 +443,12 @@ impl SpotifyStack {
         // 1. If Soloist is active, prefer Web API targeting Soloist or direct WS command.
         if st.active_backend == "soloist" && st.running {
             let cfg = self.get_config();
+            let soloist_name = Self::soloist_device_name(&cfg);
             if let Ok(devices) = self.api.connect_devices().await {
-                if let Some(dev) =
-                    devices.iter().find(|d| d.name.eq_ignore_ascii_case(&cfg.device_name))
-                {
+                if let Some(dev) = devices.iter().find(|d| {
+                    d.name.eq_ignore_ascii_case(&soloist_name)
+                        || d.name.eq_ignore_ascii_case(&cfg.device_name)
+                }) {
                     let slice = if start_index < uris.len() { &uris[start_index..] } else { uris };
                     if self.api.web_play_uris(slice, Some(&dev.id)).await.is_ok() {
                         return Ok(st.quality_tier);
@@ -708,6 +719,15 @@ impl SpotifyStack {
             return session_reads::rootlist_playlists(&sess).await;
         }
         Err("Sign in to Spotify under Settings → Spotify to view playlists.".to_string())
+    }
+
+    pub async fn rootlist_folders(
+        &self,
+    ) -> Result<Vec<crate::models::SpotifyRootlistFolder>, String> {
+        if let Some(sess) = self.live_session().await {
+            return session_reads::rootlist_folders(&sess).await;
+        }
+        Ok(Vec::new())
     }
 
     pub async fn library_albums(&self) -> Result<Vec<BrowseItem>, String> {

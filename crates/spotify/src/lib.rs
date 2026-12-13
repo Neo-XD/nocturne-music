@@ -15,8 +15,8 @@ pub use manager::{SpotifyStack, StatusEmitter};
 pub use models::{
     is_spotify_id, spotify_track_uri, RepeatMode, SettingsStore, SpotifyAuthStatus,
     SpotifyConnectDevice, SpotifyEngineMode, SpotifyHybridConfig, SpotifyHybridStatus,
-    SpotifyRemotePlayback, SpotifyTrackState, SP_ALBUM_PREFIX, SP_ARTIST_PREFIX, SP_CONT_PREFIX,
-    SP_LIKED_ID, SP_PLAYLIST_PREFIX, SP_TRACK_PREFIX,
+    SpotifyRemotePlayback, SpotifyRootlistFolder, SpotifyTrackState, SP_ALBUM_PREFIX,
+    SP_ARTIST_PREFIX, SP_CONT_PREFIX, SP_LIKED_ID, SP_PLAYLIST_PREFIX, SP_TRACK_PREFIX,
 };
 
 static SPOTIFY_MODE_ACTIVE: AtomicBool = AtomicBool::new(false);

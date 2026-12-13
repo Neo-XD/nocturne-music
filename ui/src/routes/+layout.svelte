@@ -27,6 +27,7 @@
 	import LyricsPanel from '$lib/components/LyricsPanel.svelte';
 	import AddToPlaylist from '$lib/components/AddToPlaylist.svelte';
 	import SettingsDialog from '$lib/components/SettingsDialog.svelte';
+	import Onboarding from '$lib/components/Onboarding.svelte';
 	import ShareDialog from '$lib/components/ShareDialog.svelte';
 	import ChannelPicker from '$lib/components/ChannelPicker.svelte';
 	import ListenTogether from '$lib/components/ListenTogether.svelte';
@@ -202,6 +203,11 @@
 		const teardownApp = initApp();
 		const teardownLimusic = watchLimusic();
 		const teardownThemeSync = watchLinkedTheme();
+		try {
+			if (!localStorage.getItem('nocturne_onboarding_done')) {
+				ui.onboardingOpen = true;
+			}
+		} catch {}
 		const teardownZoom = initZoom();
 		const teardownShortcuts = initShortcuts();
 		return () => {
@@ -403,6 +409,7 @@
 	<AddToPlaylist />
 	<ShareDialog />
 	<SettingsDialog />
+	<Onboarding />
 	<ChannelPicker />
 	<ListenTogether />
 	<ListenTogetherRequestDialog />

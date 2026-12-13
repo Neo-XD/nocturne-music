@@ -2004,6 +2004,30 @@
 							</div>
 						</section>
 
+						<section class="mt-6">
+							<h3 class="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+								Setup
+							</h3>
+							<div class="flex items-center justify-between rounded-xl border border-border/60 bg-muted/20 px-4 py-3">
+								<div>
+									<div class="text-sm font-medium">Welcome & Onboarding</div>
+									<div class="text-xs text-muted-foreground">
+										Re-run the initial setup to choose your music source, layout, theme, and sync options.
+									</div>
+								</div>
+								<Button
+									size="sm"
+									variant="outline"
+									onclick={() => {
+										ui.settingsOpen = false;
+										ui.onboardingOpen = true;
+									}}
+								>
+									Replay Onboarding
+								</Button>
+							</div>
+						</section>
+
 					{:else if tab === 'themes'}
 						<div class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
 							<!-- Left column: Scrollable customization options list -->

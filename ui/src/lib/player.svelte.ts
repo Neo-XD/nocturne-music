@@ -1651,6 +1651,7 @@ export const ui = $state({
 	share: null as BrowseItem | null, // the share modal's target
 	toast: null as Toast | null,
 	settingsOpen: false, // the settings modal
+	onboardingOpen: false, // full-screen first-run / replayable onboarding experience
 	settingsFocus: null as 'lyrics' | 'scrobbling' | 'limusic' | null,
 	theaterOpen: false,
 	scrobbleTrack: null as SongItem | null,

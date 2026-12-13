@@ -172,6 +172,16 @@ pub struct SpotifyConnectDevice {
     pub volume_percent: Option<u8>,
 }
 
+/// Spotify playlist folder parsed from `rootlist` `start-group`/`end-group` markers (Spotifast `parse_rootlist`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotifyRootlistFolder {
+    pub id: String,
+    pub name: String,
+    pub parent_id: Option<String>,
+    pub playlist_ids: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct SpotifyRemotePlayback {
     pub item: SongItem,

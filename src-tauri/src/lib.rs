@@ -417,7 +417,7 @@ pub fn run() {
             let hotkeys_cfg = hotkeys::load_config(&app_state.db);
             let hotkeys_mgr = Arc::new(hotkeys::HotkeysManager::new(hotkeys_cfg.clone()));
             app.manage(hotkeys_mgr.clone());
-            let spotify_stack = spotify_hybrid::new_stack(handle.clone(), app_state.db.clone());
+            let spotify_stack = spotify_hybrid::new_stack(handle.clone(), app_state.clone());
             app.manage(spotify_stack.clone());
             // On boot in Spotify Mode: sync active Connect playback and start embedded librespot / Soloist.
             if app_state.music_source() == state::MusicSource::Spotify {
@@ -807,6 +807,7 @@ pub fn run() {
             commands::spotify_logout,
             commands::spotify_connect_devices,
             commands::spotify_transfer_playback,
+            commands::spotify_rootlist_folders,
             commands::spotify_sync_remote_playback,
             commands::fetch_image_data_url,
             commands::get_app_logs,

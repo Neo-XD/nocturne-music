@@ -19,8 +19,8 @@ use librespot_protocol::playlist4_external::SelectedListContent;
 use protobuf::{EnumOrUnknown, Message as _};
 
 use crate::models::{
-    format_duration_ms, SP_ALBUM_PREFIX, SP_ARTIST_PREFIX, SP_LIKED_ID, SP_PLAYLIST_PREFIX,
-    SP_TRACK_PREFIX,
+    format_duration_ms, SpotifyRootlistFolder, SP_ALBUM_PREFIX, SP_ARTIST_PREFIX, SP_LIKED_ID,
+    SP_PLAYLIST_PREFIX, SP_TRACK_PREFIX,
 };
 
 const IMAGE_HOST: &str = "https://i.scdn.co/image/";
@@ -139,6 +139,81 @@ pub async fn liked_songs_page(session: &Session) -> Result<PlaylistPage, String>
         collaborative: false,
         sort_menu: None,
     })
+}
+
+/// Parses Spotify's `rootlist` `spotify:start-group:<id>:<name>` / `spotify:end-group:<id>`
+/// markers verbatim (ported from Spotifast `player.rs:parse_rootlist`) into nested folders.
+pub async fn rootlist_folders(session: &Session) -> Result<Vec<SpotifyRootlistFolder>, String> {
+    let bytes = session
+        .spclient()
+        .get_rootlist(0, Some(500))
+        .await
+        .map_err(|e| format!("Spotify rootlist read failed: {e}"))?;
+    let content = SelectedListContent::parse_from_bytes(&bytes)
+        .map_err(|e| format!("Invalid rootlist protobuf: {e}"))?;
+
+    let items = content.contents.as_ref().map(|c| c.items.as_slice()).unwrap_or(&[]);
+    let mut folders: Vec<SpotifyRootlistFolder> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+
+    for item in items {
+        let uri = item.uri();
+        if let Some(rest) = uri.strip_prefix("spotify:start-group:") {
+            let (raw_id, name) = match rest.split_once(':') {
+                Some((id, name)) => (id.to_string(), decode_folder_name(name)),
+                None => (rest.to_string(), "Folder".to_string()),
+            };
+            let parent_id = stack.last().map(|&idx| folders[idx].id.clone());
+            let idx = folders.len();
+            folders.push(SpotifyRootlistFolder {
+                id: format!("sp_folder:{raw_id}"),
+                name: if name.trim().is_empty() { "Folder".to_string() } else { name },
+                parent_id,
+                playlist_ids: Vec::new(),
+            });
+            stack.push(idx);
+        } else if uri.starts_with("spotify:end-group:") {
+            stack.pop();
+        } else if let Some(raw_pl) = uri.strip_prefix("spotify:playlist:") {
+            if let Some(&idx) = stack.last() {
+                folders[idx].playlist_ids.push(format!("{SP_PLAYLIST_PREFIX}{raw_pl}"));
+            }
+        }
+    }
+    Ok(folders)
+}
+
+/// Folder names in Spotify rootlist URIs are percent-encoded with `+` for spaces (Spotifast).
+fn decode_folder_name(encoded: &str) -> String {
+    let bytes = encoded.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                let digit = |b: u8| (b as char).to_digit(16);
+                match (digit(bytes[i + 1]), digit(bytes[i + 2])) {
+                    (Some(hi), Some(lo)) => {
+                        out.push((hi << 4 | lo) as u8);
+                        i += 3;
+                    }
+                    _ => {
+                        out.push(b'%');
+                        i += 1;
+                    }
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Reads the user's Spotify playlist rootlist directly from the active librespot session.

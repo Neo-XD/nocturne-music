@@ -1668,6 +1668,16 @@ export const spotifyTransferPlayback = (deviceId: string, play = true) =>
 export const spotifySyncRemotePlayback = () =>
 	invoke<string | null>('spotify_sync_remote_playback');
 
+export interface SpotifyRootlistFolder {
+	id: string;
+	name: string;
+	parentId: string | null;
+	playlistIds: string[];
+}
+
+export const spotifyRootlistFolders = () =>
+	invoke<SpotifyRootlistFolder[]>('spotify_rootlist_folders');
+
 export interface AppLogsPayload {
 	path: string;
 	content: string;

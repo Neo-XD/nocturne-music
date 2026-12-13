@@ -238,6 +238,7 @@ impl LibrespotEngine {
             Ok(updates) => {
                 tokio::spawn(watch_cluster(
                     updates,
+                    session.clone(),
                     device_id.clone(),
                     Arc::clone(&state),
                     Arc::clone(&notify),
@@ -530,6 +531,7 @@ async fn run_player_events(
 
 async fn watch_cluster(
     mut updates: BoxedStreamResult<ClusterUpdate>,
+    session: Session,
     own_device: String,
     state: Arc<Mutex<LocalState>>,
     notify: StateNotify,
@@ -546,9 +548,48 @@ async fn watch_cluster(
         let sought = view.active_device_id != own_device
             && position.is_some_and(|before| before.jumped_to(&now));
         if shown.changed_elsewhere(&view, &own_device) || sought {
+            let mut remote_track = None;
+            if !view.track_uri.is_empty() && view.track_uri != shown.track_uri {
+                if let Ok(parsed) = librespot_core::SpotifyUri::from_uri(&view.track_uri) {
+                    if let Ok(meta) = MetadataTrack::get(&session, &parsed).await {
+                        let artist = meta
+                            .artists
+                            .0
+                            .iter()
+                            .map(|a| a.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let artwork_url = meta
+                            .album
+                            .covers
+                            .first()
+                            .and_then(|c| c.id.to_base16().ok())
+                            .map(|hex| format!("https://i.scdn.co/image/{hex}"));
+                        remote_track = Some(SpotifyTrackState {
+                            uri: view.track_uri.clone(),
+                            title: meta.name,
+                            artist,
+                            album: meta.album.name,
+                            artwork_url,
+                            duration_ms: meta.duration as u64,
+                            position_ms: now.position_ms.max(0.0) as u64,
+                            is_playing: view.is_playing && !view.is_paused,
+                            quality_label: "Spotify Connect".to_string(),
+                        });
+                    }
+                }
+            }
             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
             s.active = view.active_device_id == own_device;
             s.remote_cluster = Some(view.clone());
+            if let Some(t) = remote_track {
+                s.track = Some(t);
+            } else if let Some(ref mut t) = s.track {
+                if t.uri == view.track_uri {
+                    t.is_playing = view.is_playing && !view.is_paused;
+                    t.position_ms = now.position_ms.max(0.0) as u64;
+                }
+            }
             s.updated_at = Some(Instant::now());
             notify(s.clone());
         }

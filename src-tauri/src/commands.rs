@@ -3476,6 +3476,13 @@ pub async fn spotify_transfer_playback(
 }
 
 #[tauri::command]
+pub async fn spotify_rootlist_folders(
+    sp_cat: SpotifyCatSt<'_>,
+) -> Result<Vec<spotify::SpotifyRootlistFolder>, String> {
+    sp_cat.rootlist_folders().await
+}
+
+#[tauri::command]
 pub async fn spotify_sync_remote_playback(
     state: St<'_>,
     sp_cat: SpotifyCatSt<'_>,
