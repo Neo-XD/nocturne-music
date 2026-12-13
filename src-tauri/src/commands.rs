@@ -3493,25 +3493,47 @@ pub async fn spotify_sync_remote_playback(
 
 fn open_url_in_system_browser(url: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    let mut cmd = {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", "", url]);
-        c
-    };
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        // ShellExecuteW passes the URL directly without cmd.exe splitting query params on `&`.
+        let op: Vec<u16> = "open\0".encode_utf16().collect();
+        let target: Vec<u16> =
+            std::ffi::OsStr::new(url).encode_wide().chain(std::iter::once(0)).collect();
+        let res = unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(op.as_ptr()),
+                PCWSTR(target.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (res.0 as isize) <= 32 {
+            return Err(format!("Failed to open browser (ShellExecuteW code {})", res.0 as isize));
+        }
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
-    let mut cmd = {
-        let mut c = std::process::Command::new("open");
-        c.arg(url);
-        c
-    };
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+        return Ok(());
+    }
     #[cfg(all(unix, not(target_os = "macos")))]
-    let mut cmd = {
-        let mut c = std::process::Command::new("xdg-open");
-        c.arg(url);
-        c
-    };
-    cmd.spawn().map_err(|e| format!("Failed to open browser: {e}"))?;
-    Ok(())
+    {
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+        return Ok(());
+    }
 }
 
 #[derive(serde::Serialize)]
