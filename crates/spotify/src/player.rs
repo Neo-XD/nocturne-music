@@ -14,6 +14,8 @@ use librespot_connect::{
 use librespot_core::authentication::Credentials;
 use librespot_core::cache::Cache;
 use librespot_core::config::{DeviceType, SessionConfig};
+use librespot_core::dealer::manager::BoxedStreamResult;
+use librespot_core::dealer::protocol::Message as DealerMessage;
 use librespot_core::session::Session;
 use librespot_metadata::{Metadata, Track as MetadataTrack};
 use librespot_playback::audio_backend;
@@ -22,6 +24,7 @@ use librespot_playback::config::{
 };
 use librespot_playback::mixer::{self, Mixer, MixerConfig};
 use librespot_playback::player::{Player, PlayerEvent};
+use librespot_protocol::connect::{Cluster, ClusterUpdate};
 use sha1::{Digest, Sha1};
 
 use crate::models::{RepeatMode, SpotifyTrackState};
@@ -56,6 +59,62 @@ impl EngineConfig {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClusterSnapshot {
+    pub active_device_id: String,
+    pub track_uri: String,
+    pub is_playing: bool,
+    pub is_paused: bool,
+    pub volume: Option<u32>,
+}
+
+impl ClusterSnapshot {
+    fn of(cluster: &Cluster) -> Self {
+        let active_device_id = cluster.active_device_id.clone();
+        let volume = cluster.device.get(&active_device_id).map(|d| d.volume);
+        let ps = &cluster.player_state;
+        let track_uri = ps.track.as_ref().map(|t| t.uri.clone()).unwrap_or_default();
+        Self {
+            active_device_id,
+            track_uri,
+            is_playing: ps.is_playing,
+            is_paused: ps.is_paused,
+            volume,
+        }
+    }
+
+    fn changed_elsewhere(&self, next: &Self, own_device: &str) -> bool {
+        let ours = self.active_device_id == own_device && next.active_device_id == own_device;
+        self != next && !ours
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ClusterPosition {
+    at_ms: f64,
+    position_ms: f64,
+    rate: f64,
+}
+
+impl ClusterPosition {
+    fn of(cluster: &Cluster) -> Self {
+        let ps = &cluster.player_state;
+        let rate = if !ps.is_playing || ps.is_paused {
+            0.0
+        } else if ps.playback_speed > 0.0 {
+            ps.playback_speed
+        } else {
+            1.0
+        };
+        Self { at_ms: ps.timestamp as f64, position_ms: ps.position_as_of_timestamp as f64, rate }
+    }
+
+    fn jumped_to(&self, next: &Self) -> bool {
+        let expected = self.position_ms + (next.at_ms - self.at_ms) * self.rate;
+        (next.position_ms - expected).abs() > 2_000.0
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct LocalState {
     pub connected: bool,
@@ -65,6 +124,7 @@ pub struct LocalState {
     pub shuffle: bool,
     pub repeat: RepeatMode,
     pub track: Option<SpotifyTrackState>,
+    pub remote_cluster: Option<ClusterSnapshot>,
     pub updated_at: Option<Instant>,
 }
 
@@ -171,6 +231,21 @@ impl LibrespotEngine {
         .await
         .context("unable to connect librespot Spirc session")?;
 
+        // Subscribe to Spotify Connect cluster pushes (Spotifast `watch_cluster`) for instant
+        // remote device/track/seek/volume updates without polling.
+        match session.dealer().listen_for("hm://connect-state/v1/cluster", DealerMessage::from_raw)
+        {
+            Ok(updates) => {
+                tokio::spawn(watch_cluster(
+                    updates,
+                    device_id.clone(),
+                    Arc::clone(&state),
+                    Arc::clone(&notify),
+                ));
+            }
+            Err(error) => tracing::warn!(%error, "Spotify Connect cluster updates unavailable"),
+        }
+
         {
             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
             s.connected = true;
@@ -221,6 +296,10 @@ impl LibrespotEngine {
 
     pub fn session(&self) -> &Session {
         &self.session
+    }
+
+    pub fn cached_credentials(&self) -> Option<Credentials> {
+        self.session.cache().and_then(|c| c.credentials())
     }
 
     pub fn device_id(&self) -> &str {
@@ -446,5 +525,34 @@ async fn run_player_events(
             }
             _ => {}
         }
+    }
+}
+
+async fn watch_cluster(
+    mut updates: BoxedStreamResult<ClusterUpdate>,
+    own_device: String,
+    state: Arc<Mutex<LocalState>>,
+    notify: StateNotify,
+) {
+    use futures_util::StreamExt as _;
+    let mut shown = ClusterSnapshot::default();
+    let mut position: Option<ClusterPosition> = None;
+    while let Some(update) = updates.next().await {
+        let Some(cluster) = update.ok().and_then(|u| u.cluster.into_option()) else {
+            continue;
+        };
+        let view = ClusterSnapshot::of(&cluster);
+        let now = ClusterPosition::of(&cluster);
+        let sought = view.active_device_id != own_device
+            && position.is_some_and(|before| before.jumped_to(&now));
+        if shown.changed_elsewhere(&view, &own_device) || sought {
+            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+            s.active = view.active_device_id == own_device;
+            s.remote_cluster = Some(view.clone());
+            s.updated_at = Some(Instant::now());
+            notify(s.clone());
+        }
+        shown = view;
+        position = Some(now);
     }
 }

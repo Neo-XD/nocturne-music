@@ -29,22 +29,39 @@ impl SpotifyApi {
 
     async fn get_json(&self, url: &str) -> Result<Value, String> {
         let token = self.auth.valid_web_access_token().await?;
-        let resp = self
-            .http
-            .get(url)
-            .bearer_auth(&token)
-            .send()
-            .await
-            .map_err(|e| format!("Spotify request failed: {e}"))?;
-        if resp.status().as_u16() == 204 {
-            return Ok(Value::Null);
+        for attempt in 0..2 {
+            let resp = self
+                .http
+                .get(url)
+                .bearer_auth(&token)
+                .send()
+                .await
+                .map_err(|e| format!("Spotify request failed: {e}"))?;
+            if resp.status().as_u16() == 429 && attempt == 0 {
+                let wait = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(1)
+                    .min(5);
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                continue;
+            }
+            if resp.status().as_u16() == 204 {
+                return Ok(Value::Null);
+            }
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let text = resp.text().await.unwrap_or_default();
+                return Err(format!("Spotify API {status}: {text}"));
+            }
+            return resp
+                .json::<Value>()
+                .await
+                .map_err(|e| format!("Invalid Spotify API JSON: {e}"));
         }
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(format!("Spotify API {status}: {text}"));
-        }
-        resp.json::<Value>().await.map_err(|e| format!("Invalid Spotify API JSON: {e}"))
+        Err("Spotify API rate limited (429)".to_string())
     }
 
     async fn send_empty(

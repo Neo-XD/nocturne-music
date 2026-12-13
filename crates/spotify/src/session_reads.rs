@@ -1,6 +1,9 @@
-//! Session-backed Spotify catalog reads ported from Spotifast (`src/session_reads.rs`).
-//! Reads rootlist playlists, playlist tracks, albums, and artists over `librespot`'s streaming
-//! session with zero Web API quota.
+//! Session-backed Spotify catalog reads ported directly from Spotifast (`src/session_reads.rs`).
+//! Uses batched `extended_metadata` protobuf requests (`ExtensionKind::TRACK_V4`), `playlist4`
+//! rootlist reads, and `collection` v2 paging so playlists, albums, artists, and Liked Songs load
+//! fast over `librespot`'s session with zero Web API quota.
+
+use std::collections::{BTreeSet, HashMap};
 
 use innertube::{
     AlbumPage, ArtistCarousel, ArtistPage, ArtistRun, BrowseItem, PlaylistPage, SongItem,
@@ -10,14 +13,18 @@ use librespot_metadata::{
     Album as SessionAlbum, Artist as SessionArtist, Metadata, Playlist as SessionPlaylist,
     Track as SessionTrack,
 };
+use librespot_protocol::extended_metadata::{BatchedEntityRequest, EntityRequest, ExtensionQuery};
+use librespot_protocol::extension_kind::ExtensionKind;
 use librespot_protocol::playlist4_external::SelectedListContent;
-use protobuf::Message as _;
+use protobuf::{EnumOrUnknown, Message as _};
 
 use crate::models::{
-    format_duration_ms, SP_ALBUM_PREFIX, SP_ARTIST_PREFIX, SP_PLAYLIST_PREFIX, SP_TRACK_PREFIX,
+    format_duration_ms, SP_ALBUM_PREFIX, SP_ARTIST_PREFIX, SP_LIKED_ID, SP_PLAYLIST_PREFIX,
+    SP_TRACK_PREFIX,
 };
 
 const IMAGE_HOST: &str = "https://i.scdn.co/image/";
+const BATCH_CHUNK: usize = 200;
 
 fn cover_url(id: &librespot_core::FileId) -> Option<String> {
     id.to_base16().ok().map(|hex| format!("{IMAGE_HOST}{hex}"))
@@ -31,6 +38,109 @@ fn picture_bytes_url(bytes: &[u8]) -> Option<String> {
     Some(format!("{IMAGE_HOST}{hex}"))
 }
 
+/// Fetches full `SongItem` metadata for up to thousands of track URIs using Spotifast's batched
+/// `extended_metadata` RPC (`ExtensionKind::TRACK_V4`) instead of sequential per-track calls.
+pub async fn fetch_tracks_batched(
+    session: &Session,
+    uris: &[SpotifyUri],
+) -> HashMap<String, SongItem> {
+    let mut out = HashMap::new();
+    for chunk in uris.chunks(BATCH_CHUNK) {
+        let mut request = BatchedEntityRequest::new();
+        let mut asked = BTreeSet::new();
+        for uri in chunk {
+            if !matches!(uri, SpotifyUri::Track { .. }) {
+                continue;
+            }
+            let Ok(text) = uri.to_uri() else { continue };
+            if !asked.insert(text.clone()) {
+                continue;
+            }
+            request.entity_request.push(EntityRequest {
+                entity_uri: text,
+                query: vec![ExtensionQuery {
+                    extension_kind: EnumOrUnknown::new(ExtensionKind::TRACK_V4),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+        }
+        if asked.is_empty() {
+            continue;
+        }
+        let Ok(response) = session.spclient().get_extended_metadata(request).await else {
+            continue;
+        };
+        for array in response.extended_metadata {
+            if array.extension_kind.enum_value() != Ok(ExtensionKind::TRACK_V4) {
+                continue;
+            }
+            for data in array.extension_data {
+                let code = data.header.status_code;
+                if code != 0 && code != 200 {
+                    continue;
+                }
+                let Some(any) = data.extension_data.as_ref() else {
+                    continue;
+                };
+                let Ok(proto) = librespot_protocol::metadata::Track::parse_from_bytes(&any.value)
+                else {
+                    continue;
+                };
+                if let Ok(track) = SessionTrack::try_from(&proto) {
+                    out.insert(data.entity_uri, session_track_to_song(&track));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Reads the user's Spotify Liked Songs (`spotify:user:<user>:collection` context) directly from
+/// the librespot session, then resolves all track metadata via batched `extended_metadata`.
+pub async fn liked_songs_page(session: &Session) -> Result<PlaylistPage, String> {
+    let user = session.username();
+    if user.is_empty() {
+        return Err("Spotify session has no username".to_string());
+    }
+    let ctx = session
+        .spclient()
+        .get_context(&format!("spotify:user:{user}:collection"))
+        .await
+        .map_err(|e| format!("Spotify session Liked Songs read failed: {e}"))?;
+
+    let mut uris = Vec::new();
+    for page in &ctx.pages {
+        for track in &page.tracks {
+            if let Some(uri_str) = track.uri.as_deref() {
+                if let Ok(uri) = SpotifyUri::from_uri(uri_str) {
+                    if matches!(uri, SpotifyUri::Track { .. }) {
+                        uris.push(uri);
+                    }
+                }
+            }
+        }
+    }
+
+    let map = fetch_tracks_batched(session, &uris).await;
+    let items: Vec<SongItem> =
+        uris.iter().filter_map(|u| u.to_uri().ok().and_then(|s| map.get(&s).cloned())).collect();
+
+    Ok(PlaylistPage {
+        title: Some("Liked Songs".to_string()),
+        subtitle: Some(format!("{} songs · Spotify Library", items.len())),
+        thumbnail: None,
+        description: None,
+        privacy: None,
+        cover: None,
+        items,
+        continuation: None,
+        owned: false,
+        collaborative: false,
+        sort_menu: None,
+    })
+}
+
 /// Reads the user's Spotify playlist rootlist directly from the active librespot session.
 pub async fn rootlist_playlists(session: &Session) -> Result<Vec<BrowseItem>, String> {
     let bytes = session
@@ -41,9 +151,22 @@ pub async fn rootlist_playlists(session: &Session) -> Result<Vec<BrowseItem>, St
     let content = SelectedListContent::parse_from_bytes(&bytes)
         .map_err(|e| format!("Invalid rootlist protobuf: {e}"))?;
 
-    let mut out = Vec::new();
+    let mut out = vec![BrowseItem {
+        kind: "playlist",
+        id: SP_LIKED_ID.to_string(),
+        title: "Liked Songs".to_string(),
+        subtitle: Some("Spotify".to_string()),
+        thumbnail: None,
+        duration: None,
+        artist_runs: Vec::new(),
+        play_count: None,
+        is_video: false,
+        is_upload: false,
+        explicit: false,
+    }];
+
     let items = content.contents.as_ref().map(|c| c.items.as_slice()).unwrap_or(&[]);
-    for item in items.iter().take(60) {
+    for item in items.iter().take(120) {
         let uri = item.uri();
         if !uri.starts_with("spotify:playlist:") {
             continue;
@@ -73,18 +196,20 @@ pub async fn rootlist_playlists(session: &Session) -> Result<Vec<BrowseItem>, St
 }
 
 pub async fn playlist_page(session: &Session, raw_id: &str) -> Result<PlaylistPage, String> {
+    if raw_id == SP_LIKED_ID {
+        return liked_songs_page(session).await;
+    }
     let uri_str = format!("spotify:playlist:{raw_id}");
     let uri = SpotifyUri::from_uri(&uri_str).map_err(|e| format!("Invalid playlist URI: {e}"))?;
     let pl = SessionPlaylist::get(session, &uri)
         .await
         .map_err(|e| format!("Spotify session playlist read failed: {e}"))?;
 
-    let mut items = Vec::new();
-    for item in pl.contents.items.iter().take(100) {
-        if let Ok(t) = SessionTrack::get(session, &item.id).await {
-            items.push(session_track_to_song(&t));
-        }
-    }
+    let uris: Vec<SpotifyUri> = pl.contents.items.iter().map(|i| i.id.clone()).collect();
+    let map = fetch_tracks_batched(session, &uris).await;
+    let items: Vec<SongItem> =
+        uris.iter().filter_map(|u| u.to_uri().ok().and_then(|s| map.get(&s).cloned())).collect();
+
     let title = pl.name().to_string();
     let thumbnail = picture_bytes_url(&pl.attributes.picture);
     let desc = (!pl.attributes.description.is_empty()).then_some(pl.attributes.description);
@@ -111,18 +236,20 @@ pub async fn album_page(session: &Session, raw_id: &str) -> Result<AlbumPage, St
         .map_err(|e| format!("Spotify session album read failed: {e}"))?;
 
     let cover = alb.covers.first().and_then(|c| cover_url(&c.id));
-    let mut items = Vec::new();
-    for disc in &alb.discs.0 {
-        for track_uri in &disc.tracks.0 {
-            if let Ok(t) = SessionTrack::get(session, track_uri).await {
-                let mut s = session_track_to_song(&t);
-                if s.thumbnail.is_none() {
-                    s.thumbnail = cover.clone();
-                }
-                items.push(s);
+    let uris: Vec<SpotifyUri> =
+        alb.discs.0.iter().flat_map(|d| d.tracks.0.iter().cloned()).collect();
+    let map = fetch_tracks_batched(session, &uris).await;
+    let items: Vec<SongItem> = uris
+        .iter()
+        .filter_map(|u| {
+            let mut s = u.to_uri().ok().and_then(|k| map.get(&k).cloned())?;
+            if s.thumbnail.is_none() {
+                s.thumbnail = cover.clone();
             }
-        }
-    }
+            Some(s)
+        })
+        .collect();
+
     let artist_runs: Vec<ArtistRun> = alb
         .artists
         .0
@@ -161,14 +288,17 @@ pub async fn artist_page(session: &Session, raw_id: &str) -> Result<ArtistPage, 
         .await
         .map_err(|e| format!("Spotify session artist read failed: {e}"))?;
 
-    let mut top_songs = Vec::new();
-    if let Some(country) = art.top_tracks.0.first() {
-        for track_uri in country.tracks.0.iter().take(10) {
-            if let Ok(t) = SessionTrack::get(session, track_uri).await {
-                top_songs.push(session_track_to_song(&t));
-            }
-        }
-    }
+    let top_uris: Vec<SpotifyUri> = art
+        .top_tracks
+        .0
+        .first()
+        .map(|c| c.tracks.0.iter().take(10).cloned().collect())
+        .unwrap_or_default();
+    let top_map = fetch_tracks_batched(session, &top_uris).await;
+    let top_songs: Vec<SongItem> = top_uris
+        .iter()
+        .filter_map(|u| u.to_uri().ok().and_then(|k| top_map.get(&k).cloned()))
+        .collect();
 
     let mut albums = Vec::new();
     for group in art.albums.0.iter().take(16) {

@@ -1,12 +1,13 @@
 //! Embedded Spotify stack for Nocturne desktop, ported from `crmne/spotifast` (MIT).
 
-pub mod api;
 pub mod auth;
 pub mod manager;
 pub mod models;
 pub mod player;
 pub mod session_reads;
 pub mod soloist;
+pub mod web;
+pub mod zeroconf;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

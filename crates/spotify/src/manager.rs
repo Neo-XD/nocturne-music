@@ -12,7 +12,6 @@ use innertube::{
 use serde_json::{json, Value};
 use tokio::sync::{Mutex, RwLock};
 
-use crate::api::SpotifyApi;
 use crate::auth::SpotifyAuth;
 use crate::models::{
     RepeatMode, SettingsStore, SpotifyAuthStatus, SpotifyConnectDevice, SpotifyEngineMode,
@@ -22,6 +21,8 @@ use crate::models::{
 use crate::player::{EngineConfig, LibrespotEngine};
 use crate::session_reads;
 use crate::soloist::{download_official_soloist, load_installed_build, SoloistEngine};
+use crate::web::SpotifyApi;
+use crate::zeroconf::{self, Receiver as ZeroConfReceiver, ZeroConfCredentials};
 
 const SETTING_ENGINE_MODE: &str = "spotify_hybrid_mode";
 const SETTING_SOLOIST_PATH: &str = "spotify_soloist_path";
@@ -43,6 +44,7 @@ pub struct SpotifyStack {
     librespot: Mutex<Option<Arc<LibrespotEngine>>>,
     soloist: Arc<SoloistEngine>,
     status: Arc<RwLock<SpotifyHybridStatus>>,
+    zeroconf_receivers: RwLock<Vec<ZeroConfReceiver>>,
     emit_status: StatusEmitter,
 }
 
@@ -67,6 +69,7 @@ impl SpotifyStack {
             librespot: Mutex::new(None),
             soloist,
             status: Arc::new(RwLock::new(SpotifyHybridStatus::default())),
+            zeroconf_receivers: RwLock::new(Vec::new()),
             emit_status,
         };
         stack
@@ -593,6 +596,23 @@ impl SpotifyStack {
                 );
             }
         }
+        // Discover sleeping LAN Spotify Connect receivers via mDNS `_spotify-connect._tcp.local.`.
+        let lan =
+            zeroconf::discover_and_resolve(&self.http, std::time::Duration::from_millis(1200))
+                .await;
+        for r in &lan {
+            let Some(ref id) = r.device_id else { continue };
+            if !devices.iter().any(|d| d.id == *id || d.name.eq_ignore_ascii_case(&r.name)) {
+                devices.push(SpotifyConnectDevice {
+                    id: id.clone(),
+                    name: r.name.clone(),
+                    device_type: r.device_type.clone(),
+                    is_active: false,
+                    volume_percent: None,
+                });
+            }
+        }
+        *self.zeroconf_receivers.write().await = lan;
         Ok(devices)
     }
 
@@ -600,6 +620,29 @@ impl SpotifyStack {
         if let Some(eng) = self.librespot.lock().await.clone() {
             if eng.device_id() == device_id {
                 return eng.transfer_here().map_err(|e| e.to_string());
+            }
+        }
+        // Wake sleeping LAN ZeroConf receiver via Diffie-Hellman `addUser` before transferring.
+        let receiver = self
+            .zeroconf_receivers
+            .read()
+            .await
+            .iter()
+            .find(|r| r.device_id.as_deref() == Some(device_id))
+            .cloned();
+        if let Some(rx) = receiver {
+            let creds = self
+                .librespot
+                .lock()
+                .await
+                .as_ref()
+                .and_then(|e| e.cached_credentials())
+                .and_then(|c| ZeroConfCredentials::from_playback(&c).ok());
+            if let Some(zc_creds) = creds {
+                let our_name = self.get_config().device_name;
+                if zeroconf::add_user(&self.http, &rx, &zc_creds, &our_name).await.is_ok() {
+                    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                }
             }
         }
         self.api.transfer_playback(device_id, play).await

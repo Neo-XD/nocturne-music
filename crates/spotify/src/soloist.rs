@@ -26,6 +26,88 @@ const ARCHIVE_LIMIT: usize = 80 * 1024 * 1024;
 const EXPANDED_LIMIT: u64 = 160 * 1024 * 1024;
 pub const DAY_SECS: u64 = 86_400;
 const LIFETIME_DAYS: u64 = 90;
+const CRASH_LIMIT: u32 = 2;
+const PROVEN_CRASH_LIMIT: u32 = 3;
+const BAD_LIMIT: usize = 8;
+
+/// Spotifast `trial.json` crash tracker: marks builds that crash early `CRASH_LIMIT` times as bad
+/// and rolls back to `previous.json` automatically.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Trial {
+    #[serde(default)]
+    pub proven: Option<String>,
+    #[serde(default)]
+    pub crashed: Option<String>,
+    #[serde(default)]
+    pub crashes: u32,
+    #[serde(default)]
+    pub bad: Vec<BadBuild>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BadBuild {
+    pub digest: String,
+    pub version: String,
+    pub built: u64,
+}
+
+impl Trial {
+    pub fn on_trial(&self, digest: &str) -> bool {
+        self.proven.as_deref() != Some(digest)
+    }
+
+    pub fn is_bad(&self, digest: &str) -> bool {
+        self.bad.iter().any(|b| b.digest == digest)
+    }
+
+    pub fn proved(&mut self, build: &InstalledBuild) -> bool {
+        if self.crashed.as_deref() == Some(build.digest.as_str()) {
+            self.crashed = None;
+            self.crashes = 0;
+        }
+        let ended = self.on_trial(&build.digest);
+        self.proven = Some(build.digest.clone());
+        ended
+    }
+
+    pub fn record_crash(&mut self, build: &InstalledBuild) -> bool {
+        if self.crashed.as_deref() == Some(build.digest.as_str()) {
+            self.crashes += 1;
+        } else {
+            self.crashed = Some(build.digest.clone());
+            self.crashes = 1;
+        }
+        let limit = if self.on_trial(&build.digest) { CRASH_LIMIT } else { PROVEN_CRASH_LIMIT };
+        if self.crashes < limit {
+            return false;
+        }
+        self.crashed = None;
+        self.crashes = 0;
+        if !self.is_bad(&build.digest) {
+            self.bad.push(BadBuild {
+                digest: build.digest.clone(),
+                version: build.version.clone(),
+                built: build.built,
+            });
+            let extra = self.bad.len().saturating_sub(BAD_LIMIT);
+            self.bad.drain(..extra);
+        }
+        true
+    }
+}
+
+pub fn load_trial(root: &Path) -> Trial {
+    std::fs::read(root.join("trial.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_trial(root: &Path, trial: &Trial) {
+    if let Ok(bytes) = serde_json::to_vec_pretty(trial) {
+        let _ = std::fs::write(root.join("trial.json"), bytes);
+    }
+}
 
 pub fn artifact_name() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
@@ -75,13 +157,19 @@ impl InstalledBuild {
 }
 
 pub fn load_installed_build(root: &Path) -> Option<InstalledBuild> {
-    let raw = std::fs::read_to_string(root.join("current.json")).ok()?;
-    let b: InstalledBuild = serde_json::from_str(&raw).ok()?;
-    if b.binary_path(root).is_file() {
-        Some(b)
-    } else {
-        None
+    let trial = load_trial(root);
+    for name in ["current.json", "previous.json"] {
+        let Ok(raw) = std::fs::read_to_string(root.join(name)) else {
+            continue;
+        };
+        let Ok(b) = serde_json::from_str::<InstalledBuild>(&raw) else {
+            continue;
+        };
+        if !trial.is_bad(&b.digest) && b.binary_path(root).is_file() {
+            return Some(b);
+        }
     }
+    None
 }
 
 /// Downloads and extracts the latest official Spotify Soloist build into an immutable
@@ -140,6 +228,15 @@ pub async fn download_official_soloist(
         checked: now_secs(),
         digest,
     };
+    // Keep previous working build as `previous.json` for automatic crash rollback (Spotifast `adopt`).
+    if let Some(prev) = load_installed_build(root) {
+        if prev.digest != build.digest {
+            let _ = std::fs::write(
+                root.join("previous.json"),
+                serde_json::to_string_pretty(&prev).unwrap_or_default(),
+            );
+        }
+    }
     let _ = std::fs::write(
         root.join("current.json"),
         serde_json::to_string_pretty(&build).unwrap_or_default(),
@@ -367,22 +464,46 @@ async fn run_soloist_ws(
         notify(s.clone());
     }
 
+    // Request Lossless FLAC audio quality on connect (Spotifast `soloist/quality.rs`).
+    let _ = ws
+        .send(Message::Text(
+            json!({ "type": "command", "command": "set_quality", "quality": "lossless" })
+                .to_string(),
+        ))
+        .await;
+
+    let mut reconnects = 0u8;
     loop {
         tokio::select! {
             maybe_cmd = rx.recv() => {
                 let Some(cmd) = maybe_cmd else { break };
                 if ws.send(Message::Text(cmd.to_string())).await.is_err() {
-                    break;
+                    if let Some(next_ws) = try_reconnect(&url, &mut reconnects).await {
+                        ws = next_ws;
+                        let _ = ws.send(Message::Text(cmd.to_string())).await;
+                    } else {
+                        break;
+                    }
                 }
             }
             maybe_msg = ws.next() => {
                 match maybe_msg {
                     Some(Ok(Message::Text(text))) => {
+                        reconnects = 0;
                         if let Ok(val) = serde_json::from_str::<Value>(&text) {
                             apply_soloist_event(&val, &state, &notify);
                         }
                     }
-                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    Some(Ok(Message::Ping(_))) => {
+                        let _ = ws.flush().await;
+                    }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => {
+                        if let Some(next_ws) = try_reconnect(&url, &mut reconnects).await {
+                            ws = next_ws;
+                        } else {
+                            break;
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -392,6 +513,22 @@ async fn run_soloist_ws(
     let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
     s.ws_connected = false;
     notify(s.clone());
+}
+
+async fn try_reconnect(
+    url: &str,
+    attempts: &mut u8,
+) -> Option<
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+> {
+    while *attempts < 5 {
+        *attempts += 1;
+        tokio::time::sleep(Duration::from_millis(400 * u64::from(*attempts))).await;
+        if let Ok((stream, _)) = tokio_tungstenite::connect_async(url).await {
+            return Some(stream);
+        }
+    }
+    None
 }
 
 fn apply_soloist_event(

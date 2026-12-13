@@ -431,7 +431,7 @@ async fn accept_oauth_callback(
 
 fn random_pkce_verifier() -> String {
     let mut bytes = [0u8; 48];
-    rand::thread_rng().fill_bytes(&mut bytes);
+    rand::rng().fill_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
@@ -442,7 +442,7 @@ fn pkce_challenge(verifier: &str) -> String {
 
 fn random_nonce() -> String {
     let mut bytes = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut bytes);
+    rand::rng().fill_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
