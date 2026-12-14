@@ -508,7 +508,7 @@
 						</div>
 					</div>
 					{#if playback.now && !api.isLocalId(playback.now.videoId)}
-						<div class="pointer-events-auto flex items-center gap-1 shrink-0">
+						<div class="flex items-center gap-1 shrink-0 transition-opacity duration-300 ease-out {controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}">
 							<button
 								type="button"
 								onclick={toggleLike}
