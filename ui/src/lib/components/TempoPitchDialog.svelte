@@ -345,33 +345,6 @@
 					class="w-full accent-primary cursor-pointer"
 				/>
 			</div>
-
-			<!-- Quick DSP Vocal Cut Slider -->
-			<div class="space-y-1">
-				<div class="flex items-center justify-between text-xs">
-					<span class="font-medium text-foreground">Quick Vocal Cut (DSP)</span>
-					<span class="font-medium tabular-nums text-muted-foreground">
-						{playback.vocalReduction <= 0.005
-							? 'Off'
-							: `${Math.round(playback.vocalReduction * 100)}%`}
-					</span>
-				</div>
-				<input
-					type="range"
-					min="0"
-					max="1"
-					step="0.05"
-					value={playback.vocalReduction}
-					oninput={(e) =>
-						applyFx(
-							playback.speed,
-							playback.semitones,
-							playback.reverb,
-							parseFloat(e.currentTarget.value)
-						)}
-					class="w-full accent-primary cursor-pointer"
-				/>
-			</div>
 		</div>
 	</div>
 {/if}

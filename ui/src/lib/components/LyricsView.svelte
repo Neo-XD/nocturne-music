@@ -35,9 +35,8 @@
 		prefs,
 		type LyricsAnimationStyle
 	} from '$lib/player.svelte';
-	import LyricsSyncDock from '$lib/components/LyricsSyncDock.svelte';
+	import LyricsSourcePopover from '$lib/components/LyricsSourcePopover.svelte';
 	import AmLyricsView from '$lib/components/AmLyricsView.svelte';
-	import { openLyricSelector } from '$lib/lyric-selector.svelte';
 	import { lyricsToTtml } from '$lib/lyrics-ttml';
 
 	// `expanded` only sizes the type and centres the column. The owner of the extra room (the side
@@ -66,6 +65,7 @@
 	let lyrics = $state<api.Lyrics | null>(null);
 	let loading = $state(true);
 	let scroller: HTMLElement | undefined = $state();
+	let pickerOpen = $state(false);
 
 	$effect(() => {
 		const unlisten = api.onLyricsUpdated((payload) => {
@@ -77,19 +77,12 @@
 		};
 	});
 
-	function openSelector() {
+	const currentAlbum = $derived.by(() => {
 		const now = playback.now;
-		if (!now) return;
+		if (!now) return undefined;
 		const queueItem = playback.queue.items[playback.queue.currentIndex];
-		const album = queueItem?.video_id === now.videoId ? queueItem.album : undefined;
-		openLyricSelector({
-			videoId: now.videoId,
-			initialTitle: now.title,
-			initialArtist: now.artists,
-			album,
-			duration: durationSecs(now.duration)
-		});
-	}
+		return queueItem?.video_id === now.videoId ? queueItem.album : undefined;
+	});
 
 	// videoId of the fetch whose result is (or will be) shown — guards stale responses.
 	let requested = '';
@@ -361,7 +354,7 @@
 		const from = box.scrollTop;
 		const to = Math.max(
 			0,
-			Math.min(box.scrollHeight - h, line.offsetTop + line.offsetHeight / 2 - h / 2)
+			Math.min(box.scrollHeight - h, line.offsetTop + line.offsetHeight / 2 - h * 0.42)
 		);
 		const delta = to - from;
 		if (Math.abs(delta) < 1) return;
@@ -408,7 +401,7 @@
 	$effect(() => () => stopGlide());
 
 	let containerHeight = $state(0);
-	const lyricPadPx = $derived(Math.max(24, Math.round(containerHeight * 0.44)));
+	const lyricPadPx = $derived(Math.max(20, Math.round(containerHeight * 0.38)));
 
 	$effect(() => {
 		const el = scroller;
@@ -799,10 +792,10 @@
 		{:else}
 			<div class="py-8 text-center flex flex-col items-center gap-2">
 				<p class="text-sm text-muted-foreground">No lyrics found for this track.</p>
-				{#if !loading && playback.now}
+				{#if !loading && playback.now && !compact}
 					<button
-						onclick={openSelector}
-						class="px-3 py-1.5 rounded-lg bg-muted/60 hover:bg-muted text-xs font-medium text-foreground transition-colors inline-flex items-center gap-1.5"
+						onclick={() => (pickerOpen = true)}
+						class="px-3 py-1.5 rounded-lg bg-muted/60 hover:bg-muted text-xs font-medium text-foreground transition-colors inline-flex items-center gap-1.5 cursor-pointer"
 					>
 						<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
 							<path
@@ -821,10 +814,10 @@
 	{/if}
 
 	<!-- Bottom Dock / Toolbar -->
-	{#if lyrics && !loading && (!compact || lyrics.source === 'Unison' || lyrics.source === 'Karaoke Mugen / kara.moe')}
-		<div class="flex items-center justify-between border-t border-border/40 px-4 py-2 text-xs text-muted-foreground">
-			<div class="flex items-center gap-2.5 min-w-0">
-				{#if compact}
+	{#if !loading && playback.now && (!compact || (lyrics && (lyrics.source === 'Unison' || lyrics.source === 'Karaoke Mugen / kara.moe')))}
+		<div class="flex items-center justify-between gap-2 border-t border-border/40 px-4 py-2 text-xs text-muted-foreground">
+			<div class="flex items-center gap-1.5 min-w-0 flex-1">
+				{#if compact && lyrics}
 					{#if lyrics.source === 'Unison'}
 						<a
 							href="https://unison.boidu.dev"
@@ -835,28 +828,26 @@
 					{:else}
 						<span>{lyrics.source.startsWith('Source:') ? lyrics.source : `Lyrics from ${lyrics.source}`}</span>
 					{/if}
-				{:else}
-					<button
-						onclick={openSelector}
-						class="group inline-flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-left transition-colors hover:bg-foreground/5 hover:text-foreground"
-						title={lyrics.authors?.length
-							? `Synced by ${lyrics.authors.join(', ')} (${lyrics.source}) — click to change lyrics source`
-							: 'Change lyrics source'}
-					>
-						<span class="truncate underline decoration-muted-foreground/40 underline-offset-2 group-hover:decoration-foreground">
-							{#if lyrics.authors?.length}
-								Synced by {lyrics.authors.join(', ')} · {lyrics.source}
-							{:else}
-								{lyrics.source.startsWith('Source:') ? lyrics.source : `Lyrics from ${lyrics.source}`}
-							{/if}
-						</span>
-					</button>
+				{:else if !compact}
+					<LyricsSourcePopover
+						{lyrics}
+						videoId={playback.now.videoId}
+						title={playback.now.title}
+						artists={playback.now.artists}
+						album={currentAlbum}
+						duration={durationSecs(playback.now.duration)}
+						bind:open={pickerOpen}
+					/>
+				{/if}
+			</div>
+			{#if !compact}
+				<div class="flex items-center gap-1.5 shrink-0">
 					{#if hasRomanized}
 						<button
 							onclick={toggleRomanized}
-							class="inline-flex size-6 shrink-0 items-center justify-center rounded text-xs font-semibold leading-none transition-colors {prefs.showRomanizedLyrics
+							class="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-xs font-semibold leading-none transition-colors {prefs.showRomanizedLyrics
 								? 'bg-primary/15 text-primary'
-								: 'hover:bg-foreground/5 hover:text-foreground'}"
+								: 'hover:bg-foreground/10 hover:text-foreground'}"
 							title="Toggle romanized lyrics"
 							aria-label="Toggle romanized lyrics"
 							aria-pressed={prefs.showRomanizedLyrics}
@@ -864,12 +855,7 @@
 							漢
 						</button>
 					{/if}
-				{/if}
-			</div>
-			{#if !compact}
-				<div class="flex items-center gap-1.5 shrink-0">
 					{#if !link.remote}<KaraokeButton />{/if}
-					<LyricsSyncDock />
 				</div>
 			{/if}
 		</div>

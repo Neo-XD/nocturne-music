@@ -41,15 +41,15 @@
 		':not(.prev-2):not(.prev-3):not(.next-2):not(.next-3):not(.lyrics-gap) { opacity: 0.46; }';
 
 	const SIZING =
-		':host([data-full]) .lyrics-container { --lyplus-font-size-base: clamp(24px, 2.4vw, 40px); --lyplus-font-size-subtext: 0.52em; --am-lyrics-line-height: 1.22; --am-lyrics-line-spacing: 0.7em; --lyrics-scroll-padding-top: 46%; --am-lyrics-inline-padding: 28px; padding-top: var(--am-lyric-pad, 44%) !important; padding-bottom: var(--am-lyric-pad, 44%) !important; }' +
-		':host([data-compact]) .lyrics-container { --lyplus-font-size-base: 14px; --lyplus-font-size-subtext: 0.68em; --am-lyrics-line-height: 1.3; --am-lyrics-line-spacing: 0.55em; --lyrics-scroll-padding-top: 45%; --am-lyrics-inline-padding: 8px; padding-top: var(--am-lyric-pad, 40%) !important; padding-bottom: var(--am-lyric-pad, 40%) !important; scrollbar-width: none; }' +
+		':host([data-full]) .lyrics-container { --lyplus-font-size-base: clamp(24px, 2.4vw, 40px); --lyplus-font-size-subtext: 0.52em; --am-lyrics-line-height: 1.22; --am-lyrics-line-spacing: 0.7em; --lyrics-scroll-padding-top: 39%; --am-lyrics-inline-padding: 28px; padding-top: var(--am-lyric-pad, 38%) !important; padding-bottom: var(--am-lyric-pad, 38%) !important; }' +
+		':host([data-compact]) .lyrics-container { --lyplus-font-size-base: 14px; --lyplus-font-size-subtext: 0.68em; --am-lyrics-line-height: 1.3; --am-lyrics-line-spacing: 0.55em; --lyrics-scroll-padding-top: 38%; --am-lyrics-inline-padding: 8px; padding-top: var(--am-lyric-pad, 36%) !important; padding-bottom: var(--am-lyric-pad, 36%) !important; scrollbar-width: none; }' +
 		':host([data-compact]) .lyrics-container::-webkit-scrollbar { display: none; }' +
-		':host(:not([data-full]):not([data-compact])) .lyrics-container { --lyplus-font-size-base: clamp(16px, var(--am-lyric-font, 21px), 22px); --lyplus-font-size-subtext: 0.54em; --am-lyrics-line-height: 1.25; --am-lyrics-line-spacing: 0.62em; --lyrics-scroll-padding-top: 46%; --am-lyrics-inline-padding: 16px; padding-top: var(--am-lyric-pad, 44%) !important; padding-bottom: var(--am-lyric-pad, 44%) !important; }' +
+		':host(:not([data-full]):not([data-compact])) .lyrics-container { --lyplus-font-size-base: clamp(16px, var(--am-lyric-font, 21px), 22px); --lyplus-font-size-subtext: 0.54em; --am-lyrics-line-height: 1.25; --am-lyrics-line-spacing: 0.62em; --lyrics-scroll-padding-top: 39%; --am-lyrics-inline-padding: 16px; padding-top: var(--am-lyric-pad, 38%) !important; padding-bottom: var(--am-lyric-pad, 38%) !important; }' +
 		'.lyrics-romanization-container { font-size: var(--lyplus-font-size-subtext, 0.52em) !important; font-weight: 500; opacity: 0.75; padding-top: 0.16em !important; }' +
 		'.romanized-line { font-size: var(--lyplus-font-size-subtext, 0.52em) !important; opacity: 0.72; }';
 
 	let containerHeight = $state(0);
-	const lyricPadPx = $derived(Math.max(24, Math.round(containerHeight * 0.44)));
+	const lyricPadPx = $derived(Math.max(20, Math.round(containerHeight * 0.38)));
 	const sidebarFontPx = $derived(Math.max(15, Math.min(21, Math.round(containerHeight * 0.055))));
 
 	$effect(() => {

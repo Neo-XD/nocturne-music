@@ -19,7 +19,8 @@
 		toggleKaraoke,
 		retryKaraoke,
 		chooseKaraokeModel,
-		openKaraokeSettings
+		openKaraokeSettings,
+		setAudioFx
 	} from '$lib/player.svelte';
 	import { thumb } from '$lib/thumb';
 	import { t } from '$lib/i18n.svelte';
@@ -243,6 +244,31 @@
 		</p>
 	</div>
 {/if}
+
+<div class="border-t px-4 py-3">
+	<div class="mb-1.5 flex items-center justify-between text-xs">
+		<span class="font-medium text-foreground">Quick Vocal Cut (DSP)</span>
+		<span class="font-medium tabular-nums text-muted-foreground">
+			{playback.vocalReduction <= 0.005 ? 'Off' : `${Math.round(playback.vocalReduction * 100)}%`}
+		</span>
+	</div>
+	<input
+		type="range"
+		min="0"
+		max="1"
+		step="0.05"
+		value={playback.vocalReduction}
+		oninput={(e) =>
+			setAudioFx(
+				playback.speed,
+				playback.semitones,
+				playback.reverb,
+				parseFloat(e.currentTarget.value)
+			)}
+		aria-label="Quick Vocal Cut (DSP)"
+		class="w-full cursor-pointer accent-primary"
+	/>
+</div>
 
 <div class="border-t p-1.5">
 	<button

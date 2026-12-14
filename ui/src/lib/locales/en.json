@@ -1518,7 +1518,7 @@
 			"runtime_linux": "ONNX Runtime (from its official GitHub release) and the ONNX Runtime WebGPU plugin (from files.pythonhosted.org) are downloaded too.",
 			"credit": "UVR-MDX-NET-Inst_HQ_3, UVR-MDX-NET-Inst_Main and UVR_MDXNET_3_9662, from Ultimate Vocal Remover by Anjok07 and aufr33, MIT License.",
 			"credit_link": "Ultimate Vocal Remover",
-			"redownload": "To prepare a song, Limusic downloads its audio once more.",
+			"redownload": "To prepare a song, Nocturne downloads its audio once more.",
 			"directml": "On a graphics card, karaoke runs through Microsoft DirectML, which may send usage data to Microsoft."
 		},
 		"experimental_tooltip": "Still being tuned. Light can leave a little of the vocals in, and Best is slow without a graphics card. If a song comes out wrong, please report it.",
@@ -1551,7 +1551,7 @@
 		},
 		"setup": {
 			"title": "Set up karaoke",
-			"desc": "Limusic takes the vocals out of songs right on this computer. Pick a quality to download once, you can change it later.",
+			"desc": "Nocturne takes the vocals out of songs right on this computer. Pick a quality to download once, you can change it later.",
 			"local": "Songs are prepared on this computer and nothing is uploaded.",
 			"cache": "Prepared songs are kept on disk, so they play straight away next time.",
 			"download": "Download {size}",
@@ -1560,12 +1560,12 @@
 			"progress": "{done} of {total} MB"
 		},
 		"unavailable": {
-			"not_installed": "Karaoke isn't included in this build of Limusic.",
-			"corrupt": "Karaoke's files are damaged. Try turning karaoke on again; if that doesn't help, reinstall Limusic.",
+			"not_installed": "Karaoke isn't included in this build of Nocturne.",
+			"corrupt": "Karaoke's files are damaged. Try turning karaoke on again; if that doesn't help, reinstall Nocturne.",
 			"vc_runtime": "Karaoke needs a newer Microsoft Visual C++ Redistributable (14.44 or later).",
 			"load_failed": "Karaoke couldn't start on this computer.",
 			"proxy": "Karaoke isn't available while a proxy is set.",
-			"stopped": "Karaoke stopped unexpectedly. Restart Limusic to use it again."
+			"stopped": "Karaoke stopped unexpectedly. Restart Nocturne to use it again."
 		},
 		"error": {
 			"incomplete_download": "The song's audio didn't finish downloading. Trying again shortly.",
