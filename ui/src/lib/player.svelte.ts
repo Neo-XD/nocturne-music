@@ -927,8 +927,13 @@ export const downloaded = $state({
 	loading: false,
 	loaded: false,
 	offlineMode: false,
-	error: null as string | null
+	error: null as string | null,
+	active: {} as Record<string, api.DownloadProgress>,
+	playlist: null as api.PlaylistDownloadProgress | null
 });
+
+const downloadClearTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let playlistDownloadClearTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function downloadedToSongItem(d: api.DownloadedSong): SongItem {
 	const vid = d.video_id || d.videoId || '';
@@ -2055,6 +2060,35 @@ export function initApp(mini = false): () => void {
 		api.onLocalChanged(forgetLocal), // a local file turned out to be gone — drop it everywhere
 		api.onDownloadedSongsChanged(() => {
 			void loadDownloadedSongs(true);
+		}),
+		api.onDownloadProgress((p) => {
+			const prevTimer = downloadClearTimers.get(p.video_id);
+			if (prevTimer) {
+				clearTimeout(prevTimer);
+				downloadClearTimers.delete(p.video_id);
+			}
+			downloaded.active[p.video_id] = p;
+			if (p.status === 'complete' || p.status === 'error') {
+				const delay = p.status === 'complete' ? 2200 : 5000;
+				const t = setTimeout(() => {
+					delete downloaded.active[p.video_id];
+					downloadClearTimers.delete(p.video_id);
+				}, delay);
+				downloadClearTimers.set(p.video_id, t);
+			}
+		}),
+		api.onPlaylistDownloadProgress((p) => {
+			if (playlistDownloadClearTimer) {
+				clearTimeout(playlistDownloadClearTimer);
+				playlistDownloadClearTimer = undefined;
+			}
+			downloaded.playlist = p;
+			if (p.status === 'complete' || p.status === 'error') {
+				playlistDownloadClearTimer = setTimeout(() => {
+					downloaded.playlist = null;
+					playlistDownloadClearTimer = undefined;
+				}, 3000);
+			}
 		}),
 		api.onAuthChanged((a) => {
 			auth.account = a;

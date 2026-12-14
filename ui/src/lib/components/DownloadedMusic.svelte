@@ -49,6 +49,8 @@
 	const totalBytes = $derived(
 		downloaded.songs.reduce((acc, s) => acc + (s.file_size || 0), 0)
 	);
+	const activeList = $derived(Object.values(downloaded.active));
+	const playlistDl = $derived(downloaded.playlist);
 
 	const q = $derived(query.trim().toLowerCase());
 	const filteredSongs = $derived(
@@ -173,6 +175,87 @@
 			</div>
 		{/if}
 	</div>
+
+	<!-- Active Downloads Progress -->
+	{#if playlistDl || activeList.length > 0}
+		<div class="rounded-xl border border-primary/30 bg-primary/5 p-4 space-y-3">
+			<div class="flex items-center justify-between gap-2">
+				<div class="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary">
+					<HugeiconsIcon icon={Download01Icon} class="h-3.5 w-3.5 animate-pulse" />
+					<span>Active Downloads</span>
+				</div>
+				{#if playlistDl}
+					<span class="text-xs font-medium tabular-nums text-muted-foreground">
+						{playlistDl.playlist_name} · {playlistDl.completed_tracks}/{playlistDl.total_tracks}
+					</span>
+				{/if}
+			</div>
+
+			{#if playlistDl && playlistDl.total_tracks > 0}
+				{@const batchPct = Math.min(100, Math.round((playlistDl.completed_tracks / playlistDl.total_tracks) * 100))}
+				<div class="space-y-1">
+					<div class="flex items-center justify-between text-xs">
+						<span class="truncate font-medium text-foreground">
+							{playlistDl.current_track ? `Downloading: ${playlistDl.current_track}` : playlistDl.playlist_name}
+						</span>
+						<span class="shrink-0 tabular-nums text-muted-foreground">{batchPct}%</span>
+					</div>
+					<div class="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+						<div
+							class="h-full rounded-full bg-primary transition-[width] duration-200"
+							style="width: {batchPct}%"
+						></div>
+					</div>
+				</div>
+			{/if}
+
+			{#if activeList.length > 0}
+				<div class="space-y-2.5">
+					{#each activeList as item (item.video_id)}
+						{@const pct = Math.min(100, Math.max(0, Math.round(item.percent || 0)))}
+						<div class="rounded-lg border border-border/50 bg-card/60 px-3 py-2.5 space-y-1.5">
+							<div class="flex items-center justify-between gap-3">
+								<div class="min-w-0 flex-1">
+									<p class="truncate text-xs font-semibold text-foreground">{item.title}</p>
+									<p class="truncate text-[11px] text-muted-foreground">{item.artist}</p>
+								</div>
+								<div class="shrink-0 text-right">
+									<span
+										class="text-xs font-semibold tabular-nums {item.status === 'complete'
+											? 'text-emerald-400'
+											: item.status === 'error'
+												? 'text-destructive'
+												: 'text-primary'}"
+									>
+										{item.status === 'complete'
+											? 'Done'
+											: item.status === 'error'
+												? 'Failed'
+												: `${pct}%`}
+									</span>
+									{#if item.downloaded_bytes > 0}
+										<p class="text-[10px] tabular-nums text-muted-foreground">
+											{formatBytes(item.downloaded_bytes)}{item.total_bytes ? ` / ${formatBytes(item.total_bytes)}` : ''}
+										</p>
+									{/if}
+								</div>
+							</div>
+							<div class="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+								<div
+									class="h-full rounded-full transition-[width] duration-150 {item.status === 'complete'
+										? 'bg-emerald-500'
+										: item.status === 'error'
+											? 'bg-destructive'
+											: 'bg-primary'}"
+									style="width: {item.status === 'complete' ? 100 : pct}%"
+								></div>
+							</div>
+						</div>
+					{/each}
+				</div>
+			{/if}
+		</div>
+	{/if}
 
 	<!-- Search & Track Count -->
 	{#if downloaded.songs.length > 0}

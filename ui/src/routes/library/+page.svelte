@@ -44,6 +44,7 @@
 	import type { BrowseItem } from '$lib/api';
 	import {
 		auth,
+		downloaded,
 		personal,
 		toast,
 		library,
@@ -418,6 +419,11 @@
 						</Tabs.Trigger>
 						<Tabs.Trigger value="downloaded" class="!flex-none w-auto gap-1.5 rounded-[var(--radius,0.45rem)] px-3.5 py-1.5 text-sm font-medium transition-all">
 							<HugeiconsIcon icon={Download01Icon} class="h-4 w-4" /> Downloaded
+							{#if Object.keys(downloaded.active).length > 0 || downloaded.playlist}
+								<span class="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground tabular-nums">
+									{Math.max(1, Object.keys(downloaded.active).length)}
+								</span>
+							{/if}
 						</Tabs.Trigger>
 						<Tabs.Trigger value="local" class="!flex-none w-auto gap-1.5 rounded-[var(--radius,0.45rem)] px-3.5 py-1.5 text-sm font-medium transition-all">
 							<HugeiconsIcon icon={DriveIcon} class="h-4 w-4" /> Local
