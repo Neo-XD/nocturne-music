@@ -267,10 +267,19 @@
 		toggleNowPlayingLike();
 	}
 
+	let ambientCanvasReady = $state(false);
+	let ambientCanvasError = $state(false);
 	let coverAttempt = $state(0);
 	$effect(() => {
 		playback.now?.thumbnail;
 		coverAttempt = 0;
+		ambientCanvasReady = false;
+		ambientCanvasError = false;
+	});
+	$effect(() => {
+		canvasUrl;
+		ambientCanvasReady = false;
+		ambientCanvasError = false;
 	});
 	const coverSrcs = $derived([720, 400, 120].map((px) => thumb(playback.now?.thumbnail, px)));
 	const coverSrc = $derived(coverSrcs[coverAttempt] ?? thumb(playback.now?.thumbnail, 400));
@@ -283,8 +292,29 @@
 	class="fixed inset-0 z-[90] flex flex-col select-none overflow-hidden bg-background text-foreground animate-in fade-in-0 duration-300 {!controlsVisible ? 'cursor-none [&_*]:cursor-none' : ''}"
 	tabindex="-1"
 >
-	<!-- Dynamic Background: Canvas Motion OR Shaders OR Static Cover Wash -->
-	{#if prefs.animatedAlbumArt && canvasUrl}
+	<!-- Dynamic Background: Kawarp WebGL mesh (with internal img fallback) or static blurred cover -->
+	{#if coverSrc}
+		{#if prefs.animatedArtwork}
+			<AnimatedArtwork
+				src={coverSrc}
+				class="pointer-events-none absolute inset-0 h-full w-full scale-115 object-cover"
+				style="opacity: {Math.min(1, Math.max(0.55, appearance.fullscreenLightness * 1.35))}; filter: blur({Math.round(appearance.fullscreenBlur * 0.45)}px) saturate({Math.round(Math.max(1.25, appearance.fullscreenSaturation) * 100)}%) contrast(1.12);"
+				intensity={appearance.fullscreenWarp}
+				speed={appearance.fullscreenSpeed}
+			/>
+		{:else}
+			<img
+				src={coverSrc}
+				alt=""
+				onerror={() => {
+					if (coverAttempt < coverSrcs.length - 1) coverAttempt += 1;
+				}}
+				class="pointer-events-none absolute inset-0 h-full w-full scale-115 object-cover"
+				style="opacity: {Math.min(1, Math.max(0.5, appearance.fullscreenLightness * 1.25))}; filter: blur({appearance.fullscreenBlur}px) saturate({Math.round(Math.max(1.25, appearance.fullscreenSaturation) * 100)}%) contrast(1.12);"
+			/>
+		{/if}
+	{/if}
+	{#if prefs.animatedAlbumArt && canvasUrl && !ambientCanvasError}
 		<!-- svelte-ignore a11y_media_has_caption -->
 		<video
 			bind:this={ambientCanvasVideoEl}
@@ -293,30 +323,18 @@
 			loop
 			muted
 			playsinline
-			class="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover"
-			style="opacity: {appearance.fullscreenLightness}; filter: blur({appearance.fullscreenBlur}px) saturate({Math.round(appearance.fullscreenSaturation * 100)}%);"
+			onloadeddata={() => (ambientCanvasReady = true)}
+			oncanplay={() => (ambientCanvasReady = true)}
+			onerror={() => (ambientCanvasError = true)}
+			class="pointer-events-none absolute inset-0 h-full w-full scale-115 object-cover transition-opacity duration-500"
+			style="opacity: {ambientCanvasReady ? Math.min(1, Math.max(0.55, appearance.fullscreenLightness * 1.3)) : 0}; filter: blur({Math.round(appearance.fullscreenBlur * 0.5)}px) saturate({Math.round(Math.max(1.25, appearance.fullscreenSaturation) * 100)}%) contrast(1.12);"
 		></video>
-	{:else if coverSrc}
-		<!-- Static blurred fallback underneath so WebGL init or context loss never renders blank -->
-		<img
-			src={coverSrc}
-			alt=""
-			onerror={() => {
-				if (coverAttempt < coverSrcs.length - 1) coverAttempt += 1;
-			}}
-			class="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover"
-			style="opacity: {appearance.fullscreenLightness}; filter: blur({appearance.fullscreenBlur}px) saturate({Math.round(appearance.fullscreenSaturation * 100)}%);"
-		/>
-		{#if prefs.animatedArtwork}
-			<AnimatedArtwork
-				src={coverSrc}
-				class="pointer-events-none absolute inset-0 h-full w-full object-cover"
-				style="opacity: {appearance.fullscreenLightness}; filter: blur({appearance.fullscreenBlur}px) saturate({Math.round(appearance.fullscreenSaturation * 100)}%);"
-				intensity={appearance.fullscreenWarp}
-				speed={appearance.fullscreenSpeed}
-			/>
-		{/if}
 	{/if}
+	<!-- Soft dark edge vignette for crisp lyrics contrast without desaturating the center -->
+	<div
+		class="pointer-events-none absolute inset-0"
+		style="background: radial-gradient(ellipse at center, rgba(0,0,0,0.12) 0%, rgba(0,0,0,0.48) 100%);"
+	></div>
 
 	<!-- Ambient User Theme Tint (Subtle glow matching active primary accent) -->
 	<div

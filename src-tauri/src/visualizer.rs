@@ -103,12 +103,13 @@ fn run_wasapi_session(app: &AppHandle) -> Result<(), String> {
             audio_client.GetService().map_err(|e| format!("capture service: {e}"))?;
         audio_client.Start().map_err(|e| format!("start: {e}"))?;
 
-        // 1-pole low-pass at ~140 Hz to isolate kick drums and sub-bass.
-        let rc = 1.0 / (2.0 * std::f32::consts::PI * 140.0);
+        // Cascaded 2-pole low-pass (~95 Hz, -12 dB/oct) so only sub-bass & kicks drive the surge.
+        let rc = 1.0 / (2.0 * std::f32::consts::PI * 95.0);
         let dt = 1.0 / sample_rate;
         let lp_alpha = dt / (rc + dt);
 
-        let mut lp_state = 0.0f32;
+        let mut lp1 = 0.0f32;
+        let mut lp2 = 0.0f32;
         let mut bass_avg = 0.04f32;
         let mut beat_env = 0.0f32;
         let mut bass_env = 0.0f32;
@@ -164,9 +165,10 @@ fn run_wasapi_session(app: &AppHandle) -> Result<(), String> {
                         } else {
                             ch_frame[0]
                         };
-                        lp_state += lp_alpha * (mono - lp_state);
+                        lp1 += lp_alpha * (mono - lp1);
+                        lp2 += lp_alpha * (lp1 - lp2);
                         sum_sq += mono * mono;
-                        bass_sq += lp_state * lp_state;
+                        bass_sq += lp2 * lp2;
                     }
                 } else if bits == 16 {
                     let slice = std::slice::from_raw_parts(p_data as *const i16, count * channels);
@@ -176,9 +178,10 @@ fn run_wasapi_session(app: &AppHandle) -> Result<(), String> {
                         } else {
                             ch_frame[0] as f32 / 32768.0
                         };
-                        lp_state += lp_alpha * (mono - lp_state);
+                        lp1 += lp_alpha * (mono - lp1);
+                        lp2 += lp_alpha * (lp1 - lp2);
                         sum_sq += mono * mono;
-                        bass_sq += lp_state * lp_state;
+                        bass_sq += lp2 * lp2;
                     }
                 }
             }

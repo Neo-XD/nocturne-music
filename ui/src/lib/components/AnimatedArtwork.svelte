@@ -109,59 +109,69 @@
 			return 130.0 * dot(m, g);
 		}
 
+		// Mirrored UV repeat prevents flat edge-clamping streaks at high warp intensities.
+		vec2 mirrorUv(vec2 uv) {
+			vec2 m = mod(uv, 2.0);
+			return mix(m, 2.0 - m, step(1.0, m));
+		}
+
+		vec3 sampleArtwork(vec2 uv) {
+			vec2 u = clamp(mirrorUv(uv), 0.004, 0.996);
+			vec3 c = texture2D(u_image, u).rgb;
+			if (u_mix < 1.0) {
+				c = mix(c, texture2D(u_next_image, u).rgb, u_mix);
+			}
+			return c;
+		}
+
 		void main() {
 			vec2 uv = v_uv;
-			float t = u_time * u_speed * 0.05;
+			float t = u_time * u_speed * 0.12;
 
-			vec2 center = uv - 0.5;
-			float centerWeight = 1.0 - smoothstep(0.0, 0.7, length(center));
+			// True 2-stage Kawarp domain warping: stage 1 (q) feeds into stage 2 (r).
+			vec2 q = vec2(
+				snoise(uv * 1.15 + vec2(t * 0.7, t * 0.45)),
+				snoise(uv * 1.15 + vec2(-t * 0.55, t * 0.65) + vec2(5.2, 1.3))
+			);
+			vec2 r = vec2(
+				snoise(uv * 1.65 + q * (0.65 * max(u_intensity, 0.25)) + vec2(t * 0.4, -t * 0.5) + vec2(1.7, 9.2)),
+				snoise(uv * 1.65 + q * (0.65 * max(u_intensity, 0.25)) + vec2(-t * 0.45, t * 0.35) + vec2(8.3, 2.8))
+			);
 
-			// Large-scale movement (slow, big blobs)
-			float n1 = snoise(uv * 0.35 + vec2(t, t * 0.7));
-			float n2 = snoise(uv * 0.35 + vec2(-t * 0.8, t * 0.5) + vec2(50.0, 50.0));
+			vec2 warp = (q * 0.45 + r * 0.55) * (u_intensity * 0.34);
+			vec2 warpedUv = uv + warp;
 
-			// Medium-scale detail (adds organic movement)
-			float n3 = snoise(uv * 0.9 + vec2(t * 1.2, -t) + vec2(100.0, 0.0));
-			float n4 = snoise(uv * 0.9 + vec2(-t, t * 1.1) + vec2(0.0, 100.0));
-
-			// Combine two octaves (Kawarp algorithm)
-			vec2 warp = vec2(
-				n1 * 0.65 + n3 * 0.35,
-				n2 * 0.65 + n4 * 0.35
-			) * centerWeight;
-
-			vec2 warpedUv = uv + warp * (u_intensity * 0.18);
-			warpedUv = clamp(warpedUv, 0.002, 0.998);
-
-			vec4 color;
+			vec3 col;
 
 			if (u_has_image < 0.5) {
-				// Procedural generative liquid mesh when no artwork texture is available
-				vec3 c1 = vec3(0.32, 0.55, 0.96); // royal sky/blue
-				vec3 c2 = vec3(0.86, 0.32, 0.65); // vibrant magenta/rose
-				vec3 c3 = vec3(0.18, 0.78, 0.72); // luminous emerald/teal
-				vec3 c4 = vec3(0.10, 0.12, 0.22); // deep midnight space
+				vec3 c1 = vec3(0.32, 0.55, 0.96);
+				vec3 c2 = vec3(0.86, 0.32, 0.65);
+				vec3 c3 = vec3(0.18, 0.78, 0.72);
+				vec3 c4 = vec3(0.10, 0.12, 0.22);
 
 				float m1 = snoise(warpedUv * 0.4 + vec2(t * 0.4, -t * 0.3)) * 0.5 + 0.5;
 				float m2 = snoise(warpedUv * 0.7 - vec2(-t * 0.3, t * 0.4)) * 0.5 + 0.5;
 				float m3 = snoise(warpedUv * 1.0 + vec2(t * 0.3, t * 0.2)) * 0.5 + 0.5;
 
-				vec3 grad = mix(c1, c2, m1);
-				grad = mix(grad, c3, m2 * 0.75);
-				grad = mix(grad, c4, (1.0 - m3) * 0.45);
-
-				color = vec4(grad, 1.0);
+				col = mix(c1, c2, m1);
+				col = mix(col, c3, m2 * 0.75);
+				col = mix(col, c4, (1.0 - m3) * 0.45);
 			} else {
-				vec4 curColor = texture2D(u_image, warpedUv);
-				color = curColor;
+				// 5-tap Kawase-style smooth blend inside shader so waves stay luminous instead of muddy.
+				float o = 0.024 + u_intensity * 0.012;
+				col = sampleArtwork(warpedUv) * 0.36;
+				col += sampleArtwork(warpedUv + vec2(o, o)) * 0.16;
+				col += sampleArtwork(warpedUv + vec2(-o, o)) * 0.16;
+				col += sampleArtwork(warpedUv + vec2(o, -o)) * 0.16;
+				col += sampleArtwork(warpedUv + vec2(-o, -o)) * 0.16;
 
-				if (u_mix < 1.0) {
-					vec4 nextColor = texture2D(u_next_image, warpedUv);
-					color = mix(curColor, nextColor, u_mix);
-				}
+				// Subtle contrast & vibrance lift so album hues stay rich instead of washed out.
+				float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+				col = mix(vec3(luma), col, 1.32);
+				col = clamp((col - 0.5) * 1.18 + 0.5, 0.0, 1.0);
 			}
 
-			gl_FragColor = color;
+			gl_FragColor = vec4(col, 1.0);
 		}
 	`;
 
@@ -394,7 +404,10 @@
 			smoothBeat *= 0.88;
 			smoothBass *= 0.88;
 		}
-		const beatBoost = prefs.beatReactiveBg && !playback.paused ? 1.0 + smoothBeat * 4.2 + smoothBass * 1.3 : 1.0;
+		const beatBoost =
+			prefs.beatReactiveBg && !playback.paused
+				? 1.0 + smoothBeat * 1.65 + smoothBass * 0.45
+				: 1.0;
 		accumulatedTime += dt * stepRate * beatBoost;
 
 		gl.uniform1f(uniformLocs.u_time, accumulatedTime);
@@ -556,13 +569,14 @@
 		<div class="{className} bg-gradient-to-br from-primary/30 via-accent/20 to-secondary/30" {style}></div>
 	{/if}
 {:else}
-	{#if src && !textureReady}
-		<img {src} {alt} class="{className} object-cover" {style} />
-	{/if}
-	<canvas
-		bind:this={canvasEl}
-		aria-label={alt}
-		class="{className} block h-full w-full object-cover transition-opacity duration-300 {textureReady ? 'opacity-100' : 'opacity-0'}"
-		{style}
-	></canvas>
+	<div class="{className} overflow-hidden" {style}>
+		{#if src && !textureReady}
+			<img {src} {alt} class="h-full w-full object-cover" />
+		{/if}
+		<canvas
+			bind:this={canvasEl}
+			aria-label={alt}
+			class="block h-full w-full object-cover transition-opacity duration-300 {textureReady ? 'opacity-100' : 'opacity-0'}"
+		></canvas>
+	</div>
 {/if}
