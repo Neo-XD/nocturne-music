@@ -46,6 +46,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 
 innertube = { path = "../crates/innertube" }
+karaoke = { path = "../crates/karaoke" }
 player = { path = "../crates/player" }
 souvlaki = { version = "0.8.3", default-features = false, features = ["use_zbus"] }
 # Listen Together: shared wire types + WebSocket client (wss via rustls). context/19.
@@ -60,6 +61,7 @@ md-5 = "0.10"
 sha2 = "0.10"
 lofty = "0.22.2"
 tauri-plugin-dialog = "2.7.2"
+tempfile = "3"
 tauri-plugin-window-state = "2.4.1"
 dirs = "5"
 notify-rust = "4"

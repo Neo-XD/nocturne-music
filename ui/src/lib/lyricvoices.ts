@@ -49,7 +49,7 @@ export function groups(words: LyricWord[]): LyricWord[][] {
 		const prev = run?.[run.length - 1];
 		const glued =
 			prev !== undefined &&
-			!/\s$/.test(prev.text) &&
+			!/[\s\-\u2010\u2013]$/.test(prev.text) &&
 			!/^\s/.test(word.text) &&
 			!UNSPACED.test(prev.text) &&
 			!UNSPACED.test(word.text);

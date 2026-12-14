@@ -378,12 +378,17 @@ pub fn resolve_providers(db: &crate::db::Db) -> Vec<String> {
     if let Some(s) =
         db.get_setting("lyrics_providers").or_else(|| db.get_setting("lyrics_priority"))
     {
-        let list: Vec<String> = if s.trim().starts_with('[') {
+        let raw: Vec<String> = if s.trim().starts_with('[') {
             serde_json::from_str(&s).unwrap_or_default()
         } else {
             s.split(',').map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty()).collect()
         };
+        let limusic_disabled = raw.iter().any(|p| p == "-limusic");
+        let mut list: Vec<String> = raw.into_iter().filter(|p| !p.starts_with('-')).collect();
         if !list.is_empty() {
+            if !limusic_disabled && !list.iter().any(|p| p == "limusic") {
+                list.insert(0, "limusic".to_string());
+            }
             return list;
         }
     }
@@ -4067,10 +4072,10 @@ pub async fn search_all_lyrics(
     duration: Option<f64>,
     video_id: Option<String>,
 ) -> Vec<LyricCandidate> {
-    // The current player's video ID identifies what is already playing, not what the edited
-    // discovery form asks for. Manual providers resolve their own canonical result IDs below.
-    let _current_video_id = video_id;
-    let req = manual_search_request(title, artist, album, duration);
+    let mut req = manual_search_request(title, artist, album, duration);
+    if let Some(vid) = video_id.filter(|v| !v.trim().is_empty()) {
+        req.video_id = vid;
+    }
     if req.title.trim().is_empty() && req.artists.trim().is_empty() {
         return Vec::new();
     }

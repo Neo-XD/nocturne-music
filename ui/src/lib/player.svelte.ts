@@ -21,6 +21,7 @@ import { appearance } from './theme.svelte';
 import { thumb } from './thumb';
 import { parseScrobbleConfig } from './scrobble';
 import { notifyVideoSeek } from './video.svelte';
+import { t, type TranslationKey } from './i18n.svelte';
 
 export const playback = $state({
 	now: null as NowPlaying | null,
@@ -39,6 +40,7 @@ export const playback = $state({
 	semitones: 0,
 	reverb: 0,
 	vocalReduction: 0,
+	karaoke: false,
 	// Rating of the current track — seeded from its real `likeStatus` on each change, then
 	// optimistic on toggle. Owned here rather than in `ratings` below because the mini player is a
 	// separate webview with its own module instance: the backend reseed is what keeps them agreeing.
@@ -1651,7 +1653,7 @@ export const ui = $state({
 	toast: null as Toast | null,
 	settingsOpen: false, // the settings modal
 	onboardingOpen: false, // full-screen first-run / replayable onboarding experience
-	settingsFocus: null as 'lyrics' | 'scrobbling' | 'limusic' | null,
+	settingsFocus: null as 'lyrics' | 'scrobbling' | 'limusic' | 'karaoke' | null,
 	theaterOpen: false,
 	scrobbleTrack: null as SongItem | null,
 	ltOpen: false, // the Listen Together modal
@@ -1934,6 +1936,113 @@ export function initApp(mini = false): () => void {
 			// moved past, and applying it would yank the thumb backwards mid-drag.
 			if (volFrame === null) playback.volume = v;
 		}),
+		api.onKaraoke((enabled) => {
+			playback.karaoke = enabled;
+			if (!enabled) {
+				for (const k in karaokeByTrack) delete karaokeByTrack[k];
+				for (const k in karaokeStreaming) delete karaokeStreaming[k];
+				karaokeQueue.slots = [];
+				syncKaraokeStatus();
+			}
+		}),
+		api.onKaraokeQueue((e) => {
+			karaokeQueue.slots = e.slots;
+		}),
+		api.onKaraokeStreaming((e) => {
+			if (e.on) karaokeStreaming[e.videoId] = true;
+			else delete karaokeStreaming[e.videoId];
+			if (playback.now?.videoId === e.videoId) syncKaraokeStatus();
+		}),
+		api.onKaraokeStatus((e) => {
+			const code: api.KaraokeErrorCode | undefined =
+				e.code === 'incomplete_download' ? 'incomplete_download' : e.code ? 'failed' : undefined;
+			if (e.state === 'error' && !e.videoId) void refreshKaraokeAvailability();
+			if (e.state === 'needs-model') {
+				const m = e.model ?? karaokeSelection.model;
+				if (karaokeModels[m]?.installed) {
+					api.karaokeModelGet()
+						.then((sel) => {
+							if (sel) karaokeSelection.model = sel;
+						})
+						.catch(() => {});
+					api.karaokeModelStatus(m)
+						.then((st) => {
+							if (st) karaokeModels[m].installed = st.installed;
+						})
+						.catch(() => {});
+				} else {
+					karaokeConsent.model = m;
+					karaokeConsent.enableAfter = true;
+					karaokeConsent.open = true;
+				}
+				if (!e.videoId) {
+					karaokeStatus.state = e.state;
+					karaokeStatus.progress = e.progress;
+					karaokeStatus.code = code;
+					return;
+				}
+			}
+			if (e.videoId) {
+				if (!karaokeByTrack[e.videoId]) {
+					const keys = Object.keys(karaokeByTrack);
+					if (keys.length >= 10) {
+						delete karaokeByTrack[keys[0]];
+						delete karaokeEtaStart[keys[0]];
+					}
+				}
+				karaokeByTrack[e.videoId] = {
+					state: e.state,
+					progress: e.progress,
+					code,
+					etaSecs: e.state === 'preparing' ? karaokeEta(e.videoId, e.progress) : undefined
+				};
+				if (e.state !== 'preparing') delete karaokeEtaStart[e.videoId];
+				if (playback.now?.videoId === e.videoId) syncKaraokeStatus();
+			}
+		}),
+		api.onKaraokeModel((e) => {
+			const m = e.model ?? karaokeConsent.model ?? karaokeSelection.model;
+			const st = karaokeModels[m];
+			if (!st) return;
+			if (e.state === 'downloading') {
+				st.downloading = true;
+				st.downloaded = e.downloaded;
+				st.total = e.total;
+				st.error = undefined;
+			} else if (e.state === 'ready') {
+				st.installed = true;
+				st.downloading = false;
+				st.error = undefined;
+				const enable = karaokeConsent.enableAfter;
+				karaokeConsent.open = false;
+				void (async () => {
+					try {
+						await api.karaokeModelSet(m);
+						karaokeSelection.model = m;
+						const status = await api.karaokeEngineStatus();
+						applyKaraokeStatus(status);
+						if (enable) {
+							playback.karaoke = true;
+							await api.setKaraoke(true);
+						}
+					} catch (err) {
+						if (enable) playback.karaoke = false;
+						toast.error(String(err));
+					}
+					karaokeConsent.enableAfter = false;
+				})();
+			} else if (e.state === 'error') {
+				st.downloading = false;
+				st.error = e.code;
+			} else if (e.state === 'cancelled') {
+				st.downloading = false;
+				st.error = undefined;
+			} else if (e.state === 'deleted') {
+				st.installed = false;
+				st.downloading = false;
+				st.downloaded = 0;
+			}
+		}),
 		api.onPlaybackError((msg) => toast.error(msg)),
 		api.onPlaybackNotice((msg) => toast(msg)), // auto-skipped an unplayable track
 		api.onCoverError((msg) => toast.error(msg)), // playlist artwork YouTube wouldn't take
@@ -2040,6 +2149,12 @@ export function initApp(mini = false): () => void {
 	// Seed the Listen Together and Device Link state.
 	api.ltGetState().then(applyLtState).catch(() => {});
 	api.linkState().then(applyLinkState).catch(() => {});
+	void refreshKaraokeModels();
+	api.karaokeModelGet()
+		.then((m) => {
+			if (m) karaokeSelection.model = m;
+		})
+		.catch(() => {});
 	// While controlling a remote linked device, mpv is paused so local position events don't fire;
 	// advance the seekbar smoothly in between relay updates (paused when hidden if RAM saver is on).
 	const remotePosTimer = setInterval(() => {
@@ -2059,4 +2174,264 @@ export function initApp(mini = false): () => void {
 		document.removeEventListener('visibilitychange', onVisRefresh);
 		teardown();
 	};
+}
+
+// --- AI Karaoke reactive state & controls ---
+
+export const karaokeStatus = $state({
+	state: 'off' as 'off' | 'needs-model' | 'preparing' | 'ready' | 'error' | 'too-long',
+	progress: undefined as number | undefined,
+	code: undefined as api.KaraokeErrorCode | undefined
+});
+
+export const karaokeQueue = $state<{ slots: api.KaraokeQueueSlot[] }>({ slots: [] });
+
+export type KaraokeTrackState = {
+	state: 'off' | 'needs-model' | 'preparing' | 'ready' | 'error' | 'too-long';
+	progress?: number;
+	code?: api.KaraokeErrorCode | undefined;
+	etaSecs?: number;
+};
+
+const karaokeByTrack = $state<Record<string, KaraokeTrackState>>({});
+const karaokeStreaming = $state<Record<string, boolean>>({});
+const karaokeEtaStart: Record<string, { at: number; progress: number; last: number }> = {};
+
+function karaokeEta(videoId: string, progress: number | undefined): number | undefined {
+	if (progress === undefined) return undefined;
+	const now = Date.now();
+	const start = karaokeEtaStart[videoId];
+	if (!start || progress < start.progress || now - start.last > 30_000) {
+		karaokeEtaStart[videoId] = { at: now, progress, last: now };
+		return undefined;
+	}
+	start.last = now;
+	const moved = progress - start.progress;
+	if (moved < 0.03) return undefined;
+	return (((now - start.at) / 1000) * (1 - progress)) / moved;
+}
+
+export function karaokeTrack(videoId: string | undefined): KaraokeTrackState | undefined {
+	return videoId ? karaokeByTrack[videoId] : undefined;
+}
+
+function syncKaraokeStatus() {
+	const id = playback.now?.videoId;
+	const entry = id ? karaokeByTrack[id] : undefined;
+	if (id && karaokeStreaming[id] && (!entry || entry.state === 'preparing')) {
+		karaokeStatus.state = 'ready';
+		karaokeStatus.progress = undefined;
+		karaokeStatus.code = undefined;
+	} else if (entry) {
+		karaokeStatus.state = entry.state;
+		karaokeStatus.progress = entry.progress;
+		karaokeStatus.code = entry.code;
+	} else {
+		karaokeStatus.state = playback.karaoke ? 'preparing' : 'off';
+		karaokeStatus.progress = undefined;
+		karaokeStatus.code = undefined;
+	}
+}
+
+export type KaraokeModelState = {
+	installed: boolean;
+	downloading: boolean;
+	downloaded: number;
+	total: number;
+	error: api.KaraokeModelErrorCode | undefined;
+};
+
+export const karaokeModels = $state<Record<api.KaraokeModelId, KaraokeModelState>>({
+	light: { installed: false, downloading: false, downloaded: 0, total: 0, error: undefined },
+	balanced: { installed: false, downloading: false, downloaded: 0, total: 0, error: undefined },
+	best: { installed: false, downloading: false, downloaded: 0, total: 0, error: undefined }
+});
+
+export const karaokeSelection = $state<{ model: api.KaraokeModelId }>({ model: 'light' });
+
+export async function refreshKaraokeModels(): Promise<void> {
+	await Promise.all(
+		(Object.keys(karaokeModels) as api.KaraokeModelId[]).map(async (id) => {
+			try {
+				const s = await api.karaokeModelStatus(id);
+				if (!s) return;
+				karaokeModels[id].installed = s.installed;
+				karaokeModels[id].downloading = s.downloading;
+				karaokeModels[id].total = s.sizeBytes;
+			} catch {
+				// Advisory.
+			}
+		})
+	);
+}
+
+export const karaokeConsent = $state({
+	open: false,
+	model: 'light' as api.KaraokeModelId,
+	enableAfter: false
+});
+
+export const karaokeAvailability = $state({
+	reason: undefined as api.KaraokeUnavailableReason | undefined,
+	processor: undefined as 'gpu' | 'cpu' | undefined,
+	device: 'auto' as api.KaraokeDevice,
+	gpuSupported: false,
+	autoSupported: false
+});
+
+export function applyKaraokeStatus(s: api.KaraokeEngineStatus) {
+	karaokeAvailability.reason = s.availability === 'unavailable' ? s.reason : undefined;
+	karaokeAvailability.processor = s.processor;
+	karaokeAvailability.device = s.device;
+	karaokeAvailability.gpuSupported = s.gpuSupported;
+	karaokeAvailability.autoSupported = s.autoSupported;
+}
+
+export async function refreshKaraokeAvailability(): Promise<void> {
+	try {
+		const s = await api.karaokeEngineStatus();
+		applyKaraokeStatus(s);
+	} catch {
+		// Advisory.
+	}
+}
+
+export async function setKaraokeDevice(device: api.KaraokeDevice): Promise<boolean> {
+	const prev = karaokeAvailability.device;
+	karaokeAvailability.device = device;
+	try {
+		await api.karaokeDeviceSet(device);
+		const s = await api.karaokeEngineStatus();
+		applyKaraokeStatus(s);
+		return true;
+	} catch {
+		karaokeAvailability.device = prev;
+		toast.error(t('karaoke.settings.device_failed' as TranslationKey));
+		return false;
+	}
+}
+
+function karaokeDownloadErrorCode(e: unknown): api.KaraokeModelErrorCode {
+	const s = String(e);
+	return s === 'network' || s === 'verify' || s === 'disk' ? s : 'failed';
+}
+
+export function confirmKaraokeModelDownload(model?: api.KaraokeModelId) {
+	const target = model ?? karaokeConsent.model ?? karaokeSelection.model;
+	if (karaokeModels[target]?.installed) {
+		karaokeConsent.open = false;
+		if (karaokeSelection.model !== target) {
+			api.karaokeModelSet(target)
+				.then(() => {
+					karaokeSelection.model = target;
+				})
+				.catch((e) => toast.error(String(e)));
+		}
+		return;
+	}
+	karaokeModels[target].error = undefined;
+	api.karaokeModelDownload(target).catch((e) => {
+		const s = String(e);
+		if (s !== 'cancelled') {
+			const code = karaokeDownloadErrorCode(e);
+			karaokeModels[target].error = code;
+			toast.error(t(`karaoke.download_error.${code}` as TranslationKey));
+		}
+		karaokeModels[target].downloading = false;
+	});
+}
+
+export function cancelKaraokeModelDownload() {
+	karaokeConsent.open = false;
+	api.karaokeModelCancel().catch((e) => {
+		toast.error(String(e));
+	});
+}
+
+export async function deleteKaraokeModel(model: api.KaraokeModelId) {
+	try {
+		await api.karaokeModelDelete(model);
+		toast.success(t('karaoke.settings.deleted' as TranslationKey));
+	} catch (e) {
+		const errStr = String(e);
+		if (errStr.includes('in_use')) {
+			toast.error(t('karaoke.settings.delete_in_use' as TranslationKey));
+		} else {
+			toast.error(t('karaoke.settings.delete_failed' as TranslationKey));
+		}
+	} finally {
+		void refreshKaraokeModels();
+	}
+}
+
+export function dismissKaraokeConsent() {
+	karaokeConsent.open = false;
+	karaokeConsent.enableAfter = false;
+}
+
+export async function chooseKaraokeModel(model: api.KaraokeModelId): Promise<void> {
+	if (!karaokeModels[model]?.installed) {
+		karaokeConsent.model = model;
+		karaokeConsent.enableAfter = playback.karaoke;
+		karaokeConsent.open = true;
+		return;
+	}
+	const prev = karaokeSelection.model;
+	karaokeSelection.model = model;
+	try {
+		await api.karaokeModelSet(model);
+		applyKaraokeStatus(await api.karaokeEngineStatus());
+	} catch {
+		karaokeSelection.model = prev;
+		toast.error(t('karaoke.error.failed' as TranslationKey));
+	}
+}
+
+export function openKaraokeSettings(): void {
+	ui.settingsFocus = 'karaoke';
+	ui.settingsOpen = true;
+}
+
+function isUnavailableReason(k: string): k is api.KaraokeUnavailableReason {
+	return ['not_installed', 'corrupt', 'vc_runtime', 'load_failed', 'proxy', 'stopped'].includes(k);
+}
+
+export function toggleKaraoke() {
+	const previous = playback.karaoke;
+	const next = !previous;
+	if (next && !karaokeModels[karaokeSelection.model]?.installed) {
+		karaokeConsent.model = karaokeSelection.model;
+		karaokeConsent.enableAfter = true;
+		karaokeConsent.open = true;
+		return;
+	}
+	playback.karaoke = next;
+	if (!next) {
+		for (const k in karaokeByTrack) delete karaokeByTrack[k];
+		for (const k in karaokeStreaming) delete karaokeStreaming[k];
+		karaokeQueue.slots = [];
+		syncKaraokeStatus();
+	}
+	api.setKaraoke(next)
+		.then(() => {
+			if (next) karaokeAvailability.reason = undefined;
+		})
+		.catch((e) => {
+			playback.karaoke = previous;
+			const key = String(e);
+			if (isUnavailableReason(key)) {
+				toast.error(t(`karaoke.unavailable.${key}` as TranslationKey));
+			} else {
+				toast.error(t('karaoke.error.failed' as TranslationKey));
+			}
+			void refreshKaraokeAvailability();
+		});
+}
+
+export async function retryKaraoke(_manual = true): Promise<void> {
+	try {
+		await api.karaokeRetryFailed();
+	} catch {
+		// Never throws.
+	}
 }

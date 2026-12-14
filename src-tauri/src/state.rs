@@ -10,6 +10,7 @@ use std::sync::Arc;
 use innertube::{
     AccountIdentity, AccountInfo, AudioQuality, Clients, InnerTube, SongItem, MAIN_CLIENT,
 };
+use karaoke::cache::PinSlot;
 use listen_protocol::{LinkItem, LinkStatus, Playback, PlaybackKind, RemoteAction, Track};
 use player::Player;
 use tauri::{AppHandle, Emitter, Manager};
@@ -103,6 +104,7 @@ pub struct AppState {
     /// a Tauri event inlines its payload into a JavaScript source string, so a 5,000-track queue
     /// costs ~26 ms of parse in the webview every time it crosses.
     last_queue_fingerprint: AtomicU64,
+    reload_mutex: Mutex<()>,
     /// Dirty key (`persist_fingerprint`) last written to `queue_json`. Same trick as
     /// `last_queue_fingerprint`, for the persistence side: an advance rewrites 40 bytes rather
     /// than the whole blob.
@@ -384,6 +386,13 @@ struct QueueState {
     retried: Option<String>,
     /// Index of upcoming track currently undergoing crossfade overlap transition (if any).
     crossfade_target: Option<usize>,
+    karaoke_cur: Option<crate::karaoke::PrepareRequest>,
+    karaoke_next: Option<crate::karaoke::PrepareRequest>,
+    karaoke_next2: Option<crate::karaoke::PrepareRequest>,
+    lookahead_is_karaoke: bool,
+    lookahead_karaoke_model: Option<karaoke::models::ModelId>,
+    current_is_karaoke: bool,
+    current_karaoke_model: Option<karaoke::models::ModelId>,
 }
 
 impl QueueState {
@@ -466,6 +475,7 @@ impl AppState {
             auto_paused: AtomicBool::new(false),
             auto_pause_gen: AtomicU64::new(0),
             last_queue_fingerprint: AtomicU64::new(0),
+            reload_mutex: Mutex::new(()),
             last_persisted_fingerprint: AtomicU64::new(0),
             auth: tokio::sync::Mutex::default(),
             resolving: Default::default(),
@@ -1988,6 +1998,17 @@ impl AppState {
             q.lookahead_loaded = None;
             q.current_client = q.lookahead_client.take();
             q.current_audio_quality = q.lookahead_audio_quality.take();
+            q.karaoke_cur = q.karaoke_next.take();
+            q.karaoke_next = q.karaoke_next2.take();
+            q.karaoke_next2 = None;
+            q.current_is_karaoke = q.lookahead_is_karaoke;
+            q.current_karaoke_model = q.lookahead_karaoke_model.take();
+            if let Some(engine) = self.karaoke_engine() {
+                engine.promote_next_pin();
+            }
+            q.lookahead_is_karaoke = false;
+            q.lookahead_karaoke_model = None;
+            self.karaoke_push_wants(&q);
             // New track is now playing → fresh history state (mirrors start_current).
             q.playback_ping = q.lookahead_playback_ping.take();
             q.cpn = innertube::generate_cpn();
@@ -2162,13 +2183,26 @@ impl AppState {
             return false; // user moved on
         }
         let stream_url = mpv_stream_url(&data);
-        if let Err(e) = self.player.load(
-            &stream_url,
+        let dur_secs = parse_duration_ms(item.duration.as_deref()) / 1000;
+        let karaoke_req = karaoke_prepare_request(
+            &item.video_id,
+            stream_url.clone(),
+            &data.stream_url,
             &data.headers,
-            self.effective_loudness_gain(data.loudness_db),
-        ) {
+            dur_secs,
+        );
+        let engine_model = self.karaoke_engine().map(|e| e.model());
+        let play_u = self.play_url(PinSlot::Current, &item.video_id, &stream_url);
+        let is_karaoke = play_u != stream_url;
+        self.unpin_karaoke(PinSlot::Next);
+        if let Err(e) =
+            self.player.load(&play_u, &data.headers, self.effective_loudness_gain(data.loudness_db))
+        {
             self.emit_error(&item.video_id, &e.to_string());
             return false;
+        }
+        if let Some(engine) = self.karaoke_engine() {
+            engine.set_playing_stream(None);
         }
         let _ = self.player.play();
         // Resume a restored position, but only for the exact track it was saved against (any first
@@ -2200,6 +2234,14 @@ impl AppState {
             q.current_client = Some(data.stream_client.clone());
             q.current_audio_quality = data.audio_quality.clone();
             q.current_loudness_db = data.loudness_db;
+            q.karaoke_cur = Some(karaoke_req);
+            q.karaoke_next = None;
+            q.karaoke_next2 = None;
+            q.current_is_karaoke = is_karaoke;
+            q.current_karaoke_model = if is_karaoke { engine_model } else { None };
+            q.lookahead_is_karaoke = false;
+            q.lookahead_karaoke_model = None;
+            self.karaoke_push_wants(&q);
             // Fresh play → fresh history state (context/01 §registerPlayback).
             q.playback_ping = data.playback_ping.clone();
             q.cpn = innertube::generate_cpn();
@@ -2343,8 +2385,24 @@ impl AppState {
         // Headers are global in mpv; the direct-URL clients need none beyond UA, which the
         // current track already set. Just append the URL.
         let stream_url = mpv_stream_url(&data);
+        let next_dur = q
+            .items
+            .get(next_idx)
+            .map(|i| parse_duration_ms(i.duration.as_deref()) / 1000)
+            .unwrap_or(0);
+        let next_vid = q.items.get(next_idx).map(|i| i.video_id.clone()).unwrap_or_default();
+        let next_req = karaoke_prepare_request(
+            &next_vid,
+            stream_url.clone(),
+            &data.stream_url,
+            &data.headers,
+            next_dur,
+        );
+        let engine_model = self.karaoke_engine().map(|e| e.model());
+        let play_u = self.play_url(PinSlot::Next, &next_vid, &stream_url);
+        let is_karaoke = play_u != stream_url;
         if let Err(e) = self.player.enqueue_track(
-            &stream_url,
+            &play_u,
             &data.headers,
             self.effective_loudness_gain(data.loudness_db),
         ) {
@@ -2357,6 +2415,10 @@ impl AppState {
         q.lookahead_audio_quality = data.audio_quality.clone();
         q.lookahead_loudness_db = Some(data.loudness_db);
         q.lookahead_playback_ping = data.playback_ping.clone();
+        q.karaoke_next = Some(next_req);
+        q.lookahead_is_karaoke = is_karaoke;
+        q.lookahead_karaoke_model = if is_karaoke { engine_model } else { None };
+        self.karaoke_push_wants(&q);
         // Same backfill as start_current: a gapless advance emits this item straight from the
         // queue, so the repair has to land before it becomes the current track.
         if let Some(qi) = q.items.get_mut(next_idx) {
@@ -3233,6 +3295,17 @@ impl AppState {
             q.current_loudness_db = q.lookahead_loudness_db.take().flatten();
             q.current_client = q.lookahead_client.take();
             q.current_audio_quality = q.lookahead_audio_quality.take();
+            q.karaoke_cur = q.karaoke_next.take();
+            q.karaoke_next = q.karaoke_next2.take();
+            q.karaoke_next2 = None;
+            q.current_is_karaoke = q.lookahead_is_karaoke;
+            q.current_karaoke_model = q.lookahead_karaoke_model.take();
+            if let Some(engine) = self.karaoke_engine() {
+                engine.promote_next_pin();
+            }
+            q.lookahead_is_karaoke = false;
+            q.lookahead_karaoke_model = None;
+            self.karaoke_push_wants(&q);
             q.playback_ping = q.lookahead_playback_ping.take();
             q.cpn = innertube::generate_cpn();
             q.history_pinged = false;
@@ -5229,6 +5302,544 @@ fn persist_fingerprint(q: &QueueState) -> u64 {
     q.source_name.hash(&mut hasher);
     q.radio.hash(&mut hasher);
     hasher.finish()
+}
+
+impl AppState {
+    fn karaoke_engine(&self) -> Option<Arc<crate::karaoke::KaraokeEngine>> {
+        self.app.try_state::<Arc<crate::karaoke::KaraokeEngine>>().map(|s| s.inner().clone())
+    }
+
+    fn karaoke_active(&self) -> bool {
+        self.karaoke_engine().map_or(false, |e| e.is_enabled()) && !crate::http::has_proxy()
+    }
+
+    fn play_url(&self, slot: PinSlot, video_id: &str, stream_url: &str) -> String {
+        if self.karaoke_active() {
+            if let Some(engine) = self.karaoke_engine() {
+                if let Some(p) = engine.pin(slot, video_id) {
+                    return p.to_string_lossy().into_owned();
+                }
+            }
+        }
+        self.unpin_karaoke(slot);
+        stream_url.to_owned()
+    }
+
+    fn unpin_karaoke(&self, slot: PinSlot) {
+        if let Some(engine) = self.karaoke_engine() {
+            engine.unpin(slot);
+        }
+    }
+
+    fn karaoke_push_wants(&self, q: &QueueState) {
+        if self.karaoke_active() {
+            if let Some(engine) = self.karaoke_engine() {
+                let mut reqs = Vec::new();
+                if let Some(ref cur) = q.karaoke_cur {
+                    reqs.push(cur.clone());
+                }
+                if let Some(ref next) = q.karaoke_next {
+                    reqs.push(next.clone());
+                }
+                if let Some(ref next2) = q.karaoke_next2 {
+                    reqs.push(next2.clone());
+                }
+                engine.want(reqs, q.karaoke_cur.as_ref().map(|r| r.video_id.clone()));
+            }
+        }
+    }
+
+    pub(crate) async fn karaoke_repush_wants(self: &Arc<Self>) {
+        let q = self.queue.lock().await;
+        self.karaoke_push_wants(&q);
+    }
+
+    pub async fn reload_current_source(self: &Arc<Self>) {
+        let gen = self.generation.load(Ordering::SeqCst);
+        let Some(item) = self.current_item().await else { return };
+        let resolved = self.resolve(&item.video_id, item.is_upload).await;
+        if self.generation.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        let data = match resolved {
+            Ok(d) => d,
+            Err(e) => {
+                tracing::warn!(error = %e, "reload_current_source resolve failed");
+                return;
+            }
+        };
+        let was_paused = self.player.is_paused();
+        let was_playing = !was_paused && !self.player.is_idle();
+        let pos = self.current_position();
+        let stream_url = mpv_stream_url(&data);
+        let dur_secs = parse_duration_ms(item.duration.as_deref()) / 1000;
+        let req = karaoke_prepare_request(
+            &item.video_id,
+            stream_url.clone(),
+            &data.stream_url,
+            &data.headers,
+            dur_secs,
+        );
+        let engine_model = self.karaoke_engine().map(|e| e.model());
+        let play_u = self.play_url(PinSlot::Current, &item.video_id, &stream_url);
+        let is_karaoke = play_u != stream_url;
+
+        let _guard = self.reload_mutex.lock().await;
+        if self.generation.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        let already_loaded = {
+            let q = self.queue.lock().await;
+            self.player.current_path().as_deref() == Some(&play_u)
+                || (q.current_is_karaoke
+                    && q.current_karaoke_model == engine_model
+                    && q.items.get(q.current).map_or(false, |i| i.video_id == item.video_id))
+        };
+        if already_loaded {
+            let mut q = self.queue.lock().await;
+            q.lookahead_loaded = None;
+            q.karaoke_cur = Some(req);
+            q.current_is_karaoke = is_karaoke;
+            q.current_karaoke_model = if is_karaoke { engine_model } else { None };
+            self.karaoke_push_wants(&q);
+            drop(_guard);
+            return;
+        }
+        self.unpin_karaoke(PinSlot::Next);
+        if let Err(e) = self.player.load_with_start(
+            &play_u,
+            &data.headers,
+            self.effective_loudness_gain(data.loudness_db),
+            Some(pos),
+            &[],
+        ) {
+            self.emit_error(&item.video_id, &e.to_string());
+            return;
+        }
+        if let Some(engine) = self.karaoke_engine() {
+            engine.set_playing_stream(None);
+        }
+        if was_paused {
+            let _ = self.player.pause();
+        } else if was_playing {
+            let _ = self.player.play();
+        }
+        {
+            let mut q = self.queue.lock().await;
+            q.lookahead_loaded = None;
+            q.lookahead_is_karaoke = false;
+            q.lookahead_karaoke_model = None;
+            q.karaoke_cur = Some(req);
+            q.current_is_karaoke = is_karaoke;
+            q.current_karaoke_model = if is_karaoke { engine_model } else { None };
+            self.karaoke_push_wants(&q);
+        }
+        drop(_guard);
+        self.prime_lookahead(gen).await;
+    }
+
+    pub async fn set_karaoke_active(self: &Arc<Self>, on: bool) -> Result<(), String> {
+        if on && crate::http::has_proxy() {
+            return Err("proxy".to_string());
+        }
+        let Some(engine) = self.karaoke_engine() else {
+            return Err("load_failed".to_string());
+        };
+        if on {
+            let preparing = engine.clone();
+            tauri::async_runtime::spawn_blocking(move || preparing.prepare())
+                .await
+                .map_err(|e| e.to_string())??;
+            engine.set_enabled(true)?;
+            self.karaoke_refresh_slots(true).await;
+            let should_reload = {
+                let q = self.queue.lock().await;
+                self.karaoke_push_wants(&q);
+                q.items.get(q.current).map_or(false, |item| {
+                    (!q.current_is_karaoke || q.current_karaoke_model != Some(engine.model()))
+                        && engine.ready_path(&item.video_id).is_some()
+                })
+            };
+            if should_reload {
+                self.reload_current_source().await;
+            }
+        } else {
+            engine.set_enabled(false)?;
+            let (current_was, next_was) = {
+                let mut q = self.queue.lock().await;
+                q.karaoke_cur = None;
+                q.karaoke_next = None;
+                q.karaoke_next2 = None;
+                let next_was = q.lookahead_is_karaoke;
+                q.lookahead_is_karaoke = false;
+                q.lookahead_karaoke_model = None;
+                let current_was = q.current_is_karaoke;
+                q.current_is_karaoke = false;
+                q.current_karaoke_model = None;
+                (current_was, next_was)
+            };
+            if current_was {
+                self.reload_current_source().await;
+            } else if next_was {
+                let gen = self.generation.load(Ordering::SeqCst);
+                {
+                    let mut q = self.queue.lock().await;
+                    q.lookahead_loaded = None;
+                    let _ = self.player.clear_playlist();
+                }
+                self.unpin_karaoke(PinSlot::Next);
+                self.prime_lookahead(gen).await;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn karaoke_retry_failed(self: &Arc<Self>) {
+        if !self.karaoke_active() {
+            return;
+        }
+        let Some(engine) = self.karaoke_engine() else {
+            return;
+        };
+        if !engine.is_enabled() {
+            return;
+        }
+        let _ = engine.clear_failed();
+        self.karaoke_refresh_slots(false).await;
+        let q = self.queue.lock().await;
+        self.karaoke_push_wants(&q);
+    }
+
+    async fn karaoke_refresh_slots(self: &Arc<Self>, only_missing: bool) {
+        let (cur_info, next_info, next2_info, next_idx) = {
+            let q = self.queue.lock().await;
+            let cur = if only_missing && q.karaoke_cur.is_some() {
+                None
+            } else {
+                karaoke_slot_info(&q, q.current)
+            };
+            let next_idx = next_index(q.items.len(), q.current, q.repeat);
+            let next = if only_missing && q.karaoke_next.is_some() {
+                None
+            } else {
+                next_idx.and_then(|n_idx| karaoke_slot_info(&q, n_idx))
+            };
+            let next2 = if only_missing && q.karaoke_next2.is_some() {
+                None
+            } else {
+                next_idx
+                    .and_then(|n_idx| next_index(q.items.len(), n_idx, q.repeat))
+                    .and_then(|n2_idx| karaoke_slot_info(&q, n2_idx))
+            };
+            (cur, next, next2, next_idx)
+        };
+
+        if let Some(info) = cur_info {
+            if let Some(req) = self.karaoke_request_for(info).await {
+                let mut q = self.queue.lock().await;
+                if !only_missing || q.karaoke_cur.is_none() {
+                    q.karaoke_cur = Some(req);
+                }
+            }
+        }
+
+        if let Some(info) = next_info {
+            let vid = info.0.clone();
+            if let Some(req) = self.karaoke_request_for(info).await {
+                let mut q = self.queue.lock().await;
+                if !only_missing || q.karaoke_next.is_none() {
+                    if let Some(n_idx) = next_idx {
+                        if q.items.get(n_idx).map_or(false, |i| i.video_id == vid) {
+                            q.karaoke_next = Some(req);
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(info) = next2_info {
+            if let Some(req) = self.karaoke_request_for(info).await {
+                let mut q = self.queue.lock().await;
+                if !only_missing || q.karaoke_next2.is_none() {
+                    q.karaoke_next2 = Some(req);
+                }
+            }
+        }
+    }
+
+    async fn karaoke_request_for(
+        self: &Arc<Self>,
+        info: (String, bool, u64),
+    ) -> Option<crate::karaoke::PrepareRequest> {
+        let (vid, upload, secs) = info;
+        if let Ok(data) = self.resolve(&vid, upload).await {
+            let stream_url = mpv_stream_url(&data);
+            Some(karaoke_prepare_request(
+                &vid,
+                stream_url,
+                &data.stream_url,
+                &data.headers,
+                secs as i64,
+            ))
+        } else {
+            None
+        }
+    }
+
+    pub fn spawn_karaoke_listener(self: &Arc<Self>) {
+        let Some(engine) = self.karaoke_engine() else {
+            tracing::warn!(target: "app_lib::karaoke", "karaoke engine missing; ready events off");
+            return;
+        };
+        let me = self.clone();
+        let mut streams = engine.subscribe_stream();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                match streams.recv().await {
+                    Ok(crate::karaoke::StreamEvent::Progress { video_id, url, rate }) => {
+                        me.karaoke_stream_progress(&video_id, &url, rate).await;
+                    }
+                    Ok(crate::karaoke::StreamEvent::Abandoned { video_id }) => {
+                        if me.karaoke_engine().is_some_and(|e| e.take_playing_stream(&video_id)) {
+                            me.karaoke_stream_fallback(&video_id).await;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut rx = engine.subscribe_ready();
+            loop {
+                match rx.recv().await {
+                    Ok(video_id) => {
+                        me.on_karaoke_ready(&video_id).await;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+    }
+
+    async fn karaoke_stream_progress(self: &Arc<Self>, video_id: &str, url: &str, rate: f64) {
+        const LEAD: f64 = 5.0;
+        const MIN_RATE: f64 = 1.2;
+        if rate < MIN_RATE || !self.karaoke_active() {
+            return;
+        }
+        let Some(engine) = self.karaoke_engine() else { return };
+        if engine.stream_ready_secs(video_id, self.current_position()) < LEAD {
+            return;
+        }
+        let gen = self.generation.load(Ordering::SeqCst);
+        let _guard = self.reload_mutex.lock().await;
+        if self.generation.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        let loudness = {
+            let q = self.queue.lock().await;
+            let Some(item) = q.items.get(q.current) else { return };
+            if item.video_id != video_id || q.current_is_karaoke {
+                return;
+            }
+            q.current_loudness_db
+        };
+        let pos = self.current_position();
+        if engine.stream_ready_secs(video_id, pos) < LEAD {
+            return;
+        }
+        let was_paused = self.player.is_paused();
+        self.unpin_karaoke(PinSlot::Next);
+        if let Err(e) =
+            self.player.load_wav_stream(url, self.effective_loudness_gain(loudness), Some(pos))
+        {
+            tracing::warn!(target: "app_lib::karaoke", error = %e, "karaoke stream load failed");
+            return;
+        }
+        if was_paused {
+            let _ = self.player.pause();
+        }
+        engine.set_playing_stream(Some(video_id.to_string()));
+        {
+            let mut q = self.queue.lock().await;
+            q.lookahead_loaded = None;
+            q.lookahead_is_karaoke = false;
+            q.lookahead_karaoke_model = None;
+            q.current_is_karaoke = true;
+            q.current_karaoke_model = Some(engine.model());
+        }
+        let _ = self
+            .app
+            .emit("karaoke-streaming", serde_json::json!({ "videoId": video_id, "on": true }));
+        drop(_guard);
+        self.prime_lookahead(gen).await;
+    }
+
+    async fn karaoke_stream_fallback(self: &Arc<Self>, video_id: &str) {
+        let was_current = {
+            let mut q = self.queue.lock().await;
+            let current = q.items.get(q.current).is_some_and(|i| i.video_id == video_id);
+            if current && q.current_is_karaoke {
+                q.current_is_karaoke = false;
+                q.current_karaoke_model = None;
+            }
+            current
+        };
+        let _ = self
+            .app
+            .emit("karaoke-streaming", serde_json::json!({ "videoId": video_id, "on": false }));
+        if was_current {
+            self.reload_current_source().await;
+        }
+    }
+
+    async fn on_karaoke_ready(self: &Arc<Self>, video_id: &str) {
+        if !self.karaoke_active() {
+            return;
+        }
+        let engine_model = self.karaoke_engine().map(|e| e.model());
+        let already_loaded =
+            self.karaoke_engine().and_then(|e| e.ready_path(video_id)).map_or(false, |p| {
+                self.player.current_path().as_deref() == Some(p.to_str().unwrap_or(""))
+            });
+        if already_loaded {
+            return;
+        }
+        let (is_current, is_next, primed, lookahead_karaoke, lookahead_model_matches) = {
+            let q = self.queue.lock().await;
+            let current_id = q.items.get(q.current).map(|i| i.video_id.as_str());
+            let next_id =
+                q.lookahead_loaded.and_then(|idx| q.items.get(idx)).map(|i| i.video_id.as_str());
+            let primed = q.lookahead_loaded.is_some();
+            let current_matches = current_id == Some(video_id)
+                && (!q.current_is_karaoke || q.current_karaoke_model != engine_model);
+            (
+                current_matches,
+                next_id == Some(video_id),
+                primed,
+                q.lookahead_is_karaoke,
+                q.lookahead_karaoke_model == engine_model,
+            )
+        };
+        if is_current {
+            self.reload_current_source().await;
+        } else if is_next && primed && (!lookahead_karaoke || !lookahead_model_matches) {
+            let gen = self.generation.load(Ordering::SeqCst);
+            {
+                let mut q = self.queue.lock().await;
+                q.lookahead_loaded = None;
+                q.lookahead_is_karaoke = false;
+                q.lookahead_karaoke_model = None;
+                let _ = self.player.clear_playlist();
+            }
+            self.prime_lookahead(gen).await;
+        }
+    }
+
+    pub(crate) async fn karaoke_on_model_switch(self: &Arc<Self>) {
+        if !self.karaoke_active() {
+            return;
+        }
+        let Some(engine) = self.karaoke_engine() else {
+            return;
+        };
+        let cur_id = {
+            let q = self.queue.lock().await;
+            q.items.get(q.current).map(|i| i.video_id.clone())
+        };
+        if let Some(vid) = cur_id {
+            if engine.ready_path(&vid).is_some() {
+                self.reload_current_source().await;
+            }
+        }
+        let next_info = {
+            let q = self.queue.lock().await;
+            q.lookahead_loaded.and_then(|idx| q.items.get(idx).map(|i| (idx, i.video_id.clone())))
+        };
+        if let Some((_idx, next_vid)) = next_info {
+            if engine.ready_path(&next_vid).is_some() {
+                let gen = self.generation.load(Ordering::SeqCst);
+                {
+                    let mut q = self.queue.lock().await;
+                    q.lookahead_loaded = None;
+                    q.lookahead_is_karaoke = false;
+                    q.lookahead_karaoke_model = None;
+                    let _ = self.player.clear_playlist();
+                }
+                self.prime_lookahead(gen).await;
+            }
+        }
+    }
+}
+
+pub fn saved_karaoke_cache_limit_mb(db: &Db) -> u64 {
+    db.get_setting("karaoke_cache_limit_mb")
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(2048)
+        .clamp(512, 20480)
+}
+
+pub fn set_saved_karaoke_cache_limit_mb(db: &Db, mb: u64) -> u64 {
+    let clamped = mb.clamp(512, 20480);
+    db.set_setting("karaoke_cache_limit_mb", &clamped.to_string());
+    clamped
+}
+
+pub fn saved_karaoke_model(db: &Db) -> karaoke::models::ModelId {
+    db.get_setting("karaoke_model")
+        .as_deref()
+        .and_then(karaoke::models::ModelId::from_key)
+        .unwrap_or(karaoke::models::ModelId::DEFAULT)
+}
+
+pub fn set_saved_karaoke_model(db: &Db, id: karaoke::models::ModelId) -> karaoke::models::ModelId {
+    db.set_setting("karaoke_model", id.key());
+    id
+}
+
+pub fn saved_karaoke_device(db: &Db) -> karaoke::device::DevicePref {
+    db.get_setting("karaoke_device")
+        .as_deref()
+        .and_then(karaoke::device::DevicePref::from_key)
+        .filter(|p| p.supported())
+        .unwrap_or_else(karaoke::device::DevicePref::platform_default)
+}
+
+pub fn set_saved_karaoke_device(
+    db: &Db,
+    pref: karaoke::device::DevicePref,
+) -> karaoke::device::DevicePref {
+    db.set_setting("karaoke_device", pref.key());
+    pref
+}
+
+fn karaoke_slot_info(q: &QueueState, idx: usize) -> Option<(String, bool, u64)> {
+    q.items.get(idx).map(|item| {
+        (
+            item.video_id.clone(),
+            item.is_upload,
+            (parse_duration_ms(item.duration.as_deref()) / 1000) as u64,
+        )
+    })
+}
+
+fn karaoke_prepare_request(
+    video_id: &str,
+    stream_url: String,
+    upstream_url: &str,
+    headers: &std::collections::HashMap<String, String>,
+    dur_secs: i64,
+) -> crate::karaoke::PrepareRequest {
+    crate::karaoke::PrepareRequest {
+        video_id: video_id.to_string(),
+        url: stream_url,
+        upstream_url: upstream_url.to_string(),
+        headers: headers.clone(),
+        expected_secs: if dur_secs > 0 { Some(dur_secs as f64) } else { None },
+    }
 }
 
 #[cfg(test)]

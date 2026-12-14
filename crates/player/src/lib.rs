@@ -1,6 +1,9 @@
 //! libmpv wrapper. context/14. YouTube-agnostic: takes a fully-resolved URL + headers, never
 //! a videoId. Gapless via mpv's internal playlist or true dual-deck overlapping crossfade.
 
+mod decode;
+pub use decode::decode_to_wav;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicI8, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
@@ -466,6 +469,81 @@ impl Player {
         active.apply_af()?;
         active.mpv.command("loadfile", &[url, "replace"])?;
         Ok(())
+    }
+
+    /// Load a URL starting at an optional timestamp with optional per-file mpv options.
+    pub fn load_with_start(
+        &self,
+        url: &str,
+        headers: &HashMap<String, String>,
+        gain_db: Option<f64>,
+        start: Option<f64>,
+        extra_opts: &[&str],
+    ) -> Result<(), Error> {
+        self.stop_fading_deck();
+        self.stop_primed_deck();
+
+        let master = perceptual_to_mpv(self.volume.load(Ordering::SeqCst));
+        let active = self.active_deck();
+        if active.mpv.get_property::<bool>("pause").unwrap_or(false) {
+            let _ = active.mpv.command("stop", &[]);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+            while active.mpv.get_property::<String>("path").is_ok()
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        let _ = active.mpv.set_property("volume", master);
+        active.apply_headers(headers)?;
+        {
+            let mut af = active.af.lock().unwrap();
+            let shared = self.shared_af.lock().unwrap();
+            af.gain_db = gain_db;
+            af.semitones = shared.semitones;
+            af.crossfade_secs = shared.crossfade_secs;
+            af.automix = shared.automix;
+            af.skip_fade_in = true;
+            af.track_duration = None;
+            af.eq_enabled = shared.eq_enabled;
+            af.eq_preamp_db = shared.eq_preamp_db;
+            af.eq_bands = shared.eq_bands.clone();
+            af.reverb = shared.reverb;
+            af.vocal_reduction = shared.vocal_reduction;
+        }
+        active.apply_af()?;
+        let mut opts: Vec<String> = extra_opts.iter().map(|s| (*s).to_string()).collect();
+        if let Some(s) = start.filter(|s| s.is_finite() && *s > 0.0) {
+            opts.push(format!("start={s:.3}"));
+        }
+        if opts.is_empty() {
+            active.mpv.command("loadfile", &[url, "replace"])?;
+        } else {
+            let joined = opts.join(",");
+            active.mpv.command("loadfile", &[url, "replace", "-1", &joined])?;
+        }
+        Ok(())
+    }
+
+    /// Load a growing loopback WAV stream for live karaoke playback.
+    pub fn load_wav_stream(
+        &self,
+        url: &str,
+        gain_db: Option<f64>,
+        start: Option<f64>,
+    ) -> Result<(), Error> {
+        let opts = ["demuxer-lavf-probe-info=no", "demuxer-seekable-cache=no"];
+        self.load_with_start(url, &HashMap::new(), gain_db, start, &opts)
+    }
+
+    /// Currently loaded file path or URL on the active deck.
+    pub fn current_path(&self) -> Option<String> {
+        self.active_deck().mpv.get_property::<String>("path").ok()
+    }
+
+    /// Whether the active deck is currently paused.
+    pub fn is_paused(&self) -> bool {
+        self.active_deck().mpv.get_property::<bool>("pause").unwrap_or(false)
     }
 
     /// Enqueue a URL for gapless transition (single deck fallback).

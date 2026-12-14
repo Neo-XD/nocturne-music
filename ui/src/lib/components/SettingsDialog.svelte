@@ -138,6 +138,7 @@
 	import LimusicAccountSettings from '$lib/components/LimusicAccountSettings.svelte';
 	import LimusicSubmissions from '$lib/components/LimusicSubmissions.svelte';
 	import LyricsDraftsDialog from '$lib/components/LyricsDraftsDialog.svelte';
+	import AutomaticBackupSettings from '$lib/components/AutomaticBackupSettings.svelte';
 	import { getVersion } from '@tauri-apps/api/app';
 
 	let draftsOpen = $state(false);
@@ -558,7 +559,12 @@
 	let tab = $state<TabId>('general');
 	$effect(() => {
 		if (ui.settingsFocus) {
-			tab = ui.settingsFocus === 'limusic' ? 'contributing' : ui.settingsFocus;
+			tab =
+				ui.settingsFocus === 'limusic'
+					? 'contributing'
+					: ui.settingsFocus === 'karaoke'
+						? 'playback'
+						: ui.settingsFocus;
 			ui.settingsFocus = null;
 		}
 	});
@@ -3790,6 +3796,11 @@
 							<GlobalHotkeysSettings />
 						</div>
 					{:else if tab === 'data'}
+						<section class={GROUP}>
+							<h3 class={LABEL}>Automatic Backups</h3>
+							<AutomaticBackupSettings />
+						</section>
+
 						<section class={GROUP}>
 							<h3 class={LABEL}>Network</h3>
 

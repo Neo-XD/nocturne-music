@@ -3,6 +3,7 @@
 	import {
 		FavouriteIcon,
 		MusicNote01Icon,
+		PauseIcon,
 		PlayIcon,
 		PlayListAddIcon,
 		ThumbsDownIcon,
@@ -12,7 +13,7 @@
 	import type { SongItem } from '$lib/api';
 	import { thumb } from '$lib/thumb';
 	import { lt } from '$lib/lt.svelte';
-	import { anySaved, isLiked, ratingOf, savedPlaylists, toggleRating } from '$lib/player.svelte';
+	import { anySaved, isLiked, playback, ratingOf, savedPlaylists, toast, toggleRating } from '$lib/player.svelte';
 	import SavedInPlaylists from './SavedInPlaylists.svelte';
 	import TrackMenu from './TrackMenu.svelte';
 	import ArtistLine from './ArtistLine.svelte';
@@ -64,6 +65,15 @@
 
 	// When playback is host-only, clicking a song as a guest adds it to the shared queue instead.
 	const guestAdd = $derived(lt.role === 'guest' && !lt.guestControlsEnabled);
+	const togglesPause = $derived(active && !guestAdd);
+
+	function activate() {
+		if (togglesPause) {
+			api.togglePause().catch((e) => toast.error(String(e)));
+		} else {
+			onplay();
+		}
+	}
 
 	// Digits and colons, nothing else. A queue saved before the parser stopped reading a name with a
 	// colon in it ("Cast of EPIC: The Musical") as a length still holds those strings, and printing
@@ -87,7 +97,7 @@
 		if (e.target !== e.currentTarget) return;
 		if (e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault();
-			onplay();
+			activate();
 		}
 	}
 </script>
@@ -123,9 +133,13 @@
 	role="button"
 	tabindex="0"
 	data-ctx
-	onclick={onplay}
+	onclick={activate}
 	onkeydown={onKey}
-	aria-label={guestAdd ? `Add ${song.title} to the session queue` : `Play ${song.title}`}
+	aria-label={togglesPause
+		? `${playback.paused ? 'Play' : 'Pause'} ${song.title}`
+		: guestAdd
+			? `Add ${song.title} to the session queue`
+			: `Play ${song.title}`}
 	class="group flex w-full cursor-pointer items-center gap-3 rounded-lg p-2 transition-colors hover:bg-accent/10 {active
 		? 'bg-accent/10'
 		: ''} {compact ? '' : '[content-visibility:auto] [contain-intrinsic-size:auto_3.5rem]'}"
@@ -139,10 +153,19 @@
 						: 'text-muted-foreground'}"
 				>
 					<span class="group-hover:opacity-0">{index + 1}</span>
-					<HugeiconsIcon
-						icon={guestAdd ? PlayListAddIcon : PlayIcon}
-						class="absolute inset-0 m-auto h-3.5 w-3.5 opacity-0 group-hover:opacity-100"
-					/>
+					{#if togglesPause}
+						<HugeiconsIcon
+							icon={PauseIcon}
+							altIcon={PlayIcon}
+							showAlt={playback.paused}
+							class="absolute inset-0 m-auto h-3.5 w-3.5 opacity-0 group-hover:opacity-100"
+						/>
+					{:else}
+						<HugeiconsIcon
+							icon={guestAdd ? PlayListAddIcon : PlayIcon}
+							class="absolute inset-0 m-auto h-3.5 w-3.5 opacity-0 group-hover:opacity-100"
+						/>
+					{/if}
 				</span>
 			{/if}
 			{#if !hideThumb}

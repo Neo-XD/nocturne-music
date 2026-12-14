@@ -188,6 +188,7 @@
 {/snippet}
 
 <footer
+	data-player-bar
 	onpointerdown={(e) => (pressedControl = isControl(e.target))}
 	onclick={onBarClick}
 	class="transition-all duration-300 ease-out select-none {prefs.appLayout === 'applemusic'
@@ -324,8 +325,9 @@
 			<div class="flex items-center gap-0.5 shrink-0">
 				<button
 					type="button"
-					onclick={() => (fxOpen = true)}
+					onclick={() => (fxOpen = !fxOpen)}
 					aria-label="Audio effects"
+					aria-expanded={fxOpen}
 					title="Audio effects & presets"
 					class="relative flex h-7 w-7 items-center justify-center rounded-full transition-all duration-150 hover:text-foreground active:scale-90 cursor-pointer {fxOpen || fxActive ? 'text-primary' : 'text-muted-foreground'}"
 				>
@@ -339,10 +341,13 @@
 						type="button"
 						onclick={onToggleLyrics}
 						aria-label="Toggle lyrics"
-						title="Lyrics"
-						class="flex h-7 w-7 items-center justify-center rounded-full transition-all duration-150 hover:text-foreground active:scale-90 cursor-pointer {lyricsOpen ? 'text-primary' : 'text-muted-foreground'}"
+						title={playback.karaoke ? 'Lyrics (Karaoke active)' : 'Lyrics'}
+						class="relative flex h-7 w-7 items-center justify-center rounded-full transition-all duration-150 hover:text-foreground active:scale-90 cursor-pointer {lyricsOpen ? 'text-primary' : 'text-muted-foreground'}"
 					>
 						<HugeiconsIcon icon={Mic01Icon} class="h-4 w-4" />
+						{#if playback.karaoke}
+							<span class="absolute bottom-0.5 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
+						{/if}
 					</button>
 				{/if}
 				{#if prefs.visibleIcons.playerbar.queue}
@@ -701,8 +706,9 @@
 			<Button
 				variant={fxOpen ? 'secondary' : 'ghost'}
 				size="icon-sm"
-				onclick={() => (fxOpen = true)}
+				onclick={() => (fxOpen = !fxOpen)}
 				aria-label="Audio effects"
+				aria-expanded={fxOpen}
 				title="Audio effects & presets"
 				class="relative"
 			>
@@ -720,8 +726,13 @@
 					size="icon-sm"
 					onclick={onToggleLyrics}
 					aria-label="Toggle lyrics"
+					title={playback.karaoke ? 'Lyrics (Karaoke active)' : undefined}
+					class="relative"
 				>
 					<HugeiconsIcon icon={Mic01Icon} class="h-5 w-5" />
+					{#if playback.karaoke}
+						<span class="absolute bottom-0.5 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
+					{/if}
 				</Button>
 			{/if}
 			{#if prefs.visibleIcons.playerbar.queue}

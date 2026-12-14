@@ -3,7 +3,9 @@
 pub mod addons;
 pub mod appicon;
 mod audioproxy;
+mod auto_backup;
 mod autopause;
+mod backup;
 pub mod cache;
 mod cipher;
 mod commands;
@@ -15,6 +17,9 @@ pub mod hotkeys;
 mod http;
 #[cfg(target_os = "windows")]
 mod inhibit_windows;
+mod karaoke;
+mod karaoke_model;
+mod karaoke_runtime;
 mod lastfm;
 pub mod limusic;
 mod listenbrainz;
@@ -480,6 +485,22 @@ pub fn run() {
             // Pump mpv events → UI events + queue advance. context/11 events, context/14 §TrackEnded.
             spawn_event_pump(app_state.clone(), handle.clone(), events);
 
+            // Karaoke AI separation model manager & engine
+            let karaoke_model_mgr = Arc::new(karaoke_model::ModelManager::new(&data_dir));
+            app.manage(karaoke_model_mgr.clone());
+            let karaoke_engine = karaoke::KaraokeEngine::new(
+                handle.clone(),
+                &data_dir,
+                karaoke_model_mgr.clone(),
+            );
+            app.manage(karaoke_engine);
+            app_state.spawn_karaoke_listener();
+
+            // Automatic interval-based backups
+            let automatic_backup = Arc::new(auto_backup::AutoBackup::new(&app_state.db));
+            app.manage(automatic_backup.clone());
+            auto_backup::start(handle.clone(), automatic_backup, app_state.db.clone());
+
             // Prewarm the webviews off the first-play path (context/04 §startup). The delays let
             // the event loop come up first (run_on_main_thread needs it pumping).
             {
@@ -766,6 +787,23 @@ pub fn run() {
             commands::lastfm_stats,
             commands::fetch_image_data_url,
             commands::get_app_logs,
+            commands::set_karaoke,
+            commands::karaoke_model_status,
+            commands::karaoke_model_download,
+            commands::karaoke_model_cancel,
+            commands::karaoke_model_delete,
+            commands::karaoke_model_get,
+            commands::karaoke_model_set,
+            commands::karaoke_device_get,
+            commands::karaoke_device_set,
+            commands::karaoke_engine_status,
+            commands::karaoke_clear_cache,
+            commands::karaoke_retry_failed,
+            commands::karaoke_cache_limit_mb,
+            commands::karaoke_set_cache_limit_mb,
+            auto_backup::auto_backup_status,
+            auto_backup::set_auto_backup,
+            auto_backup::sync_auto_backup_web_prefs,
         ])
         .on_window_event(|window, event| {
             // Close-to-tray: ✕ hides the main window and playback keeps running; real quit is

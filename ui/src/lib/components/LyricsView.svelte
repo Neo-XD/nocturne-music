@@ -27,6 +27,8 @@
 
 <script lang="ts">
 	import * as api from '$lib/api';
+	import { link } from '$lib/link.svelte';
+	import KaraokeButton from './KaraokeButton.svelte';
 	import {
 		playback,
 		lyricsSync,
@@ -823,7 +825,10 @@
 				{/if}
 			</div>
 			{#if !compact}
-				<LyricsSyncDock />
+				<div class="flex items-center gap-1.5 shrink-0">
+					{#if !link.remote}<KaraokeButton />{/if}
+					<LyricsSyncDock />
+				</div>
 			{/if}
 		</div>
 	{/if}
