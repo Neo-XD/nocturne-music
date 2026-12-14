@@ -51,6 +51,7 @@
 	let isVisible = $state(true);
 	let docHidden = $state(typeof document !== 'undefined' ? document.hidden : false);
 	let webglFailed = $state(false);
+	let textureReady = $state(false);
 
 	// Only run WASAPI loopback while this canvas is visible, playing, and beat-reactive is enabled.
 	$effect(() => {
@@ -353,6 +354,7 @@
 					nextTexture = newTex;
 					textureMix = 0.0;
 				}
+				textureReady = true;
 			}
 		} catch (err) {
 			console.warn('AnimatedArtwork texture loading warning:', err);
@@ -519,12 +521,20 @@
 		};
 		document.addEventListener('visibilitychange', onVisibility);
 
+		const onContextLost = (e: Event) => {
+			e.preventDefault();
+			webglFailed = true;
+			cancelAnimationFrame(animId);
+		};
+		canvasEl.addEventListener('webglcontextlost', onContextLost);
+
 		if (src) updateImage(src);
 		if (!document.hidden) {
 			animId = requestAnimationFrame(render);
 		}
 
 		return () => {
+			canvasEl?.removeEventListener('webglcontextlost', onContextLost);
 			document.removeEventListener('visibilitychange', onVisibility);
 			obs.disconnect();
 			resizeObs.disconnect();
@@ -546,10 +556,13 @@
 		<div class="{className} bg-gradient-to-br from-primary/30 via-accent/20 to-secondary/30" {style}></div>
 	{/if}
 {:else}
+	{#if src && !textureReady}
+		<img {src} {alt} class="{className} object-cover" {style} />
+	{/if}
 	<canvas
 		bind:this={canvasEl}
 		aria-label={alt}
-		class="{className} block h-full w-full object-cover"
+		class="{className} block h-full w-full object-cover transition-opacity duration-300 {textureReady ? 'opacity-100' : 'opacity-0'}"
 		{style}
 	></canvas>
 {/if}

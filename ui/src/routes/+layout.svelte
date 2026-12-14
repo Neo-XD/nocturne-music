@@ -308,18 +308,18 @@
 			     the feed, so aiming at the top edge scrolls this container while the drag is in flight. -->
 			<main
 				style="contain: layout style;"
-				class="min-w-0 flex-1 overflow-y-auto {prefs.appLayout === 'applemusic' ? 'pt-2 pb-28' : ''}"
+				class="min-w-0 flex-1 overflow-y-auto {prefs.appLayout === 'applemusic' ? 'pt-2' : ''}"
 				{@attach dragScroll}
 			>
 				<!-- Remount the current page on sign-in/out or manual refresh so it refetches. -->
 				{#key `${auth.epoch}:${ui.epoch}`}
 					{#key page.url.pathname}
-						<div class="h-full" in:fly={{ y: 8, duration: 220, easing: cubicOut }}>
+						<div class="min-h-full {prefs.appLayout === 'applemusic' ? 'pb-28' : ''}" in:fly={{ y: 8, duration: 220, easing: cubicOut }}>
 							{@render children()}
 						</div>
 					{/key}
 				{/key}
-				</main>
+			</main>
 				{#if prefs.appLayout === 'applemusic'}
 					<div
 						class="pointer-events-none absolute bottom-4 left-0 right-0 z-40 flex justify-center px-4"

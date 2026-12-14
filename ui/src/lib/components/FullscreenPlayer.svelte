@@ -267,7 +267,13 @@
 		toggleNowPlayingLike();
 	}
 
-	const coverSrc = $derived(thumb(playback.now?.thumbnail, 1080));
+	let coverAttempt = $state(0);
+	$effect(() => {
+		playback.now?.thumbnail;
+		coverAttempt = 0;
+	});
+	const coverSrcs = $derived([720, 400, 120].map((px) => thumb(playback.now?.thumbnail, px)));
+	const coverSrc = $derived(coverSrcs[coverAttempt] ?? thumb(playback.now?.thumbnail, 400));
 </script>
 
 <svelte:window onkeydown={onKey} onmousemove={onPointerMove} onpointerdown={onUserActivity} />
@@ -291,6 +297,16 @@
 			style="opacity: {appearance.fullscreenLightness}; filter: blur({appearance.fullscreenBlur}px) saturate({Math.round(appearance.fullscreenSaturation * 100)}%);"
 		></video>
 	{:else if coverSrc}
+		<!-- Static blurred fallback underneath so WebGL init or context loss never renders blank -->
+		<img
+			src={coverSrc}
+			alt=""
+			onerror={() => {
+				if (coverAttempt < coverSrcs.length - 1) coverAttempt += 1;
+			}}
+			class="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover"
+			style="opacity: {appearance.fullscreenLightness}; filter: blur({appearance.fullscreenBlur}px) saturate({Math.round(appearance.fullscreenSaturation * 100)}%);"
+		/>
 		{#if prefs.animatedArtwork}
 			<AnimatedArtwork
 				src={coverSrc}
@@ -298,13 +314,6 @@
 				style="opacity: {appearance.fullscreenLightness}; filter: blur({appearance.fullscreenBlur}px) saturate({Math.round(appearance.fullscreenSaturation * 100)}%);"
 				intensity={appearance.fullscreenWarp}
 				speed={appearance.fullscreenSpeed}
-			/>
-		{:else}
-			<img
-				src={coverSrc}
-				alt=""
-				class="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover"
-				style="opacity: {appearance.fullscreenLightness}; filter: blur({appearance.fullscreenBlur}px) saturate({Math.round(appearance.fullscreenSaturation * 100)}%);"
 			/>
 		{/if}
 	{/if}

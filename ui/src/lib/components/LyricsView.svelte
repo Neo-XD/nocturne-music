@@ -333,7 +333,19 @@
 	let springTarget = 0;
 	let springVelocity = 0;
 
-	function stopSpringScroll() {
+	// Limusic / Better Lyrics staggered line-to-line glide animation.
+	const SCROLL_EASE = 'cubic-bezier(0.86, 0, 0.2, 1)';
+	let gliding: Animation[] = [];
+
+	function scrollMs(rel: number, ahead: boolean): number {
+		const n = Math.abs(rel);
+		if (ahead && n > 0) return 750 + Math.min(n, 6) * 20;
+		return 750 + Math.log(n + 2) * 80 + (n + 1) * 20;
+	}
+
+	function stopGlide() {
+		for (const a of gliding) a.cancel();
+		gliding = [];
 		if (springRaf) {
 			cancelAnimationFrame(springRaf);
 			springRaf = 0;
@@ -341,46 +353,59 @@
 		springVelocity = 0;
 	}
 
-	function easeInOutCubic(t: number): number {
-		return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-	}
-
-	function cubicScrollTo(el: HTMLElement, target: number, durationMs = 540) {
-		const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-		const clampedTarget = Math.max(0, Math.min(target, maxScroll));
-		const startPos = el.scrollTop;
-		const delta = clampedTarget - startPos;
-		stopSpringScroll();
-		if (Math.abs(delta) < 0.5) {
-			el.scrollTop = clampedTarget;
+	function glideTo(box: HTMLElement, i: number, smooth: boolean) {
+		const rows = box.querySelectorAll<HTMLElement>('[data-line]');
+		const line = rows[i];
+		if (!line) return;
+		const h = box.clientHeight;
+		const from = box.scrollTop;
+		const to = Math.max(
+			0,
+			Math.min(box.scrollHeight - h, line.offsetTop + line.offsetHeight / 2 - h / 2)
+		);
+		const delta = to - from;
+		if (Math.abs(delta) < 1) return;
+		box.scrollTo({ top: to, behavior: 'instant' });
+		gliding = gliding.filter((a) => a.playState === 'running');
+		if (!smooth) {
+			for (const a of gliding) a.cancel();
+			gliding = [];
 			return;
 		}
-		const startTime = performance.now();
-		springTarget = clampedTarget;
-		const step = (now: number) => {
-			if (!scroller || Date.now() < userScrollUntil) {
-				stopSpringScroll();
-				return;
-			}
-			const elapsed = now - startTime;
-			const progress = Math.min(1, elapsed / durationMs);
-			scroller.scrollTop = startPos + delta * easeInOutCubic(progress);
-			if (progress >= 1) {
-				scroller.scrollTop = clampedTarget;
-				stopSpringScroll();
-				return;
-			}
-			springRaf = requestAnimationFrame(step);
-		};
-		springRaf = requestAnimationFrame(step);
+		const shift = Math.max(-h, Math.min(h, delta));
+		const near = [rows[i - 1], rows[i + 1]]
+			.filter(Boolean)
+			.map((r) => Math.abs(r.offsetTop - line.offsetTop));
+		const step = near.length ? Math.min(...near) : line.offsetHeight;
+		const reduced =
+			typeof window !== 'undefined' &&
+			window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+		const stagger = reduced ? 0 : Math.min(1, step / Math.abs(delta));
+		const base = scrollMs(0, false);
+		const moving = new Set(gliding.map((a) => (a.effect as KeyframeEffect | null)?.target));
+		rows.forEach((row, j) => {
+			const top = row.offsetTop - to;
+			const off =
+				Math.max(top, top + shift) + row.offsetHeight < 0 || Math.min(top, top + shift) > h;
+			if (off && !moving.has(row)) return;
+			const rel = j - i;
+			const ahead = delta > 0 ? rel < 0 : rel > 0;
+			gliding.push(
+				row.animate([{ translate: `0 ${shift}px` }, { translate: '0 0' }], {
+					duration: base + (scrollMs(rel, ahead) - base) * stagger,
+					easing: SCROLL_EASE,
+					composite: 'add'
+				})
+			);
+		});
 	}
 
 	function onUserScroll() {
-		stopSpringScroll();
+		stopGlide();
 		userScrollUntil = Date.now() + 3000;
 	}
 
-	$effect(() => () => stopSpringScroll());
+	$effect(() => () => stopGlide());
 
 	let wasExpanded: boolean | undefined;
 
@@ -411,21 +436,7 @@
 			return;
 		}
 		if (Date.now() < userScrollUntil) return;
-		const line = scroller.querySelector(`[data-line="${i}"]`);
-		if (!line) return;
-		const lineRect = line.getBoundingClientRect();
-		const boxRect = scroller.getBoundingClientRect();
-		const targetTop =
-			scroller.scrollTop + (lineRect.top - boxRect.top) - (boxRect.height - lineRect.height) / 2;
-		if (hasScrolled) {
-			cubicScrollTo(scroller, targetTop);
-		} else {
-			stopSpringScroll();
-			scroller.scrollTo({
-				top: targetTop,
-				behavior: 'instant'
-			});
-		}
+		glideTo(scroller, i, hasScrolled);
 		hasScrolled = true;
 	});
 
@@ -608,7 +619,7 @@
 		onwheel={onUserScroll}
 		ontouchmove={onUserScroll}
 		onpointerdown={onUserScroll}
-		class="lyrics-scroller min-h-0 flex-1 overflow-y-auto {compact
+		class="lyrics-scroller relative min-h-0 flex-1 overflow-y-auto {compact
 			? 'px-3 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
 			: expanded
 				? 'px-10 py-6'
