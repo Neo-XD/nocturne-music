@@ -803,10 +803,16 @@
 					<button
 						onclick={openSelector}
 						class="group inline-flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-left transition-colors hover:bg-foreground/5 hover:text-foreground"
-						title="Change lyrics source"
+						title={lyrics.authors?.length
+							? `Synced by ${lyrics.authors.join(', ')} (${lyrics.source}) — click to change lyrics source`
+							: 'Change lyrics source'}
 					>
 						<span class="truncate underline decoration-muted-foreground/40 underline-offset-2 group-hover:decoration-foreground">
-							{lyrics.source.startsWith('Source:') ? lyrics.source : `Lyrics from ${lyrics.source}`}
+							{#if lyrics.authors?.length}
+								Synced by {lyrics.authors.join(', ')} · {lyrics.source}
+							{:else}
+								{lyrics.source.startsWith('Source:') ? lyrics.source : `Lyrics from ${lyrics.source}`}
+							{/if}
 						</span>
 					</button>
 					{#if hasRomanized}

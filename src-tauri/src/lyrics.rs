@@ -145,6 +145,8 @@ pub struct Lyrics {
     pub synced: bool,
     #[serde(default)]
     pub instrumental: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub authors: Vec<String>,
     pub lines: Vec<LyricLine>,
 }
 
@@ -793,6 +795,7 @@ async fn fetch(state: &AppState, mut req: LyricsRequest) -> (Option<Lyrics>, boo
                                         .into_iter()
                                         .map(|l| LyricLine::simple(Some(l.time_ms), l.text))
                                         .collect(),
+                                    ..Default::default()
                                 }),
                                 true,
                             );
@@ -1036,15 +1039,18 @@ pub(crate) struct LimusicAnswer {
 }
 
 pub(crate) fn limusic_to_lyrics(a: LimusicAnswer) -> Option<Lyrics> {
+    let authors: Vec<String> =
+        a.authors.into_iter().filter(|h| !h.trim().is_empty()).take(5).collect();
     if a.instrumental {
         return Some(Lyrics {
             source: "Limusic".into(),
             synced: false,
             instrumental: true,
+            authors,
             lines: Vec::new(),
         });
     }
-    from_parsed("Limusic", a.lines)
+    from_parsed("Limusic", a.lines).map(|l| Lyrics { authors, ..l })
 }
 
 pub(crate) fn filed_id(_state: &AppState, video_id: &str) -> String {
@@ -1258,6 +1264,7 @@ fn lrclib_to_lyrics(t: &LrclibTrack) -> Option<Lyrics> {
             synced: false,
             instrumental: true,
             lines: Vec::new(),
+            ..Default::default()
         });
     }
     if let Some(lrc) = t.synced_lyrics.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -1268,6 +1275,7 @@ fn lrclib_to_lyrics(t: &LrclibTrack) -> Option<Lyrics> {
                 synced: true,
                 instrumental: false,
                 lines,
+                ..Default::default()
             });
         }
     }
@@ -1285,6 +1293,7 @@ fn plain_from_text(text: Option<&str>, source: &str) -> Option<Lyrics> {
         synced: false,
         instrumental: false,
         lines: text.lines().map(|l| LyricLine::simple(None, l.trim_end().to_owned())).collect(),
+        ..Default::default()
     })
 }
 
@@ -1305,6 +1314,7 @@ fn from_parsed(source: &str, lines: Vec<LyricLine>) -> Option<Lyrics> {
         synced: lines.iter().any(|l| l.time_ms.is_some()),
         instrumental: false,
         lines,
+        ..Default::default()
     })
 }
 
@@ -3037,7 +3047,13 @@ fn parse_youlyplus_structured(response: &serde_json::Value) -> Option<Lyrics> {
     }
     lines.sort_by_key(|line| line.time_ms);
     let synced = lines.iter().any(|line| line.time_ms.is_some() || line.words.is_some());
-    Some(Lyrics { source: "YouLyPlus".into(), synced, instrumental: false, lines })
+    Some(Lyrics {
+        source: "YouLyPlus".into(),
+        synced,
+        instrumental: false,
+        lines,
+        ..Default::default()
+    })
 }
 
 fn parse_youlyplus_response(response: &serde_json::Value) -> Option<Lyrics> {
@@ -3638,6 +3654,7 @@ async fn youtube_music_manual_lyrics(state: &AppState, video_id: &str) -> Option
                         .into_iter()
                         .map(|line| LyricLine::simple(Some(line.time_ms), line.text))
                         .collect(),
+                    ..Default::default()
                 });
             }
         }
