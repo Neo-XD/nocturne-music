@@ -82,46 +82,79 @@
 		return rawUpper || 'AUDIO';
 	});
 
-	const colorClasses = $derived(
-		isAtmos
-			? 'bg-sky-500/15 text-sky-400 border-sky-500/35'
-			: isHires
-				? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
-				: isLossless
-					? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-					: isOpus
-						? 'bg-purple-500/15 text-purple-400 border-purple-500/30'
-						: isAac
-							? 'bg-blue-500/15 text-blue-400 border-blue-500/30'
-							: isOgg
-								? 'bg-teal-500/15 text-teal-400 border-teal-500/30'
-								: 'bg-muted/60 text-muted-foreground border-border/40'
-	);
+	const badgeClasses = 'bg-foreground/[0.08] text-foreground/80 border-foreground/15';
+	const iconSize = $derived(size === 'xs' ? 'h-2.5 w-auto' : size === 'md' ? 'h-3.5 w-auto' : 'h-3 w-auto');
 </script>
+
+{#snippet losslessLogo()}
+	<!-- Apple Music triple-wave Lossless mark -->
+	<svg
+		viewBox="0 0 36 22"
+		fill="none"
+		aria-hidden="true"
+		class="{iconSize} shrink-0"
+	>
+		<path
+			d="M2.5 15.5C4.2 8 6.8 3.5 9.5 3.5C13.2 3.5 15.2 18.5 19.2 18.5C21.8 18.5 23.6 14 25.2 9.5"
+			stroke="currentColor"
+			stroke-width="1.35"
+			stroke-linecap="round"
+		/>
+		<path
+			d="M7.5 15.5C9.2 8 11.8 3.5 14.5 3.5C18.2 3.5 20.2 18.5 24.2 18.5C26.8 18.5 28.6 14 30.2 9.5"
+			stroke="currentColor"
+			stroke-width="1.35"
+			stroke-linecap="round"
+		/>
+		<path
+			d="M12.5 15.5C14.2 8 16.8 3.5 19.5 3.5C23.2 3.5 25.2 18.5 29.2 18.5C31.4 18.5 32.8 14.8 34 10.5"
+			stroke="currentColor"
+			stroke-width="1.35"
+			stroke-linecap="round"
+		/>
+	</svg>
+{/snippet}
+
+{#snippet dolbyLogo()}
+	<!-- Solid Dolby Double-D mark -->
+	<svg
+		viewBox="0 0 24 16"
+		fill="currentColor"
+		aria-hidden="true"
+		class="{iconSize} shrink-0"
+	>
+		<path d="M1 1h2.5a7 7 0 0 1 0 14H1V1z" />
+		<path d="M23 1h-2.5a7 7 0 0 0 0 14H23V1z" />
+	</svg>
+{/snippet}
 
 {#if (prefs.showAudioQuality || isAtmos) && raw}
 	{#if size === 'xs'}
 		<span
-			class="inline-flex items-center px-1 py-0.2 rounded text-[7.5px] font-black tracking-wider uppercase border select-none shrink-0 leading-none {colorClasses} {className}"
+			class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[7.5px] font-bold tracking-wider uppercase border select-none shrink-0 leading-none {badgeClasses} {className}"
 			title="Audio Quality: {badgeLabel}"
 		>
-			{badgeLabel}
+			{#if isAtmos}
+				{@render dolbyLogo()}
+			{:else if isHires || isLossless}
+				{@render losslessLogo()}
+			{/if}
+			<span>{badgeLabel}</span>
 		</span>
 	{:else}
 		<div class="inline-flex items-center gap-1 select-none shrink-0 {className}" in:fade={{ duration: 150 }}>
 			<span
-				class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border leading-none uppercase font-extrabold tracking-wider {size === 'md'
+				class="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded border leading-none uppercase font-bold tracking-wider {size === 'md'
 					? 'text-[10.5px]'
-					: 'text-[9px]'} {colorClasses}"
+					: 'text-[9px]'} {badgeClasses}"
 				title="Audio Quality: {badgeLabel}"
 			>
 				{#if isAtmos}
-					<span class="inline-flex items-center gap-0.5">
-						<span class="size-1 rounded-full bg-sky-400 animate-pulse"></span>
-						<span class="size-1 rounded-full bg-sky-300"></span>
-					</span>
+					{@render dolbyLogo()}
+				{:else if isHires || isLossless}
+					{@render losslessLogo()}
 				{/if}
-				{badgeLabel}
+				<span>{badgeLabel}</span>
 			</span>
 		</div>
 	{/if}
