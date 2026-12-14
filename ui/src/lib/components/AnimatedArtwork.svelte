@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { playback, prefs } from '$lib/player.svelte';
 	import { fetchImageDataUrl } from '$lib/api';
+	import { beatState, retainVisualizer } from '$lib/visualizer.svelte';
 
 	let {
 		src,
@@ -45,8 +46,18 @@
 	let totalPausedDuration = 0;
 	let accumulatedTime = 0;
 	let lastFrameTime = performance.now();
-	let isVisible = true;
+	let smoothBeat = 0;
+	let smoothBass = 0;
+	let isVisible = $state(true);
+	let docHidden = $state(typeof document !== 'undefined' ? document.hidden : false);
 	let webglFailed = $state(false);
+
+	// Only run WASAPI loopback while this canvas is visible, playing, and beat-reactive is enabled.
+	$effect(() => {
+		const active = prefs.beatReactiveBg && !playback.paused && isVisible && !docHidden && !webglFailed;
+		if (!active) return;
+		return retainVisualizer();
+	});
 
 	const VS_SOURCE = `
 		attribute vec2 a_position;
@@ -372,7 +383,17 @@
 		lastFrameTime = now;
 
 		const stepRate = playback.paused ? speed * 0.5 : speed;
-		accumulatedTime += dt * stepRate;
+		if (prefs.beatReactiveBg && !playback.paused && now - beatState.lastAt < 400) {
+			const targetBeat = beatState.beat;
+			const targetBass = beatState.bass;
+			smoothBeat += (targetBeat - smoothBeat) * (targetBeat > smoothBeat ? 0.45 : 0.14);
+			smoothBass += (targetBass - smoothBass) * 0.18;
+		} else {
+			smoothBeat *= 0.88;
+			smoothBass *= 0.88;
+		}
+		const beatBoost = prefs.beatReactiveBg && !playback.paused ? 1.0 + smoothBeat * 4.2 + smoothBass * 1.3 : 1.0;
+		accumulatedTime += dt * stepRate * beatBoost;
 
 		gl.uniform1f(uniformLocs.u_time, accumulatedTime);
 		gl.uniform1f(uniformLocs.u_speed, 1.0);
@@ -488,6 +509,7 @@
 		obs.observe(canvasEl);
 
 		const onVisibility = () => {
+			docHidden = document.hidden;
 			if (document.hidden) {
 				cancelAnimationFrame(animId);
 			} else if (isVisible) {

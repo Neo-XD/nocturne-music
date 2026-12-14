@@ -214,6 +214,7 @@ export const prefs = $state({
 	videoQualityEpoch: 0,
 	filterExplicit: false,
 	animatedArtwork: true,
+	beatReactiveBg: browser ? localStorage.getItem('beat_reactive_bg') !== 'false' : true,
 	animatedAlbumArt: browser ? localStorage.getItem('animated_album_art') !== 'false' : true,
 	hideChineseTranslationsForEnglish: browser ? localStorage.getItem('hide_chinese_translations') !== 'false' : true,
 	showRomanizedLyrics: browser ? localStorage.getItem('show_romanized_lyrics') !== 'false' : true,
@@ -474,6 +475,11 @@ export function setVisibleIcon(bar: 'titlebar' | 'playerbar', icon: string, visi
 export function setAnimatedArtwork(enabled: boolean) {
 	prefs.animatedArtwork = enabled;
 	api.setSetting('animated_artwork', enabled ? 'true' : 'false').catch(() => {});
+}
+
+export function setBeatReactiveBg(enabled: boolean) {
+	prefs.beatReactiveBg = enabled;
+	if (browser) localStorage.setItem('beat_reactive_bg', String(enabled));
 }
 
 export function setCustomizationMode(mode: 'basic' | 'extreme') {

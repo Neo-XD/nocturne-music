@@ -39,6 +39,7 @@ mod state;
 mod taskbar;
 mod tray;
 mod videoproxy;
+pub mod visualizer;
 mod webview;
 mod windowtitle;
 
@@ -804,6 +805,7 @@ pub fn run() {
             auto_backup::auto_backup_status,
             auto_backup::set_auto_backup,
             auto_backup::sync_auto_backup_web_prefs,
+            visualizer::set_visualizer_active,
         ])
         .on_window_event(|window, event| {
             // Close-to-tray: ✕ hides the main window and playback keeps running; real quit is

@@ -76,7 +76,8 @@
 		APP_LAYOUT_PRESETS,
 		type AppLayoutMode,
 		setFullscreenLayout,
-		FULLSCREEN_LAYOUT_PRESETS
+		FULLSCREEN_LAYOUT_PRESETS,
+		setBeatReactiveBg
 	} from '$lib/player.svelte';
 	import DiscordSettings from '$lib/components/DiscordSettings.svelte';
 	import DiscordIcon from '$lib/components/DiscordIcon.svelte';
@@ -2271,6 +2272,12 @@
 										badgeVariant: 'performance',
 										desc: 'Display real-time fluid GPU shaders and domain-warped blur behind the fullscreen player.',
 										control: animatedArtworkSwitch,
+										tall: true
+									})}
+									{@render row({
+										title: 'Beat-Reactive Visualizer Blur',
+										desc: 'Accelerates the blurred moving background smoothly on kicks and bass drops using live audio.',
+										control: beatReactiveBgSwitch,
 										tall: true
 									})}
 									{@render row({
@@ -4610,6 +4617,7 @@
 	</select>
 {/snippet}
 {#snippet animatedArtworkSwitch()}<Switch checked={animatedArtworkOn} onCheckedChange={setAnimatedArtwork} />{/snippet}
+{#snippet beatReactiveBgSwitch()}<Switch checked={prefs.beatReactiveBg} onCheckedChange={setBeatReactiveBg} />{/snippet}
 {#snippet animatedAlbumArtSwitch()}<Switch checked={prefs.animatedAlbumArt} onCheckedChange={setAnimatedAlbumArt} />{/snippet}
 {#snippet hideVideoSwitch()}<Switch checked={hideVideosOn} onCheckedChange={setHideVideos} />{/snippet}
 {#snippet boiduSwitch()}<Switch checked={boiduOn} onCheckedChange={setBoidu} />{/snippet}

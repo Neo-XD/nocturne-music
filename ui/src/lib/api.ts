@@ -1660,6 +1660,19 @@ export const setAutoBackup = (schedule: AutomaticBackupSchedule) =>
 export const syncAutoBackupWebPrefs = (web: Record<string, string>, restored: boolean) =>
 	invoke<void>('sync_auto_backup_web_prefs', { web, restored });
 
+// --- Beat-Reactive Visualizer ---
+export interface BeatFrame {
+	bass: number;
+	beat: number;
+	energy: number;
+}
+
+export const setVisualizerActive = (active: boolean) =>
+	invoke<void>('set_visualizer_active', { active });
+
+export const onAudioBeat = (cb: (frame: BeatFrame) => void): Promise<UnlistenFn> =>
+	listen<BeatFrame>('audio-beat', (e) => cb(e.payload));
+
 
 
 
