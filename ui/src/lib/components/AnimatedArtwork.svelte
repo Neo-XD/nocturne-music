@@ -157,8 +157,8 @@
 				col = mix(col, c3, m2 * 0.75);
 				col = mix(col, c4, (1.0 - m3) * 0.45);
 			} else {
-				// 5-tap Kawase-style smooth blend inside shader so waves stay luminous instead of muddy.
-				float o = 0.024 + u_intensity * 0.012;
+				// Tight 5-tap smooth sample; main Gaussian blur is pre-baked once on texture upload (0% per-frame GPU cost).
+				float o = 0.012 + u_intensity * 0.006;
 				col = sampleArtwork(warpedUv) * 0.36;
 				col += sampleArtwork(warpedUv + vec2(o, o)) * 0.16;
 				col += sampleArtwork(warpedUv + vec2(-o, o)) * 0.16;
@@ -262,15 +262,20 @@
 	}
 
 	function downscaleImg(img: HTMLImageElement): TexImageSource {
-		if (img.naturalWidth <= 512 && img.naturalHeight <= 512) return img;
+		const maxDim = 256;
+		const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || maxDim, img.naturalHeight || maxDim));
+		const w = Math.max(32, Math.round((img.naturalWidth || maxDim) * scale));
+		const h = Math.max(32, Math.round((img.naturalHeight || maxDim) * scale));
 		const c = document.createElement('canvas');
-		const maxDim = 512;
-		const scale = Math.min(maxDim / img.naturalWidth, maxDim / img.naturalHeight);
-		c.width = Math.max(1, Math.round(img.naturalWidth * scale));
-		c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+		c.width = w;
+		c.height = h;
 		const ctx = c.getContext('2d');
 		if (ctx) {
-			ctx.drawImage(img, 0, 0, c.width, c.height);
+			// Pre-bake a smooth Gaussian blur once per track change instead of running a full-screen CSS blur every frame.
+			ctx.filter = 'blur(16px)';
+			// Overscan slightly so blurred edges never fade to transparent black.
+			const pad = Math.round(Math.max(w, h) * 0.14);
+			ctx.drawImage(img, -pad, -pad, w + pad * 2, h + pad * 2);
 			return c;
 		}
 		return img;
@@ -361,18 +366,37 @@
 					currentTexture = newTex;
 					textureMix = 1.0;
 				} else {
+					if (nextTexture) gl.deleteTexture(nextTexture);
 					nextTexture = newTex;
 					textureMix = 0.0;
 				}
 				textureReady = true;
+				scheduleRender();
 			}
 		} catch (err) {
 			console.warn('AnimatedArtwork texture loading warning:', err);
 		}
 	}
 
-	function render() {
+	const FRAME_INTERVAL_MS = 1000 / 30;
+	let lastDrawAt = 0;
+
+	function scheduleRender() {
+		if (animId || !isVisible || (typeof document !== 'undefined' && document.hidden)) return;
+		animId = requestAnimationFrame(render);
+	}
+
+	function render(frameTs: number) {
+		animId = 0;
 		if (!gl || !program || !uniformLocs || !canvasEl || !isVisible) return;
+
+		// Cap to ~30fps so Chromium doesn't re-composite backdrop-blur layers 60 times/sec.
+		const animating = !playback.paused || textureMix < 1.0;
+		if (animating && lastDrawAt > 0 && frameTs - lastDrawAt < FRAME_INTERVAL_MS - 2) {
+			scheduleRender();
+			return;
+		}
+		lastDrawAt = frameTs;
 
 		if (needsResize) {
 			canvasEl.width = canvasWidth;
@@ -382,7 +406,7 @@
 		}
 
 		if (textureMix < 1.0) {
-			textureMix = Math.min(1.0, textureMix + 0.04);
+			textureMix = Math.min(1.0, textureMix + 0.08);
 			if (textureMix >= 1.0) {
 				if (currentTexture) gl.deleteTexture(currentTexture);
 				currentTexture = nextTexture;
@@ -394,7 +418,7 @@
 		const dt = Math.min((now - lastFrameTime) / 1000, 0.1);
 		lastFrameTime = now;
 
-		const stepRate = playback.paused ? speed * 0.5 : speed;
+		const stepRate = playback.paused ? 0 : speed;
 		if (prefs.beatReactiveBg && !playback.paused && now - beatState.lastAt < 400) {
 			const targetBeat = beatState.beat;
 			const targetBass = beatState.bass;
@@ -434,24 +458,30 @@
 
 		gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-		if (isVisible && !document.hidden) {
-			animId = requestAnimationFrame(render);
+		// Stop looping when paused once crossfade finishes so idle GPU usage drops to 0%.
+		if (isVisible && !document.hidden && (!playback.paused || textureMix < 1.0)) {
+			scheduleRender();
 		}
 	}
 
-	// Document visibility handling (pause RAF when window is hidden to save battery)
+	// Resume or pause rAF cleanly with playback state and document visibility.
 	$effect(() => {
-		if (typeof document !== 'undefined' && document.hidden) {
+		const paused = playback.paused;
+		if (docHidden || !isVisible) {
 			pausedAt = performance.now();
-			cancelAnimationFrame(animId);
-		} else {
-			lastFrameTime = performance.now();
-			if (pausedAt > 0) {
-				totalPausedDuration += performance.now() - pausedAt;
-				pausedAt = 0;
+			if (animId) {
+				cancelAnimationFrame(animId);
+				animId = 0;
 			}
-			cancelAnimationFrame(animId);
-			animId = requestAnimationFrame(render);
+			return;
+		}
+		lastFrameTime = performance.now();
+		if (pausedAt > 0) {
+			totalPausedDuration += performance.now() - pausedAt;
+			pausedAt = 0;
+		}
+		if (!paused || textureMix < 1.0) {
+			scheduleRender();
 		}
 	});
 
@@ -486,10 +516,10 @@
 		const initialRect = canvasEl.getBoundingClientRect();
 		const initW = initialRect.width || canvasEl.clientWidth || 300;
 		const initH = initialRect.height || canvasEl.clientHeight || 300;
-		const initDpr = Math.min(window.devicePixelRatio || 1, 1.25);
-		const maxDim = 512;
+		// Fluid blurred background looks identical at 192px while cutting GPU pixel shading ~7x.
+		const maxDim = 192;
 		const maxMeasured = Math.max(initW, initH);
-		const initialScale = Math.min(initDpr, maxDim / maxMeasured);
+		const initialScale = Math.min(1, maxDim / maxMeasured);
 		canvasWidth = Math.max(32, Math.floor(initW * initialScale));
 		canvasHeight = Math.max(32, Math.floor(initH * initialScale));
 		needsResize = true;
@@ -499,15 +529,15 @@
 			if (!entry) return;
 			const { width, height } = entry.contentRect;
 			if (width > 0 && height > 0) {
-				const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
 				const measured = Math.max(width, height);
-				const s = Math.min(dpr, 512 / measured);
+				const s = Math.min(1, maxDim / measured);
 				const newW = Math.max(32, Math.floor(width * s));
 				const newH = Math.max(32, Math.floor(height * s));
 				if (newW !== canvasWidth || newH !== canvasHeight) {
 					canvasWidth = newW;
 					canvasHeight = newH;
 					needsResize = true;
+					scheduleRender();
 				}
 			}
 		});
@@ -517,8 +547,10 @@
 			const entry = entries[0];
 			isVisible = entry ? entry.isIntersecting : true;
 			if (isVisible && !document.hidden) {
+				scheduleRender();
+			} else if (animId) {
 				cancelAnimationFrame(animId);
-				animId = requestAnimationFrame(render);
+				animId = 0;
 			}
 		});
 		obs.observe(canvasEl);
@@ -526,10 +558,12 @@
 		const onVisibility = () => {
 			docHidden = document.hidden;
 			if (document.hidden) {
-				cancelAnimationFrame(animId);
+				if (animId) {
+					cancelAnimationFrame(animId);
+					animId = 0;
+				}
 			} else if (isVisible) {
-				cancelAnimationFrame(animId);
-				animId = requestAnimationFrame(render);
+				scheduleRender();
 			}
 		};
 		document.addEventListener('visibilitychange', onVisibility);
@@ -537,13 +571,16 @@
 		const onContextLost = (e: Event) => {
 			e.preventDefault();
 			webglFailed = true;
-			cancelAnimationFrame(animId);
+			if (animId) {
+				cancelAnimationFrame(animId);
+				animId = 0;
+			}
 		};
 		canvasEl.addEventListener('webglcontextlost', onContextLost);
 
 		if (src) updateImage(src);
 		if (!document.hidden) {
-			animId = requestAnimationFrame(render);
+			scheduleRender();
 		}
 
 		return () => {
