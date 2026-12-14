@@ -301,6 +301,7 @@
 				style="opacity: {Math.min(1, Math.max(0.55, appearance.fullscreenLightness * 1.35))}; filter: saturate({Math.round(Math.max(1.25, appearance.fullscreenSaturation) * 100)}%) contrast(1.12);"
 				intensity={appearance.fullscreenWarp}
 				speed={appearance.fullscreenSpeed}
+				blur={appearance.fullscreenBlur}
 			/>
 		{:else}
 			<img

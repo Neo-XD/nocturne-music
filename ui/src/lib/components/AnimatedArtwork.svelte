@@ -10,7 +10,8 @@
 		class: className = '',
 		style = '',
 		intensity = 1.0,
-		speed = 1.0
+		speed = 1.0,
+		blur = 24
 	}: {
 		src?: string | null;
 		alt?: string;
@@ -18,6 +19,7 @@
 		style?: string;
 		intensity?: number;
 		speed?: number;
+		blur?: number;
 	} = $props();
 
 	let canvasEl: HTMLCanvasElement | undefined = $state();
@@ -38,6 +40,9 @@
 	let currentTexture: WebGLTexture | null = null;
 	let nextTexture: WebGLTexture | null = null;
 	let dummyTexture: WebGLTexture | null = null;
+	let lastLoadedSource: HTMLImageElement | ImageBitmap | null = null;
+	let lastBakedBlur = -1;
+	let blurDebounce: ReturnType<typeof setTimeout> | undefined;
 	let textureMix = 1.0;
 	let currentSrc = '';
 	let animId = 0;
@@ -261,24 +266,52 @@
 		return tex;
 	}
 
-	function downscaleImg(img: HTMLImageElement): TexImageSource {
+	function downscaleImg(source: HTMLImageElement | ImageBitmap, blurPx = blur): TexImageSource {
 		const maxDim = 256;
-		const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || maxDim, img.naturalHeight || maxDim));
-		const w = Math.max(32, Math.round((img.naturalWidth || maxDim) * scale));
-		const h = Math.max(32, Math.round((img.naturalHeight || maxDim) * scale));
+		const srcW = source instanceof HTMLImageElement ? source.naturalWidth || maxDim : source.width || maxDim;
+		const srcH = source instanceof HTMLImageElement ? source.naturalHeight || maxDim : source.height || maxDim;
+		const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+		const w = Math.max(32, Math.round(srcW * scale));
+		const h = Math.max(32, Math.round(srcH * scale));
 		const c = document.createElement('canvas');
 		c.width = w;
 		c.height = h;
 		const ctx = c.getContext('2d');
 		if (ctx) {
-			// Pre-bake a smooth Gaussian blur once per track change instead of running a full-screen CSS blur every frame.
-			ctx.filter = 'blur(16px)';
-			// Overscan slightly so blurred edges never fade to transparent black.
-			const pad = Math.round(Math.max(w, h) * 0.14);
-			ctx.drawImage(img, -pad, -pad, w + pad * 2, h + pad * 2);
+			// Pre-bake a smooth Gaussian blur scaled to the 256px texture (0% per-frame GPU cost).
+			const scaledBlur = Math.max(0, blurPx * 0.45);
+			ctx.filter = scaledBlur > 0.5 ? `blur(${scaledBlur.toFixed(1)}px)` : 'none';
+			// Overscan proportionally so blurred edges never fade to transparent black.
+			const pad = scaledBlur > 0.5 ? Math.round(Math.min(w * 0.35, scaledBlur * 2.2)) : 0;
+			ctx.drawImage(source, -pad, -pad, w + pad * 2, h + pad * 2);
 			return c;
 		}
-		return img;
+		return source;
+	}
+
+	function setLoadedSource(source: HTMLImageElement | ImageBitmap) {
+		if (lastLoadedSource && lastLoadedSource !== source && 'close' in lastLoadedSource) {
+			try {
+				lastLoadedSource.close();
+			} catch {}
+		}
+		lastLoadedSource = source;
+		lastBakedBlur = blur;
+	}
+
+	function rebakeCurrentBlur(blurPx: number) {
+		if (!gl || !lastLoadedSource) return;
+		const tex = uploadTex(gl, downscaleImg(lastLoadedSource, blurPx));
+		if (!tex) return;
+		if (currentTexture) gl.deleteTexture(currentTexture);
+		currentTexture = tex;
+		if (nextTexture) {
+			gl.deleteTexture(nextTexture);
+			nextTexture = null;
+		}
+		textureMix = 1.0;
+		lastBakedBlur = blurPx;
+		scheduleRender();
 	}
 
 	function uploadTex(gl: WebGLRenderingContext, source: TexImageSource): WebGLTexture | null {
@@ -316,7 +349,8 @@
 					img.src = resolvedSrc;
 				});
 				if (!gl || !program || currentSrc !== reqSrc) return;
-				newTex = uploadTex(gl, downscaleImg(img));
+				setLoadedSource(img);
+				newTex = uploadTex(gl, downscaleImg(img, blur));
 			} else {
 				let fetchUrl = newSrc;
 				try {
@@ -325,12 +359,16 @@
 						const blob = await res.blob();
 						if (typeof createImageBitmap === 'function') {
 							const bitmap = await createImageBitmap(blob, {
-								resizeWidth: 512,
-								resizeHeight: 512,
+								resizeWidth: 256,
+								resizeHeight: 256,
 								resizeQuality: 'medium'
 							});
-							if (!gl || !program || currentSrc !== reqSrc) return;
-							newTex = uploadTex(gl, bitmap);
+							if (!gl || !program || currentSrc !== reqSrc) {
+								bitmap.close();
+								return;
+							}
+							setLoadedSource(bitmap);
+							newTex = uploadTex(gl, downscaleImg(bitmap, blur));
 						} else {
 							const blobUrl = URL.createObjectURL(blob);
 							const img = new Image();
@@ -341,7 +379,8 @@
 							});
 							URL.revokeObjectURL(blobUrl);
 							if (!gl || !program || currentSrc !== reqSrc) return;
-							newTex = uploadTex(gl, downscaleImg(img));
+							setLoadedSource(img);
+							newTex = uploadTex(gl, downscaleImg(img, blur));
 						}
 					}
 				} catch {}
@@ -357,7 +396,8 @@
 						img.src = newSrc;
 					});
 					if (!gl || !program || currentSrc !== reqSrc) return;
-					newTex = uploadTex(gl, downscaleImg(img));
+					setLoadedSource(img);
+					newTex = uploadTex(gl, downscaleImg(img, blur));
 				}
 			}
 
@@ -485,6 +525,17 @@
 		}
 	});
 
+	// Re-bake the pre-blurred texture when the user adjusts the blur radius slider.
+	$effect(() => {
+		const targetBlur = blur;
+		if (!lastLoadedSource || targetBlur === lastBakedBlur) return;
+		clearTimeout(blurDebounce);
+		blurDebounce = setTimeout(() => {
+			rebakeCurrentBlur(targetBlur);
+		}, 50);
+		return () => clearTimeout(blurDebounce);
+	});
+
 	// React to source image changes
 	$effect(() => {
 		if (src !== currentSrc) {
@@ -584,6 +635,13 @@
 		}
 
 		return () => {
+			clearTimeout(blurDebounce);
+			if (lastLoadedSource && 'close' in lastLoadedSource) {
+				try {
+					lastLoadedSource.close();
+				} catch {}
+			}
+			lastLoadedSource = null;
 			canvasEl?.removeEventListener('webglcontextlost', onContextLost);
 			document.removeEventListener('visibilitychange', onVisibility);
 			obs.disconnect();

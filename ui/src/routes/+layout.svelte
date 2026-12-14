@@ -280,6 +280,7 @@
 						style="opacity: {appearance.glassyLightness}; filter: saturate({Math.round(appearance.glassySaturation * 100)}%);"
 						intensity={appearance.glassyWarp}
 						speed={appearance.glassySpeed}
+						blur={appearance.glassyBlur}
 					/>
 				{:else if playback.now?.thumbnail}
 					<img
