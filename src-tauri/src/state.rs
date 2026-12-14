@@ -1225,6 +1225,15 @@ impl AppState {
                 }
             }
         }
+        self.resolve_standard_stream(video_id, is_upload).await
+    }
+
+    /// Resolve the standard YouTube Music stream via cache or orchestrator, bypassing addons.
+    async fn resolve_standard_stream(
+        &self,
+        video_id: &str,
+        is_upload: bool,
+    ) -> Result<PlaybackData, ResolveError> {
         // Serialize concurrent resolves for the same id so later callers hit the cache.
         let turn = resolve_turn(&self.resolving, video_id);
         let _turn = turn.lock().await;
@@ -2650,42 +2659,52 @@ impl AppState {
         };
         let item = item.ok_or_else(|| "No track is currently playing".to_string())?;
 
-        let dur_secs = item.duration.as_deref().and_then(|d| {
-            let parts: Vec<&str> = d.split(':').collect();
-            if parts.len() == 2 {
-                let m: f64 = parts[0].parse().ok()?;
-                let s: f64 = parts[1].parse().ok()?;
-                Some(m * 60.0 + s)
-            } else if parts.len() == 3 {
-                let h: f64 = parts[0].parse().ok()?;
-                let m: f64 = parts[1].parse().ok()?;
-                let s: f64 = parts[2].parse().ok()?;
-                Some(h * 3600.0 + m * 60.0 + s)
-            } else {
-                d.parse().ok()
-            }
-        });
+        let is_standard = target_tier.eq_ignore_ascii_case("STANDARD");
+        let mut data = if is_standard {
+            self.resolve_standard_stream(&item.video_id, item.is_upload)
+                .await
+                .map_err(|e| format!("Failed to fetch standard stream: {}", e))?
+        } else {
+            let dur_secs = item.duration.as_deref().and_then(|d| {
+                let parts: Vec<&str> = d.split(':').collect();
+                if parts.len() == 2 {
+                    let m: f64 = parts[0].parse().ok()?;
+                    let s: f64 = parts[1].parse().ok()?;
+                    Some(m * 60.0 + s)
+                } else if parts.len() == 3 {
+                    let h: f64 = parts[0].parse().ok()?;
+                    let m: f64 = parts[1].parse().ok()?;
+                    let s: f64 = parts[2].parse().ok()?;
+                    Some(h * 3600.0 + m * 60.0 + s)
+                } else {
+                    d.parse().ok()
+                }
+            });
 
-        let hq_stream = crate::addons::resolve_from_addons_waterfall(
-            &self.db,
-            &item.title,
-            &item.artists,
-            item.album.as_deref(),
-            dur_secs,
-            target_tier,
-            Some(&item.video_id),
-        )
-        .await;
-
-        let Some(mut data) = hq_stream else {
-            return Err(
+            crate::addons::resolve_from_addons_waterfall(
+                &self.db,
+                &item.title,
+                &item.artists,
+                item.album.as_deref(),
+                dur_secs,
+                target_tier,
+                Some(&item.video_id),
+            )
+            .await
+            .ok_or_else(|| {
                 "Failed to fetch HQ track, it is unavailable on the selected addons".to_string()
-            );
+            })?
         };
 
         data.video_id = item.video_id.clone();
         let stream_url = mpv_stream_url(&data);
-        let quality_label = data.audio_quality.clone().unwrap_or_else(|| "Lossless".to_string());
+        let quality_label = data.audio_quality.clone().unwrap_or_else(|| {
+            if is_standard {
+                "Standard".to_string()
+            } else {
+                "Lossless".to_string()
+            }
+        });
         let was_playing = self.is_playing();
         let resume_pos = self.current_position().max(current_pos);
 
@@ -2696,7 +2715,7 @@ impl AppState {
             (resume_pos > 0.25).then_some(resume_pos),
             &[],
         ) {
-            return Err(format!("Player failed to load HQ stream: {}", e));
+            return Err(format!("Player failed to load stream: {}", e));
         }
         let _ = if was_playing { self.player.play() } else { self.player.pause() };
 

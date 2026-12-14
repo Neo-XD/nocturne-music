@@ -26,7 +26,8 @@
 		BookmarkMinus02Icon,
 		Cancel01Icon,
 		Download01Icon,
-		SparklesIcon
+		SparklesIcon,
+		ArrowTurnBackwardIcon
 	} from '@hugeicons/core-free-icons';
 	import * as api from '$lib/api';
 	import type { SongItem } from '$lib/api';
@@ -135,6 +136,25 @@
 	// thing, so those items don't show. Queue, shortcuts and go-to-album work normally.
 	const isLocal = $derived(api.isLocalId(song.video_id));
 	const canUpgradeQuality = $derived(!isLocal && playback.now?.videoId === song.video_id);
+	const isUpgradedStream = $derived(
+		canUpgradeQuality &&
+			/\b(LOSSLESS|HI-RES|ATMOS|FLAC)\b/i.test(playback.now?.audioQuality ?? '')
+	);
+
+	async function returnToStandardStream() {
+		try {
+			const res = await api.upgradePlaybackQuality('STANDARD');
+			toast.success(`Returned to standard audio (${res})`);
+		} catch (err: unknown) {
+			const msg =
+				typeof err === 'string'
+					? err
+					: err instanceof Error
+						? err.message
+						: 'Failed to return to standard audio stream';
+			toast.error(msg);
+		}
+	}
 </script>
 
 <button
@@ -345,6 +365,14 @@
 			>
 				<HugeiconsIcon icon={SparklesIcon} class="h-4 w-4 text-primary" /> Upgrade quality
 			</button>
+			{#if isUpgradedStream}
+				<button
+					class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
+					onclick={(e) => run(e, returnToStandardStream)}
+				>
+					<HugeiconsIcon icon={ArrowTurnBackwardIcon} class="h-4 w-4" /> Return to standard audio
+				</button>
+			{/if}
 		{/if}
 		{#if linksOnly}
 			<button

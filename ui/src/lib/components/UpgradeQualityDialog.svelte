@@ -41,6 +41,13 @@
 			description: 'Bit-perfect CD quality 16-bit / 44.1 kHz FLAC. Full uncompressed acoustic fidelity.',
 			badge: '16-bit Lossless',
 			badgeColor: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+		},
+		{
+			id: 'STANDARD',
+			label: 'Standard Stream',
+			description: 'Return to the normal YouTube Music audio stream at the current timestamp.',
+			badge: 'Standard YTM',
+			badgeColor: 'bg-muted text-muted-foreground border-border/80'
 		}
 	];
 
@@ -49,16 +56,27 @@
 
 	const isOpen = $derived(ui.upgradeQualityOpen);
 	const currentSong = $derived(playback.now);
+	const isReturningStandard = $derived(selectedTier === 'STANDARD');
 
 	async function confirmUpgrade() {
 		if (upgrading || !currentSong) return;
 		upgrading = true;
 		try {
 			const res = await api.upgradePlaybackQuality(selectedTier);
-			toast.success(`Upgraded playback to ${res}`);
+			toast.success(
+				selectedTier === 'STANDARD'
+					? `Returned to standard audio (${res})`
+					: `Upgraded playback to ${res}`
+			);
 			closeUpgradeQuality();
 		} catch (err: any) {
-			const msg = typeof err === 'string' ? err : err?.message || 'Failed to fetch HQ track, it is unavailable on the selected addons';
+			const msg =
+				typeof err === 'string'
+					? err
+					: err?.message ||
+						(selectedTier === 'STANDARD'
+							? 'Failed to return to standard audio stream'
+							: 'Failed to fetch HQ track, it is unavailable on the selected addons');
 			toast.error(msg);
 			closeUpgradeQuality();
 		} finally {
@@ -93,7 +111,12 @@
 				<div class="min-w-0 flex-1">
 					<div class="flex items-center gap-1.5 text-primary font-semibold text-xs tracking-wide uppercase">
 						<HugeiconsIcon icon={SparklesIcon} class="h-3.5 w-3.5" />
-						<span>Upgrade Quality</span>
+						<span>Audio Quality</span>
+						{#if currentSong?.audioQuality}
+							<span class="ml-auto rounded px-1.5 py-0.5 text-[9px] font-mono font-semibold bg-muted/60 text-muted-foreground border border-border/60 normal-case">
+								{currentSong.audioQuality}
+							</span>
+						{/if}
 					</div>
 					<Dialog.Title class="mt-0.5 truncate text-sm font-bold text-foreground">
 						{currentSong?.title ?? 'Current Track'}
@@ -165,10 +188,10 @@
 			>
 				{#if upgrading}
 					<HugeiconsIcon icon={Loading03Icon} class="h-3.5 w-3.5 animate-spin" />
-					<span>Upgrading...</span>
+					<span>{isReturningStandard ? 'Switching...' : 'Upgrading...'}</span>
 				{:else}
 					<HugeiconsIcon icon={SparklesIcon} class="h-3.5 w-3.5" />
-					<span>Upgrade Stream</span>
+					<span>{isReturningStandard ? 'Switch Stream' : 'Upgrade Stream'}</span>
 				{/if}
 			</Button>
 		</div>
