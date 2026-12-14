@@ -304,17 +304,27 @@
 			<Sidebar />
 			<div class="relative flex flex-1 min-w-0 flex-col overflow-hidden">
 				{#if prefs.appLayout === 'applemusic'}
-					<!-- Concave top-left & bottom-left corner fillets extending the sidebar into the content curve without creating a backdrop-filter root -->
+					<!-- Concave SVG corner fillets + continuous left border connecting sidebar to content without a backdrop-filter root -->
+					<svg
+						aria-hidden="true"
+						viewBox="0 0 22 22"
+						class="pointer-events-none absolute top-0 left-0 z-30 h-[22px] w-[22px]"
+					>
+						<path d="M0,0 L22,0 A22,22 0 0,0 0,22 Z" class="fill-sidebar/85 dark:fill-[#0d0d10]/85" />
+						<path d="M22,0.5 A21.5,21.5 0 0,0 0.5,22" fill="none" stroke-width="1" class="stroke-border/60 dark:stroke-white/[0.12]" />
+					</svg>
 					<div
 						aria-hidden="true"
-						class="pointer-events-none absolute top-0 left-0 z-30 size-[22px] bg-sidebar/80 dark:bg-[#0d0d10]/80"
-						style="-webkit-mask-image: radial-gradient(circle at 100% 100%, transparent 21.5px, black 22px); mask-image: radial-gradient(circle at 100% 100%, transparent 21.5px, black 22px);"
+						class="pointer-events-none absolute top-[22px] bottom-[22px] left-0 z-30 w-px bg-border/60 dark:bg-white/[0.12]"
 					></div>
-					<div
+					<svg
 						aria-hidden="true"
-						class="pointer-events-none absolute bottom-0 left-0 z-30 size-[22px] bg-sidebar/80 dark:bg-[#0d0d10]/80"
-						style="-webkit-mask-image: radial-gradient(circle at 100% 0%, transparent 21.5px, black 22px); mask-image: radial-gradient(circle at 100% 0%, transparent 21.5px, black 22px);"
-					></div>
+						viewBox="0 0 22 22"
+						class="pointer-events-none absolute bottom-0 left-0 z-30 h-[22px] w-[22px]"
+					>
+						<path d="M0,22 L22,22 A22,22 0 0,1 0,0 Z" class="fill-sidebar/85 dark:fill-[#0d0d10]/85" />
+						<path d="M0.5,0 A21.5,21.5 0 0,0 22,21.5" fill="none" stroke-width="1" class="stroke-border/60 dark:stroke-white/[0.12]" />
+					</svg>
 				{/if}
 
 			<!-- dragScroll: dragging a card up to home's Shortcuts grid has to be possible from anywhere in

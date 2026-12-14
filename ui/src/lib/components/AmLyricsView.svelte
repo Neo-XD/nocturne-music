@@ -34,7 +34,6 @@
 	// Hide am-lyrics' built-in header toolbar and keep footer in layout so scroll range stays intact.
 	const HIDE_CHROME =
 		'.lyrics-header { display: none !important; }' +
-		'.lyrics-container { padding-top: 20px !important; }' +
 		'.lyrics-footer { visibility: hidden !important; pointer-events: none !important; }';
 
 	const FAR_LINES =
@@ -42,10 +41,10 @@
 		':not(.prev-2):not(.prev-3):not(.next-2):not(.next-3):not(.lyrics-gap) { opacity: 0.46; }';
 
 	const SIZING =
-		':host([data-full]) .lyrics-container { --lyplus-font-size-base: clamp(26px, 2.4vw, 40px); --lyplus-font-size-subtext: 0.52em; --am-lyrics-line-height: 1.22; --am-lyrics-line-spacing: 0.7em; --lyrics-scroll-padding-top: 30%; --am-lyrics-inline-padding: 28px; }' +
-		':host([data-compact]) .lyrics-container { --lyplus-font-size-base: 14px; --lyplus-font-size-subtext: 0.68em; --am-lyrics-line-height: 1.3; --am-lyrics-line-spacing: 0.55em; --lyrics-scroll-padding-top: 28%; --am-lyrics-inline-padding: 8px; scrollbar-width: none; }' +
+		':host([data-full]) .lyrics-container { --lyplus-font-size-base: clamp(26px, 2.4vw, 40px); --lyplus-font-size-subtext: 0.52em; --am-lyrics-line-height: 1.22; --am-lyrics-line-spacing: 0.7em; --lyrics-scroll-padding-top: 46%; --am-lyrics-inline-padding: 28px; padding-top: 44vh !important; padding-bottom: 44vh !important; }' +
+		':host([data-compact]) .lyrics-container { --lyplus-font-size-base: 14px; --lyplus-font-size-subtext: 0.68em; --am-lyrics-line-height: 1.3; --am-lyrics-line-spacing: 0.55em; --lyrics-scroll-padding-top: 45%; --am-lyrics-inline-padding: 8px; padding-top: 30vh !important; padding-bottom: 30vh !important; scrollbar-width: none; }' +
 		':host([data-compact]) .lyrics-container::-webkit-scrollbar { display: none; }' +
-		':host(:not([data-full]):not([data-compact])) .lyrics-container { --lyplus-font-size-base: 21px; --lyplus-font-size-subtext: 0.54em; --am-lyrics-line-height: 1.25; --am-lyrics-line-spacing: 0.65em; --lyrics-scroll-padding-top: 28%; --am-lyrics-inline-padding: 16px; }' +
+		':host(:not([data-full]):not([data-compact])) .lyrics-container { --lyplus-font-size-base: 21px; --lyplus-font-size-subtext: 0.54em; --am-lyrics-line-height: 1.25; --am-lyrics-line-spacing: 0.65em; --lyrics-scroll-padding-top: 46%; --am-lyrics-inline-padding: 16px; padding-top: 38vh !important; padding-bottom: 38vh !important; }' +
 		'.lyrics-romanization-container { font-size: var(--lyplus-font-size-subtext, 0.52em) !important; font-weight: 500; opacity: 0.75; padding-top: 0.16em !important; }' +
 		'.romanized-line { font-size: var(--lyplus-font-size-subtext, 0.52em) !important; opacity: 0.72; }';
 

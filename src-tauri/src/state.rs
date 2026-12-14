@@ -2686,16 +2686,19 @@ impl AppState {
         data.video_id = item.video_id.clone();
         let stream_url = mpv_stream_url(&data);
         let quality_label = data.audio_quality.clone().unwrap_or_else(|| "Lossless".to_string());
+        let was_playing = self.is_playing();
+        let resume_pos = self.current_position().max(current_pos);
 
-        if let Err(e) = self.player.load(
+        if let Err(e) = self.player.load_with_start(
             &stream_url,
             &data.headers,
             self.effective_loudness_gain(data.loudness_db),
+            (resume_pos > 0.25).then_some(resume_pos),
+            &[],
         ) {
             return Err(format!("Player failed to load HQ stream: {}", e));
         }
-        let _ = self.player.seek(current_pos);
-        let _ = self.player.play();
+        let _ = if was_playing { self.player.play() } else { self.player.pause() };
 
         {
             let mut q = self.queue.lock().await;
@@ -3498,16 +3501,15 @@ impl AppState {
             }
             let was_playing = me.is_playing();
             let pos = me.current_position();
-            if let Err(e) = me.player.load(
+            if let Err(e) = me.player.load_with_start(
                 &stream_url,
                 &data.headers,
                 me.effective_loudness_gain(data.loudness_db),
+                (pos > 0.25).then_some(pos),
+                &[],
             ) {
                 tracing::warn!(error = %e, "background HQ upgrade load failed");
                 return;
-            }
-            if pos > 0.25 {
-                let _ = me.player.seek(pos);
             }
             let _ = if was_playing { me.player.play() } else { me.player.pause() };
             {
