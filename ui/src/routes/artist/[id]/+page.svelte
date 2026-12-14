@@ -13,8 +13,12 @@
 		BookmarkAdd02Icon,
 		BookmarkCheck02Icon,
 		ArrowRight01Icon,
+		ArrowUp01Icon,
+		ArrowDown01Icon,
 		Cancel01Icon
 	} from '@hugeicons/core-free-icons';
+	import Hls from 'hls.js';
+	import { appearance } from '$lib/theme.svelte';
 	import MediaCardSkeleton from '$lib/components/MediaCardSkeleton.svelte';
 	import TrackRow from '$lib/components/TrackRow.svelte';
 	import TrackRowSkeleton from '$lib/components/TrackRowSkeleton.svelte';
@@ -42,6 +46,11 @@
 	import { anchorMenu, fitMenu, NO_ANCHOR } from '$lib/menu';
 
 	let artist = $state<ArtistPage | null>(null);
+	let appleArt = $state<api.AppleArtistArt | null>(null);
+	let logoFailed = $state(false);
+	let videoEl = $state<HTMLVideoElement | null>(null);
+	let videoReady = $state(false);
+	let bannerExpanded = $state(false);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
 	let expanded = $state(false);
@@ -53,14 +62,42 @@
 	const nowId = $derived(playback.now?.videoId);
 	// Saved to the library on this machine (the signed-out counterpart of subscribing).
 	const savedHere = $derived(isSaved(id));
+	const heroImage = $derived(appleArt?.heroUrl || artist?.thumbnail || null);
+	const artistVideoUrl = $derived(!appearance.reduceMotion ? (appleArt?.videoUrl ?? null) : null);
+
+	function fetchArtistVisuals(cid: string, a: ArtistPage) {
+		if (!a.name) return;
+		const titles: string[] = [];
+		for (const s of a.topSongs.slice(0, 12)) {
+			if (s.title) titles.push(s.title);
+		}
+		for (const sec of a.sections) {
+			for (const item of sec.items.slice(0, 8)) {
+				if (item.title) titles.push(item.title);
+			}
+		}
+		void api
+			.getAppleArtistArt(a.name, titles)
+			.then((res) => {
+				if (cid !== id) return;
+				appleArt = res;
+				logoFailed = false;
+			})
+			.catch(() => {});
+	}
 
 	async function load(cid: string) {
 		const key = `artist:${cid}`;
 		const hit = getCached<ArtistPage>(key);
+		appleArt = null;
+		logoFailed = false;
+		videoReady = false;
+		bannerExpanded = false;
 		if (hit) {
 			artist = hit;
 			subscribed = hit.subscribed;
 			loading = false;
+			fetchArtistVisuals(cid, hit);
 		} else {
 			loading = true;
 			artist = null;
@@ -73,11 +110,67 @@
 			artist = fresh;
 			subscribed = fresh.subscribed;
 			putCached(key, fresh);
+			fetchArtistVisuals(cid, fresh);
 		} catch (e) {
 			if (cid !== id) return;
 			if (!hit) error = String(e);
 		} finally {
 			if (cid === id) loading = false;
+		}
+	}
+
+	// Attach Apple Music HLS / MP4 looping video to the hero <video> element.
+	$effect(() => {
+		const el = videoEl;
+		const url = artistVideoUrl;
+		videoReady = false;
+		if (!el || !url) return;
+
+		let hls: Hls | null = null;
+		const onPlaying = () => (videoReady = true);
+		const onVis = () => {
+			if (document.hidden) el.pause();
+			else void el.play().catch(() => {});
+		};
+		el.addEventListener('playing', onPlaying);
+		document.addEventListener('visibilitychange', onVis);
+
+		if (url.includes('.m3u8') && Hls.isSupported()) {
+			hls = new Hls({
+				enableWorker: false,
+				lowLatencyMode: false,
+				maxBufferLength: 10
+			});
+			hls.loadSource(url);
+			hls.attachMedia(el);
+			hls.on(Hls.Events.MANIFEST_PARSED, () => {
+				if (!document.hidden) void el.play().catch(() => {});
+			});
+		} else {
+			el.src = url;
+			if (!document.hidden) void el.play().catch(() => {});
+		}
+
+		return () => {
+			el.removeEventListener('playing', onPlaying);
+			document.removeEventListener('visibilitychange', onVis);
+			if (hls) {
+				hls.destroy();
+			} else {
+				el.removeAttribute('src');
+				el.load();
+			}
+		};
+	});
+
+	// Scrolling up past the top expands the hero banner to showcase artwork/video; scrolling down collapses it.
+	function onHeroWheel(e: WheelEvent) {
+		const scroller = (e.currentTarget as HTMLElement | null)?.closest('main');
+		const atTop = !scroller || scroller.scrollTop <= 4;
+		if (e.deltaY < -18 && atTop && !bannerExpanded) {
+			bannerExpanded = true;
+		} else if (e.deltaY > 18 && bannerExpanded) {
+			bannerExpanded = false;
 		}
 	}
 
@@ -187,15 +280,70 @@
 	<div class="p-6"><ErrorState message={error} onRetry={() => load(id)} /></div>
 {:else if artist}
 	<!-- Hero -->
-	<div class="content-in relative flex min-h-[45vh] flex-col justify-end overflow-hidden">
-		{#if artist.thumbnail}
-			<img src={artist.thumbnail} alt="" class="absolute inset-0 h-full w-full object-cover" />
+	<div
+		onwheel={onHeroWheel}
+		class="content-in relative flex flex-col justify-end overflow-hidden transition-[min-height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {bannerExpanded
+			? 'min-h-[78vh]'
+			: 'min-h-[52vh]'}"
+		style={appleArt?.background ? `background-color: ${appleArt.background};` : undefined}
+	>
+		{#if heroImage}
+			<img
+				src={heroImage}
+				alt=""
+				class="absolute inset-0 h-full w-full object-cover object-top transition-transform duration-700 ease-out {bannerExpanded
+					? 'scale-100'
+					: 'scale-[1.03]'}"
+			/>
+		{/if}
+		{#if artistVideoUrl}
+			<video
+				bind:this={videoEl}
+				muted
+				loop
+				playsinline
+				autoplay
+				class="pointer-events-none absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-700 {videoReady
+					? 'opacity-100'
+					: 'opacity-0'}"
+			></video>
 		{/if}
 		<div
-			class="absolute inset-0 bg-gradient-to-t from-background via-background/60 to-background/10"
+			class="pointer-events-none absolute inset-0 transition-opacity duration-500 {bannerExpanded
+				? 'bg-gradient-to-t from-background via-background/25 to-transparent'
+				: 'bg-gradient-to-t from-background via-background/55 to-background/10'}"
 		></div>
+
+		<!-- Expand / collapse banner button -->
+		{#if heroImage || artistVideoUrl}
+			<button
+				type="button"
+				onclick={() => (bannerExpanded = !bannerExpanded)}
+				class="absolute top-4 right-5 z-10 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-black/35 px-3 py-1.5 text-xs font-medium text-white/90 backdrop-blur-md transition hover:bg-black/55"
+				title={bannerExpanded ? 'Collapse artist banner' : 'Expand artist banner (or scroll up at top)'}
+			>
+				<HugeiconsIcon
+					icon={ArrowDown01Icon}
+					altIcon={ArrowUp01Icon}
+					showAlt={bannerExpanded}
+					class="h-3.5 w-3.5"
+				/>
+				<span>{bannerExpanded ? 'Collapse banner' : 'View banner'}</span>
+			</button>
+		{/if}
+
 		<div class="relative max-w-3xl p-8">
-			<h1 class="font-heading text-5xl font-bold tracking-tight drop-shadow-lg">{artist.name}</h1>
+			{#if appleArt?.logoUrl && !logoFailed}
+				<h1 class="sr-only">{artist.name}</h1>
+				<img
+					src={appleArt.logoUrl}
+					alt={artist.name}
+					onerror={() => (logoFailed = true)}
+					class="max-h-24 max-w-[min(460px,82%)] object-contain object-left drop-shadow-[0_4px_20px_rgba(0,0,0,0.6)] sm:max-h-28"
+				/>
+			{:else}
+				<h1 class="font-heading text-5xl font-bold tracking-tight drop-shadow-lg">{artist.name}</h1>
+			{/if}
 			{#if artist.subscribers || artist.monthlyListeners}
 				<p class="mt-2 text-sm text-muted-foreground">
 					{#if artist.subscribers}{artist.subscribers}{/if}

@@ -3614,6 +3614,268 @@ pub async fn karaoke_set_cache_limit_mb(
         .map_err(|e| e.to_string())
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppleArtistArt {
+    pub hero_url: String,
+    pub logo_url: Option<String>,
+    pub logo_aspect: f32,
+    pub video_url: Option<String>,
+    pub background: Option<String>,
+    pub accent: Option<String>,
+    pub key_color: Option<String>,
+}
+
+fn normalize_artist_key(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+fn fill_apple_image_url(template: &str, w: u32, h: u32, fmt: &str) -> Option<String> {
+    if !template.contains("{w}") {
+        return None;
+    }
+    Some(
+        template
+            .replace("{w}", &w.to_string())
+            .replace("{h}", &h.to_string())
+            .replace("{c}", "bb")
+            .replace("{f}", fmt),
+    )
+}
+
+fn parse_apple_hex(val: Option<&str>) -> Option<String> {
+    let v = val?.trim();
+    if v.len() == 6 && v.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(format!("#{}", v.to_lowercase()))
+    } else {
+        None
+    }
+}
+
+fn find_apple_artist_header(
+    node: &serde_json::Value,
+) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    match node {
+        serde_json::Value::Array(arr) => {
+            for child in arr {
+                if let Some(found) = find_apple_artist_header(child) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        serde_json::Value::Object(map) => {
+            if map.contains_key("artistLogo") {
+                return Some(map);
+            }
+            for child in map.values() {
+                if let Some(found) = find_apple_artist_header(child) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn parse_apple_artist_html(html: &str) -> Option<AppleArtistArt> {
+    let marker = html.find("id=\"serialized-server-data\"")?;
+    let start = html[marker..].find('>')? + marker + 1;
+    let end = html[start..].find("</script>")? + start;
+    let parsed: serde_json::Value = serde_json::from_str(&html[start..end]).ok()?;
+    let header = find_apple_artist_header(&parsed)?;
+
+    let logo =
+        header.get("artistLogo").and_then(|v| v.get("dictionary")).and_then(|v| v.as_object());
+    let hero = header
+        .get("artwork")
+        .or_else(|| header.get("colorBackdropArtwork"))
+        .and_then(|v| v.get("dictionary"))
+        .and_then(|v| v.as_object())?;
+
+    let hero_w = hero.get("width").and_then(|v| v.as_u64()).filter(|&w| w > 0)? as u32;
+    let hero_h = hero.get("height").and_then(|v| v.as_u64()).filter(|&h| h > 0)? as u32;
+    let hero_tpl = hero.get("url").and_then(|v| v.as_str())?;
+    let hero_url = fill_apple_image_url(
+        hero_tpl,
+        1400,
+        (1400u64 * hero_h as u64 / hero_w as u64) as u32,
+        "jpg",
+    )?;
+
+    let (logo_url, logo_aspect) = if let Some(l) = logo {
+        let lw = l.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        let lh = l.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        let ltpl = l.get("url").and_then(|v| v.as_str()).unwrap_or("");
+        if lw > 0 && lh > 0 {
+            (
+                fill_apple_image_url(ltpl, 1000, (1000u64 * lh as u64 / lw as u64) as u32, "png"),
+                lw as f32 / lh as f32,
+            )
+        } else {
+            (None, 1.0)
+        }
+    } else {
+        (None, 1.0)
+    };
+
+    let video_dict =
+        header.get("videoArtwork").and_then(|v| v.get("dictionary")).and_then(|v| v.as_object());
+    let clip = video_dict.and_then(|d| {
+        d.get("motionArtistWide16x9")
+            .or_else(|| d.get("motionArtistSquare1x1"))
+            .or_else(|| d.values().find(|v| v.get("video").and_then(|s| s.as_str()).is_some()))
+            .and_then(|v| v.as_object())
+    });
+    let video_url = clip
+        .and_then(|c| c.get("video"))
+        .and_then(|v| v.as_str())
+        .filter(|u| u.starts_with("http"))
+        .map(str::to_owned);
+
+    let colours = clip
+        .filter(|_| video_url.is_some())
+        .and_then(|c| c.get("previewFrame"))
+        .and_then(|v| v.as_object())
+        .unwrap_or(hero);
+    let background = parse_apple_hex(colours.get("bgColor").and_then(|v| v.as_str()))
+        .or_else(|| parse_apple_hex(hero.get("bgColor").and_then(|v| v.as_str())));
+    let accent = parse_apple_hex(colours.get("textColor1").and_then(|v| v.as_str()))
+        .or_else(|| background.clone());
+    let key_color = parse_apple_hex(header.get("keyColor").and_then(|v| v.as_str()));
+
+    Some(AppleArtistArt {
+        hero_url,
+        logo_url,
+        logo_aspect,
+        video_url,
+        background,
+        accent,
+        key_color,
+    })
+}
+
+/// Fetches Apple Music's artist hero photo, transparent nameplate logo, and animated video clip.
+#[tauri::command]
+pub async fn get_apple_artist_art(
+    artist_name: String,
+    known_titles: Vec<String>,
+) -> Result<Option<AppleArtistArt>, String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<AppleArtistArt>>>> = OnceLock::new();
+
+    let key = normalize_artist_key(&artist_name);
+    if key.is_empty() {
+        return Ok(None);
+    }
+
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(hit) = guard.get(&key) {
+            return Ok(hit.clone());
+        }
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let search_resp = client
+        .get("https://itunes.apple.com/search")
+        .query(&[("term", artist_name.as_str()), ("entity", "musicArtist"), ("limit", "5")])
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !search_resp.status().is_success() {
+        return Ok(None);
+    }
+    let search_json: serde_json::Value = search_resp.json().await.map_err(|e| e.to_string())?;
+    let results =
+        search_json.get("results").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+
+    let known_keys: std::collections::HashSet<String> =
+        known_titles.iter().map(|t| normalize_artist_key(t)).filter(|k| k.len() >= 3).collect();
+
+    let exact_matches: Vec<&serde_json::Value> = results
+        .iter()
+        .filter(|r| {
+            r.get("artistName")
+                .and_then(|v| v.as_str())
+                .map(|n| normalize_artist_key(n) == key)
+                .unwrap_or(false)
+        })
+        .collect();
+
+    let mut chosen_url: Option<String> = None;
+    for r in &exact_matches {
+        let Some(artist_id) = r.get("artistId").and_then(|v| v.as_u64()) else {
+            continue;
+        };
+        if exact_matches.len() > 1 && !known_keys.is_empty() {
+            // Disambiguate same-named artists by checking whether their iTunes catalogue shares a track title.
+            if let Ok(resp) = client
+                .get("https://itunes.apple.com/lookup")
+                .query(&[
+                    ("id", artist_id.to_string()),
+                    ("entity", "song".to_string()),
+                    ("limit", "15".to_string()),
+                ])
+                .send()
+                .await
+            {
+                if let Ok(json) = resp.json::<serde_json::Value>().await {
+                    let shares = json
+                        .get("results")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter().any(|item| {
+                                item.get("trackName")
+                                    .and_then(|v| v.as_str())
+                                    .map(|t| known_keys.contains(&normalize_artist_key(t)))
+                                    .unwrap_or(false)
+                            })
+                        })
+                        .unwrap_or(false);
+                    if !shares {
+                        continue;
+                    }
+                }
+            }
+        }
+        chosen_url = r
+            .get("artistLinkUrl")
+            .and_then(|v| v.as_str())
+            .map(|u| u.split('?').next().unwrap_or(u).to_owned())
+            .filter(|u| !u.is_empty())
+            .or_else(|| Some(format!("https://music.apple.com/us/artist/{artist_id}")));
+        break;
+    }
+
+    let art = if let Some(page_url) = chosen_url {
+        match client.get(&page_url).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                resp.text().await.ok().and_then(|html| parse_apple_artist_html(&html))
+            }
+            _ => return Ok(None),
+        }
+    } else {
+        None
+    };
+
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 64 {
+            guard.clear();
+        }
+        guard.insert(key, art.clone());
+    }
+    Ok(art)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

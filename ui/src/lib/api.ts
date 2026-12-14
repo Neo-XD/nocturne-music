@@ -1304,6 +1304,19 @@ export const showDownloadedFile = (path: string) =>
 export const onDownloadProgress = (cb: (p: DownloadProgress) => void): Promise<UnlistenFn> =>
 	listen<DownloadProgress>('download-progress', (e) => cb(e.payload));
 
+export interface AppleArtistArt {
+	heroUrl: string;
+	logoUrl: string | null;
+	logoAspect: number;
+	videoUrl: string | null;
+	background: string | null;
+	accent: string | null;
+	keyColor: string | null;
+}
+
+export const getAppleArtistArt = (artistName: string, knownTitles: string[] = []) =>
+	invoke<AppleArtistArt | null>('get_apple_artist_art', { artistName, knownTitles });
+
 export interface CustomLyricProvider {
 	id: string;
 	name: string;
