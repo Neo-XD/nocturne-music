@@ -315,8 +315,8 @@
 		style="background: radial-gradient(120% 120% at 50% 15%, color-mix(in srgb, var(--primary) 45%, transparent) 0%, transparent 65%), radial-gradient(90% 90% at 85% 85%, color-mix(in srgb, var(--primary) 25%, transparent) 0%, transparent 70%);"
 	></div>
 
-	<!-- Top Header Bar (Minimizes smoothly after 3s idle in both layouts; tight top padding) -->
-	{#if !isSpotifyLayout || userShowPanel}
+	<!-- Top Header Bar (Nocturne layout only; Spotify layout uses its own slide-up dock with zero redundancy) -->
+	{#if !isSpotifyLayout}
 		<header
 			class="relative z-20 flex shrink-0 items-center justify-between px-6 sm:px-10 xl:px-14 transition-all duration-300 ease-out {!controlsVisible
 				? 'max-h-0 py-0 opacity-0 -translate-y-3 overflow-hidden pointer-events-none'
@@ -408,268 +408,20 @@
 
 	<!-- Main Content Area -->
 	<div class="relative z-10 flex min-h-0 flex-1 w-full overflow-hidden">
-		{#if !isSpotifyLayout && userShowPanel}
-			<!-- Two-Column View (Cover & Controls Left, Lyrics or Queue Right) -->
-			<main class="mx-auto grid h-full w-full max-w-[100rem] min-h-0 grid-rows-[minmax(0,1fr)] gap-10 px-8 pb-6 sm:px-12 xl:gap-20 xl:px-16 lg:grid-cols-[minmax(20rem,0.85fr)_minmax(0,1.15fr)] items-center">
-				<!-- Left Section: Cover & Playback Transport -->
-				<section
-					class="relative flex w-full max-w-sm shrink-0 self-stretch flex-col items-center justify-center mx-auto pt-2 sm:pt-4 sm:max-w-md xl:max-w-[26rem]"
-					onwheel={wheelVolume}
-				>
-					<!-- Artwork Card: Click to Pause/Play + Scroll Volume + Canvas Support -->
-					<div
-						role="button"
-						tabindex="0"
-						onclick={() => handleTogglePause()}
-						onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleTogglePause()}
-						class="group/art relative w-full max-h-[44vh] max-w-[19rem] sm:max-w-[23rem] lg:max-w-[26rem] aspect-square overflow-hidden rounded-3xl ring-1 ring-white/10 shadow-2xl transition-transform duration-300 hover:scale-[1.01] cursor-pointer"
-						title={playback.paused ? 'Play' : 'Pause'}
-					>
-						{#if coverSrc}
-							<img
-								src={coverSrc}
-								alt={playback.now?.title ?? 'Album Art'}
-								class="h-full w-full object-cover transition duration-500 group-hover/art:scale-102"
-								in:fade={{ duration: 250 }}
-							/>
-							{#if prefs.animatedAlbumArt && canvasUrl}
-								<!-- svelte-ignore a11y_media_has_caption -->
-								<video
-									bind:this={canvasVideoEl}
-									src={canvasUrl}
-									autoplay
-									loop
-									muted
-									playsinline
-									onloadeddata={() => (canvasReady = true)}
-									oncanplay={() => (canvasReady = true)}
-									class="pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ease-out {canvasReady ? 'opacity-100' : 'opacity-0'} group-hover/art:scale-102"
-								></video>
-							{/if}
-						{:else}
-							<div class="flex h-full w-full items-center justify-center bg-muted text-muted-foreground/40">
-								<HugeiconsIcon icon={MusicNote01Icon} class="h-24 w-24" />
-							</div>
-						{/if}
-
-						<!-- Subtle play/pause hover overlay -->
-						<div class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 transition-opacity duration-200 group-hover/art:opacity-100">
-							<div class="flex h-12 w-12 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-md shadow-lg">
-								<HugeiconsIcon icon={playback.paused ? PlayIcon : PauseIcon} class="h-6 w-6 fill-current" />
-							</div>
-						</div>
-					</div>
-
-					<!-- Track Info & Metadata -->
-					<div class="mt-6 w-full text-left">
-						<div class="flex items-center justify-between gap-4">
-							<div class="min-w-0 flex-1">
-								<h2 class="font-heading text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground truncate">
-									{playback.now?.title ?? 'Nothing playing'}
-								</h2>
-								<div class="mt-1 flex items-center gap-2 text-sm sm:text-base font-medium text-muted-foreground">
-									{#if playback.now?.explicit}
-										<ExplicitIcon class="h-3.5 w-3.5 shrink-0" />
-									{/if}
-									<ArtistLine
-										runs={playback.now?.artistRuns}
-										text={playback.now?.artists ?? ''}
-										class="text-muted-foreground hover:text-foreground transition-colors"
-									/>
-									<AudioQualityBadge quality={playback.now?.audioQuality} size="sm" class="shrink-0" />
-								</div>
-							</div>
-
-							<!-- Like & 3-dot Menu (always kept visible even when idle) -->
-							{#if playback.now && !api.isLocalId(playback.now.videoId)}
-								<div class="flex items-center gap-1 shrink-0">
-									<Button
-										variant="ghost"
-										size="icon-sm"
-										onclick={toggleLike}
-										aria-label="Like track"
-										class="hover:text-foreground cursor-pointer"
-									>
-										<span
-											class="inline-flex"
-											class:animate-heart-pop={justLiked}
-											onanimationend={() => (justLiked = false)}
-										>
-											<HugeiconsIcon
-												icon={FavouriteIcon}
-												class="h-5 w-5 {playback.rating === 'like' ? 'fill-current text-primary' : 'text-muted-foreground'}"
-											/>
-										</span>
-									</Button>
-									{#if currentSong}
-										<TrackMenu
-											song={currentSong}
-											onAdd={() => openAddToPlaylist(currentSong)}
-											triggerClass="hover:text-foreground cursor-pointer"
-										/>
-									{/if}
-								</div>
-							{/if}
-						</div>
-
-						<!-- Auto-minimizing Seek, Transport & Volume (hidden after 3s idle) -->
-						<div
-							class="transition-all duration-300 ease-out {controlsVisible
-								? 'max-h-[280px] opacity-100 translate-y-0 pointer-events-auto'
-								: 'max-h-0 opacity-0 translate-y-3 overflow-hidden pointer-events-none'}"
-						>
-						<!-- Upstream-style Seek Scrubber -->
-						<div class="mt-6 w-full">
-							{#if prefs.waveformSeekbar}
-								<WaveformSeekbar
-									position={currentPos}
-									duration={durationNum || 0}
-									height={26}
-									barCount={72}
-									onSeek={(v) => (seekDrag = v)}
-									onCommit={(v) => {
-										seekDrag = null;
-										handleSeek(v);
-									}}
-								/>
-							{:else}
-								<input
-									type="range"
-									class="range theater-range w-full cursor-pointer"
-									style="--pct:{progressPct}%"
-									min="0"
-									max={durationNum || 0}
-									value={currentPos}
-									oninput={onSeekInput}
-									onchange={onSeekCommit}
-									aria-label="Seek position"
-								/>
-							{/if}
-							<div class="mt-2 flex justify-between text-xs font-medium tabular-nums text-muted-foreground">
-								<span>{fmt(currentPos)}</span>
-								<span>{playback.now?.duration ?? fmt(durationNum)}</span>
-							</div>
-						</div>
-
-						<!-- Playback Transport Controls -->
-						<div class="mt-4 flex items-center justify-center gap-4 sm:gap-6">
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								onclick={() => api.toggleShuffle()}
-								class="relative text-muted-foreground hover:text-foreground cursor-pointer"
-								aria-label="Shuffle"
-							>
-								<HugeiconsIcon icon={ShuffleIcon} class="h-4 w-4 {playback.queue.shuffle ? 'text-primary' : ''}" />
-								{#if playback.queue.shuffle}
-									<span class="absolute bottom-0.5 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
-								{/if}
-							</Button>
-							<Button
-								variant="ghost"
-								size="icon"
-								onclick={() => handlePrevTrack()}
-								class="text-foreground hover:text-primary cursor-pointer"
-								aria-label="Previous track"
-							>
-								<HugeiconsIcon icon={PreviousIcon} class="h-6 w-6" />
-							</Button>
-							<button
-								type="button"
-								onclick={() => handleTogglePause()}
-								class="flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/25 transition hover:scale-105 active:scale-95 cursor-pointer"
-								aria-label={playback.paused ? 'Play' : 'Pause'}
-							>
-								<HugeiconsIcon icon={playback.paused ? PlayIcon : PauseIcon} class="h-7 w-7 fill-current" />
-							</button>
-							<Button
-								variant="ghost"
-								size="icon"
-								onclick={() => handleNextTrack()}
-								class="text-foreground hover:text-primary cursor-pointer"
-								aria-label="Next track"
-							>
-								<HugeiconsIcon icon={NextIcon} class="h-6 w-6" />
-							</Button>
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								onclick={cycleRepeat}
-								class="relative text-muted-foreground hover:text-foreground cursor-pointer"
-								aria-label="Repeat: {repeat}"
-							>
-								<HugeiconsIcon
-									icon={repeat === 'one' ? RepeatOne01Icon : RepeatIcon}
-									class="h-4 w-4 {repeat !== 'off' ? 'text-primary' : ''}"
-								/>
-								{#if repeat !== 'off'}
-									<span class="absolute bottom-0.5 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
-								{/if}
-							</Button>
-						</div>
-
-						<!-- Volume Slider Under Transport -->
-						<div class="mt-4 flex items-center justify-center gap-3">
-							<button
-								type="button"
-								onclick={toggleMute}
-								class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
-								aria-label={playback.volume === 0 ? 'Unmute' : 'Mute'}
-							>
-								<HugeiconsIcon
-									icon={playback.volume === 0 ? VolumeMute02Icon : VolumeHighIcon}
-									class="h-4 w-4"
-								/>
-							</button>
-							<input
-								type="range"
-								class="range w-32 sm:w-36 cursor-pointer"
-								style="--pct:{playback.volume}%"
-								min="0"
-								max="100"
-								value={playback.volume}
-								onpointerdown={() => (volDragging = true)}
-								oninput={(e) => dragVolume(Number(e.currentTarget.value))}
-								onchange={(e) => commitVolume(Number(e.currentTarget.value))}
-								aria-label="Volume"
-							/>
-							<span class="w-8 text-left text-xs font-medium tabular-nums text-muted-foreground">
-								{playback.volume}%
-							</span>
-						</div>
-						</div>
-					</div>
-				</section>
-
-				<!-- Right Section: Clean transparent Lyrics, Translucent blurred Queue or Comments -->
-				{#if activeTab === 'lyrics'}
-					<section class="relative flex min-h-0 flex-1 h-[82vh] flex-col overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_6%,black_94%,transparent_100%)]">
-						<LyricsView expanded={true} />
-					</section>
-				{:else if activeTab === 'queue'}
-					<section class="relative flex min-h-0 flex-1 h-[78vh] flex-col overflow-hidden rounded-2xl border border-white/15 bg-card/40 dark:bg-black/35 backdrop-blur-2xl shadow-2xl p-3">
-						<QueueList />
-					</section>
-				{:else if activeTab === 'comments'}
-					<section class="relative flex min-h-0 flex-1 h-[78vh] flex-col overflow-hidden rounded-2xl border border-white/15 bg-card/40 dark:bg-black/35 backdrop-blur-2xl shadow-2xl p-4">
-						<CommentsView videoId={playback.now?.videoId} />
-					</section>
-				{/if}
-			</main>
-		{:else if isSpotifyLayout}
-			<!-- Spotify Minimalist Fullscreen Layout: Centered artwork (shifts left smoothly when lyrics/panel slides in from right) -->
+		{#if isSpotifyLayout}
+			<!-- Spotify Fullscreen Layout: Completely separate from Nocturne; smooth album art glide + right-side slide-in lyrics -->
 			<main
-				class="relative flex h-full w-full min-h-0 items-center justify-center px-8 pb-6 pt-2 sm:px-14 transition-all duration-300 ease-out"
+				class="relative flex h-full w-full min-h-0 items-center justify-center px-8 pb-6 pt-4 sm:px-14"
 				onwheel={wheelVolume}
 			>
 				<div
-					class="flex h-full w-full max-w-[100rem] min-h-0 items-center justify-center transition-all duration-300 ease-out {userShowPanel
+					class="flex h-full w-full max-w-[100rem] min-h-0 items-center justify-center transition-[gap] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {userShowPanel
 						? 'gap-10 xl:gap-16'
 						: 'gap-0'}"
 				>
 					<div
-						class="flex shrink-0 items-center justify-center transition-all duration-300 ease-out {userShowPanel
-							? 'w-[min(36vw,25rem)]'
+						class="flex shrink-0 items-center justify-center transition-[width,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {userShowPanel
+							? 'w-[min(34vw,24rem)]'
 							: 'w-[min(46vw,54vh,30rem)]'}"
 					>
 						<div
@@ -677,7 +429,7 @@
 							tabindex="0"
 							onclick={() => handleTogglePause()}
 							onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleTogglePause()}
-							class="group/art relative aspect-square w-full overflow-hidden rounded-2xl ring-1 ring-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.55)] transition-all duration-300 hover:scale-[1.01] cursor-pointer"
+							class="group/art relative aspect-square w-full overflow-hidden rounded-2xl ring-1 ring-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.55)] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.01] cursor-pointer"
 							title={playback.paused ? 'Play' : 'Pause'}
 						>
 							{#if coverSrc}
@@ -709,29 +461,34 @@
 						</div>
 					</div>
 
-					<!-- Right-side Lyrics / Queue / Comments Panel sliding smoothly from the right -->
-					{#if userShowPanel}
-						<section
-							in:fly={{ x: 72, duration: 320, easing: cubicOut }}
-							out:fly={{ x: 56, duration: 220, easing: cubicOut }}
-							class="relative flex min-h-0 flex-1 h-[80vh] flex-col overflow-hidden {activeTab === 'lyrics'
-								? '[mask-image:linear-gradient(to_bottom,transparent_0%,black_6%,black_94%,transparent_100%)]'
-								: 'rounded-2xl border border-white/15 bg-card/40 dark:bg-black/35 backdrop-blur-2xl shadow-2xl p-3'}"
-						>
-							{#if activeTab === 'lyrics'}
-								<LyricsView expanded={true} />
-							{:else if activeTab === 'queue'}
-								<QueueList />
-							{:else if activeTab === 'comments'}
-								<CommentsView videoId={playback.now?.videoId} />
-							{/if}
-						</section>
-					{/if}
+					<!-- Right-side Lyrics / Queue / Comments slot: smoothly expands/slides from right so artwork glides both ways -->
+					<div
+						class="relative flex min-h-0 h-[82vh] flex-col overflow-hidden transition-[flex-basis,flex-grow,max-width,opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {userShowPanel
+							? 'flex-[1_1_0%] max-w-[54rem] opacity-100 translate-x-0 pointer-events-auto'
+							: 'flex-[0_0_0%] max-w-0 opacity-0 translate-x-12 pointer-events-none'}"
+						aria-hidden={!userShowPanel}
+					>
+						{#if userShowPanel}
+							<section
+								class="relative flex h-full w-full min-h-0 flex-col overflow-hidden {activeTab === 'lyrics'
+									? '[mask-image:linear-gradient(to_bottom,transparent_0%,black_6%,black_94%,transparent_100%)]'
+									: 'rounded-2xl border border-white/15 bg-card/40 dark:bg-black/35 backdrop-blur-2xl shadow-2xl p-3'}"
+							>
+								{#if activeTab === 'lyrics'}
+									<LyricsView expanded={true} />
+								{:else if activeTab === 'queue'}
+									<QueueList />
+								{:else if activeTab === 'comments'}
+									<CommentsView videoId={playback.now?.videoId} />
+								{/if}
+							</section>
+						{/if}
+					</div>
 				</div>
 
 				<!-- Bottom-left track metadata + Like & 3-dot Menu (always visible even after 3s idle) -->
 				<div
-					class="pointer-events-none fixed bottom-8 left-10 right-10 sm:left-14 sm:right-14 z-20 flex items-center gap-3 max-w-2xl transition-transform duration-300 ease-out {controlsVisible ? '-translate-y-28 sm:-translate-y-32' : 'translate-y-0'}"
+					class="pointer-events-none fixed bottom-8 left-10 right-10 sm:left-14 sm:right-14 z-20 flex items-center gap-3 max-w-xl transition-transform duration-300 ease-out {controlsVisible ? '-translate-y-28 sm:-translate-y-32' : 'translate-y-0'}"
 				>
 					<div class="min-w-0 flex-1">
 						<h2 class="truncate font-heading text-xl sm:text-2xl font-bold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.5)]">
@@ -822,29 +579,9 @@
 						</div>
 
 						<div class="mt-4 grid grid-cols-3 items-center gap-4">
-							<!-- Left: Like & Add to playlist -->
-							<div class="flex items-center gap-2">
-								<button
-									type="button"
-									onclick={toggleLike}
-									class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white"
-									aria-label="Like"
-								>
-									<HugeiconsIcon
-										icon={FavouriteIcon}
-										class="h-5 w-5 {playback.rating === 'like' ? 'fill-primary text-primary' : ''}"
-									/>
-								</button>
-								{#if currentSong}
-									<button
-										type="button"
-										onclick={() => openAddToPlaylist(currentSong)}
-										class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white"
-										aria-label="Add to playlist"
-									>
-										<HugeiconsIcon icon={Add01Icon} class="h-5 w-5" />
-									</button>
-								{/if}
+							<!-- Left: Queue source label -->
+							<div class="min-w-0 truncate text-xs font-semibold uppercase tracking-widest text-white/60">
+								{playback.queue.sourceName || 'Nocturne Music'}
 							</div>
 
 							<!-- Center: Transport -->
@@ -934,6 +671,22 @@
 								>
 									<HugeiconsIcon icon={Queue01Icon} class="h-4.5 w-4.5" />
 								</button>
+								<button
+									type="button"
+									onclick={() => {
+										if (userShowPanel && activeTab === 'comments') {
+											userShowPanel = false;
+										} else {
+											activeTab = 'comments';
+											userShowPanel = true;
+										}
+									}}
+									class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-white/10 hover:text-white {userShowPanel && activeTab === 'comments' ? 'text-primary' : 'text-white/75'}"
+									aria-label="Comments"
+									title="Comments (C)"
+								>
+									<HugeiconsIcon icon={Comment01Icon} class="h-4.5 w-4.5" />
+								</button>
 								<div class="hidden sm:flex items-center gap-2 ml-1">
 									<button
 										type="button"
@@ -974,225 +727,268 @@
 				</div>
 			</main>
 		{:else}
-			<!-- Centered Theater View (Click artwork to pause/play, scroll volume, auto-fade controls) -->
+			<!-- Nocturne Fullscreen Layout: Unified single tree so album art glides smoothly between centered & two-column -->
 			<main
-				class="mx-auto flex h-full w-full max-w-2xl min-h-0 flex-col items-center justify-center px-8 pb-8 sm:px-12 text-center"
-				onwheel={wheelVolume}
+				class="mx-auto flex h-full w-full max-w-[100rem] min-h-0 items-center justify-center px-8 pb-6 pt-2 sm:px-12 xl:px-16 transition-[gap] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {userShowPanel
+					? 'gap-10 xl:gap-20'
+					: 'gap-0'}"
 			>
-				<!-- Artwork Card: Click to pause/play + scroll volume -->
-				<div
-					role="button"
-					tabindex="0"
-					onclick={() => handleTogglePause()}
-					onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleTogglePause()}
-					class="group/art relative w-full max-h-[50vh] sm:max-h-[56vh] max-w-[22rem] sm:max-w-[28rem] lg:max-w-[34rem] aspect-square overflow-hidden rounded-3xl ring-1 ring-white/10 shadow-2xl transition-transform duration-300 hover:scale-[1.01] cursor-pointer"
-					title={playback.paused ? 'Play' : 'Pause'}
+				<!-- Left / Center Section: Cover & Playback Transport -->
+				<section
+					class="relative flex shrink-0 flex-col items-center justify-center transition-[width,max-width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {userShowPanel
+						? 'w-full max-w-sm sm:max-w-md xl:max-w-[26rem]'
+						: 'w-full max-w-lg sm:max-w-xl'}"
+					onwheel={wheelVolume}
 				>
-					{#if coverSrc}
-						<img
-							src={coverSrc}
-							alt={playback.now?.title ?? 'Album Art'}
-							class="h-full w-full object-cover transition duration-500 group-hover/art:scale-102"
-							in:fade={{ duration: 250 }}
-						/>
-						{#if prefs.animatedAlbumArt && canvasUrl}
-							<!-- svelte-ignore a11y_media_has_caption -->
-							<video
-								bind:this={theaterCanvasVideoEl}
-								src={canvasUrl}
-								autoplay
-								loop
-								muted
-								playsinline
-								onloadeddata={() => (canvasReady = true)}
-								oncanplay={() => (canvasReady = true)}
-								class="pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ease-out {canvasReady ? 'opacity-100' : 'opacity-0'} group-hover/art:scale-102"
-							></video>
+					<!-- Artwork Card: Smoothly resizes & glides when toggling Lyrics/Queue/Comments -->
+					<div
+						role="button"
+						tabindex="0"
+						onclick={() => handleTogglePause()}
+						onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleTogglePause()}
+						class="group/art relative aspect-square overflow-hidden rounded-3xl ring-1 ring-white/10 shadow-2xl transition-[width,max-width,max-height,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.01] cursor-pointer {userShowPanel
+							? 'w-full max-h-[44vh] max-w-[19rem] sm:max-w-[23rem] lg:max-w-[26rem]'
+							: 'w-full max-h-[52vh] max-w-[22rem] sm:max-w-[28rem] lg:max-w-[32rem]'}"
+						title={playback.paused ? 'Play' : 'Pause'}
+					>
+						{#if coverSrc}
+							<img
+								src={coverSrc}
+								alt={playback.now?.title ?? 'Album Art'}
+								class="h-full w-full object-cover transition duration-500 group-hover/art:scale-102"
+								in:fade={{ duration: 250 }}
+							/>
+							{#if prefs.animatedAlbumArt && canvasUrl}
+								<!-- svelte-ignore a11y_media_has_caption -->
+								<video
+									bind:this={canvasVideoEl}
+									src={canvasUrl}
+									autoplay
+									loop
+									muted
+									playsinline
+									onloadeddata={() => (canvasReady = true)}
+									oncanplay={() => (canvasReady = true)}
+									class="pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ease-out {canvasReady ? 'opacity-100' : 'opacity-0'} group-hover/art:scale-102"
+								></video>
+							{/if}
+						{:else}
+							<div class="flex h-full w-full items-center justify-center bg-muted text-muted-foreground/40">
+								<HugeiconsIcon icon={MusicNote01Icon} class="h-24 w-24" />
+							</div>
 						{/if}
-					{:else}
-						<div class="flex h-full w-full items-center justify-center bg-muted text-muted-foreground/40">
-							<HugeiconsIcon icon={MusicNote01Icon} class="h-28 w-28" />
-						</div>
-					{/if}
 
-					<!-- Subtle play/pause hover overlay -->
-					<div class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 transition-opacity duration-200 group-hover/art:opacity-100">
-						<div class="flex h-14 w-14 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-md shadow-lg">
-							<HugeiconsIcon icon={playback.paused ? PlayIcon : PauseIcon} class="h-7 w-7 fill-current" />
-						</div>
-					</div>
-				</div>
-
-				<!-- Track Info & Metadata + Like & 3-dot Menu (always kept visible even when idle) -->
-				<div class="mt-5 w-full max-w-lg">
-					<div class="flex items-center justify-center gap-3">
-						<div class="min-w-0 flex-1 text-center">
-							<h2 class="font-heading text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground truncate max-w-full">
-								{playback.now?.title ?? 'Nothing playing'}
-							</h2>
-							<div class="text-sm sm:text-base font-medium text-muted-foreground truncate max-w-full">
-								<ArtistLine
-									runs={playback.now?.artistRuns}
-									text={playback.now?.artists ?? ''}
-									class="text-muted-foreground hover:text-foreground transition-colors"
-								/>
+						<!-- Subtle play/pause hover overlay -->
+						<div class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 transition-opacity duration-200 group-hover/art:opacity-100">
+							<div class="flex h-12 w-12 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-md shadow-lg">
+								<HugeiconsIcon icon={playback.paused ? PlayIcon : PauseIcon} class="h-6 w-6 fill-current" />
 							</div>
 						</div>
-						{#if playback.now && !api.isLocalId(playback.now.videoId)}
-							<div class="flex items-center gap-1 shrink-0">
+					</div>
+
+					<!-- Track Info & Metadata -->
+					<div class="mt-6 w-full {userShowPanel ? 'text-left' : 'max-w-lg text-left'}">
+						<div class="flex items-center justify-between gap-4">
+							<div class="min-w-0 flex-1">
+								<h2 class="font-heading text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground truncate">
+									{playback.now?.title ?? 'Nothing playing'}
+								</h2>
+								<div class="mt-1 flex items-center gap-2 text-sm sm:text-base font-medium text-muted-foreground">
+									{#if playback.now?.explicit}
+										<ExplicitIcon class="h-3.5 w-3.5 shrink-0" />
+									{/if}
+									<ArtistLine
+										runs={playback.now?.artistRuns}
+										text={playback.now?.artists ?? ''}
+										class="text-muted-foreground hover:text-foreground transition-colors"
+									/>
+									<AudioQualityBadge quality={playback.now?.audioQuality} size="sm" class="shrink-0" />
+								</div>
+							</div>
+
+							<!-- Like & 3-dot Menu (always kept visible even when idle) -->
+							{#if playback.now && !api.isLocalId(playback.now.videoId)}
+								<div class="flex items-center gap-1 shrink-0">
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										onclick={toggleLike}
+										aria-label="Like track"
+										class="hover:text-foreground cursor-pointer"
+									>
+										<span
+											class="inline-flex"
+											class:animate-heart-pop={justLiked}
+											onanimationend={() => (justLiked = false)}
+										>
+											<HugeiconsIcon
+												icon={FavouriteIcon}
+												class="h-5 w-5 {playback.rating === 'like' ? 'fill-current text-primary' : 'text-muted-foreground'}"
+											/>
+										</span>
+									</Button>
+									{#if currentSong}
+										<TrackMenu
+											song={currentSong}
+											onAdd={() => openAddToPlaylist(currentSong)}
+											triggerClass="hover:text-foreground cursor-pointer"
+										/>
+									{/if}
+								</div>
+							{/if}
+						</div>
+
+						<!-- Auto-minimizing Seek, Transport & Volume (hidden after 3s idle) -->
+						<div
+							class="transition-all duration-300 ease-out {controlsVisible
+								? 'max-h-[280px] opacity-100 translate-y-0 pointer-events-auto'
+								: 'max-h-0 opacity-0 translate-y-3 overflow-hidden pointer-events-none'}"
+						>
+							<!-- Upstream-style Seek Scrubber -->
+							<div class="mt-6 w-full">
+								{#if prefs.waveformSeekbar}
+									<WaveformSeekbar
+										position={currentPos}
+										duration={durationNum || 0}
+										height={26}
+										barCount={72}
+										onSeek={(v) => (seekDrag = v)}
+										onCommit={(v) => {
+											seekDrag = null;
+											handleSeek(v);
+										}}
+									/>
+								{:else}
+									<input
+										type="range"
+										class="range theater-range w-full cursor-pointer"
+										style="--pct:{progressPct}%"
+										min="0"
+										max={durationNum || 0}
+										value={currentPos}
+										oninput={onSeekInput}
+										onchange={onSeekCommit}
+										aria-label="Seek position"
+									/>
+								{/if}
+								<div class="mt-2 flex justify-between text-xs font-medium tabular-nums text-muted-foreground">
+									<span>{fmt(currentPos)}</span>
+									<span>{playback.now?.duration ?? fmt(durationNum)}</span>
+								</div>
+							</div>
+
+							<!-- Playback Transport Controls -->
+							<div class="mt-4 flex items-center justify-center gap-4 sm:gap-6">
 								<Button
 									variant="ghost"
 									size="icon-sm"
-									onclick={toggleLike}
-									aria-label="Like track"
-									class="hover:text-foreground cursor-pointer"
+									onclick={() => api.toggleShuffle()}
+									class="relative text-muted-foreground hover:text-foreground cursor-pointer"
+									aria-label="Shuffle"
 								>
-									<span
-										class="inline-flex"
-										class:animate-heart-pop={justLiked}
-										onanimationend={() => (justLiked = false)}
-									>
-										<HugeiconsIcon
-											icon={FavouriteIcon}
-											class="h-5 w-5 {playback.rating === 'like' ? 'fill-current text-primary' : 'text-muted-foreground'}"
-										/>
-									</span>
+									<HugeiconsIcon icon={ShuffleIcon} class="h-4 w-4 {playback.queue.shuffle ? 'text-primary' : ''}" />
+									{#if playback.queue.shuffle}
+										<span class="absolute bottom-0.5 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
+									{/if}
 								</Button>
-								{#if currentSong}
-									<TrackMenu
-										song={currentSong}
-										onAdd={() => openAddToPlaylist(currentSong)}
-										triggerClass="hover:text-foreground cursor-pointer"
+								<Button
+									variant="ghost"
+									size="icon"
+									onclick={() => handlePrevTrack()}
+									class="text-foreground hover:text-primary cursor-pointer"
+									aria-label="Previous track"
+								>
+									<HugeiconsIcon icon={PreviousIcon} class="h-6 w-6" />
+								</Button>
+								<button
+									type="button"
+									onclick={() => handleTogglePause()}
+									class="flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/25 transition hover:scale-105 active:scale-95 cursor-pointer"
+									aria-label={playback.paused ? 'Play' : 'Pause'}
+								>
+									<HugeiconsIcon icon={playback.paused ? PlayIcon : PauseIcon} class="h-7 w-7 fill-current" />
+								</button>
+								<Button
+									variant="ghost"
+									size="icon"
+									onclick={() => handleNextTrack()}
+									class="text-foreground hover:text-primary cursor-pointer"
+									aria-label="Next track"
+								>
+									<HugeiconsIcon icon={NextIcon} class="h-6 w-6" />
+								</Button>
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									onclick={cycleRepeat}
+									class="relative text-muted-foreground hover:text-foreground cursor-pointer"
+									aria-label="Repeat: {repeat}"
+								>
+									<HugeiconsIcon
+										icon={repeat === 'one' ? RepeatOne01Icon : RepeatIcon}
+										class="h-4 w-4 {repeat !== 'off' ? 'text-primary' : ''}"
 									/>
-								{/if}
+									{#if repeat !== 'off'}
+										<span class="absolute bottom-0.5 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
+									{/if}
+								</Button>
 							</div>
-						{/if}
-					</div>
 
-					<!-- Theater Controls Dock with auto-minimize after 3s idle -->
-					<div class="transition-all duration-300 ease-out {controlsVisible
-						? 'max-h-[280px] opacity-100 translate-y-0 pointer-events-auto'
-						: 'max-h-0 opacity-0 translate-y-3 overflow-hidden pointer-events-none'}">
-						<!-- Upstream-style Seek Scrubber -->
-						<div class="mt-6 w-full">
-							{#if prefs.waveformSeekbar}
-								<WaveformSeekbar
-									position={currentPos}
-									duration={durationNum || 0}
-									height={26}
-									barCount={72}
-									onSeek={(v) => (seekDrag = v)}
-									onCommit={(v) => {
-										seekDrag = null;
-										handleSeek(v);
-									}}
-								/>
-							{:else}
+							<!-- Volume Slider Under Transport -->
+							<div class="mt-4 flex items-center justify-center gap-3">
+								<button
+									type="button"
+									onclick={toggleMute}
+									class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+									aria-label={playback.volume === 0 ? 'Unmute' : 'Mute'}
+								>
+									<HugeiconsIcon
+										icon={playback.volume === 0 ? VolumeMute02Icon : VolumeHighIcon}
+										class="h-4 w-4"
+									/>
+								</button>
 								<input
 									type="range"
-									class="range theater-range w-full cursor-pointer"
-									style="--pct:{progressPct}%"
+									class="range w-32 sm:w-36 cursor-pointer"
+									style="--pct:{playback.volume}%"
 									min="0"
-									max={durationNum || 0}
-									value={currentPos}
-									oninput={onSeekInput}
-									onchange={onSeekCommit}
-									aria-label="Seek position"
+									max="100"
+									value={playback.volume}
+									onpointerdown={() => (volDragging = true)}
+									oninput={(e) => dragVolume(Number(e.currentTarget.value))}
+									onchange={(e) => commitVolume(Number(e.currentTarget.value))}
+									aria-label="Volume"
 								/>
-							{/if}
-							<div class="mt-2 flex justify-between text-xs font-medium tabular-nums text-muted-foreground">
-								<span>{fmt(currentPos)}</span>
-								<span>{playback.now?.duration ?? fmt(durationNum)}</span>
+								<span class="w-8 text-left text-xs font-medium tabular-nums text-muted-foreground">
+									{playback.volume}%
+								</span>
 							</div>
 						</div>
-
-						<!-- Playback Transport Controls -->
-						<div class="mt-5 flex items-center justify-center gap-4 sm:gap-6">
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								onclick={() => api.toggleShuffle()}
-								class="relative text-muted-foreground hover:text-foreground cursor-pointer"
-								aria-label="Shuffle"
-							>
-								<HugeiconsIcon icon={ShuffleIcon} class="h-4 w-4 {playback.queue.shuffle ? 'text-primary' : ''}" />
-								{#if playback.queue.shuffle}
-									<span class="absolute bottom-0.5 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
-								{/if}
-							</Button>
-							<Button
-								variant="ghost"
-								size="icon"
-								onclick={() => handlePrevTrack()}
-								class="text-foreground hover:text-primary cursor-pointer"
-								aria-label="Previous track"
-							>
-								<HugeiconsIcon icon={PreviousIcon} class="h-6 w-6" />
-							</Button>
-							<button
-								type="button"
-								onclick={() => handleTogglePause()}
-								class="flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/25 transition hover:scale-105 active:scale-95 cursor-pointer"
-								aria-label={playback.paused ? 'Play' : 'Pause'}
-							>
-								<HugeiconsIcon icon={playback.paused ? PlayIcon : PauseIcon} class="h-7 w-7 fill-current" />
-							</button>
-							<Button
-								variant="ghost"
-								size="icon"
-								onclick={() => handleNextTrack()}
-								class="text-foreground hover:text-primary cursor-pointer"
-								aria-label="Next track"
-							>
-								<HugeiconsIcon icon={NextIcon} class="h-6 w-6" />
-							</Button>
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								onclick={cycleRepeat}
-								class="relative text-muted-foreground hover:text-foreground cursor-pointer"
-								aria-label="Repeat: {repeat}"
-							>
-								<HugeiconsIcon
-									icon={repeat === 'one' ? RepeatOne01Icon : RepeatIcon}
-									class="h-4 w-4 {repeat !== 'off' ? 'text-primary' : ''}"
-								/>
-								{#if repeat !== 'off'}
-									<span class="absolute bottom-0.5 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary pointer-events-none"></span>
-								{/if}
-							</Button>
-						</div>
-
-						<!-- Volume Slider Under Transport -->
-						<div class="mt-4 flex items-center justify-center gap-3">
-							<button
-								type="button"
-								onclick={toggleMute}
-								class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
-								aria-label={playback.volume === 0 ? 'Unmute' : 'Mute'}
-							>
-								<HugeiconsIcon
-									icon={playback.volume === 0 ? VolumeMute02Icon : VolumeHighIcon}
-									class="h-4 w-4"
-								/>
-							</button>
-							<input
-								type="range"
-								class="range w-32 sm:w-36 cursor-pointer"
-								style="--pct:{playback.volume}%"
-								min="0"
-								max="100"
-								value={playback.volume}
-								onpointerdown={() => (volDragging = true)}
-								oninput={(e) => dragVolume(Number(e.currentTarget.value))}
-								onchange={(e) => commitVolume(Number(e.currentTarget.value))}
-								aria-label="Volume"
-							/>
-							<span class="w-8 text-left text-xs font-medium tabular-nums text-muted-foreground">
-								{playback.volume}%
-							</span>
-						</div>
 					</div>
+				</section>
+
+				<!-- Right Section: Smoothly expands/slides from right alongside the artwork glide -->
+				<div
+					class="relative flex min-h-0 h-[82vh] flex-col overflow-hidden transition-[flex-basis,flex-grow,max-width,opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {userShowPanel
+						? 'flex-[1_1_0%] max-w-[54rem] opacity-100 translate-x-0 pointer-events-auto'
+						: 'flex-[0_0_0%] max-w-0 opacity-0 translate-x-10 pointer-events-none'}"
+					aria-hidden={!userShowPanel}
+				>
+					{#if userShowPanel}
+						{#if activeTab === 'lyrics'}
+							<section class="relative flex h-full w-full min-h-0 flex-col overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_6%,black_94%,transparent_100%)]">
+								<LyricsView expanded={true} />
+							</section>
+						{:else if activeTab === 'queue'}
+							<section class="relative flex h-full w-full min-h-0 flex-col overflow-hidden rounded-2xl border border-white/15 bg-card/40 dark:bg-black/35 backdrop-blur-2xl shadow-2xl p-3">
+								<QueueList />
+							</section>
+						{:else if activeTab === 'comments'}
+							<section class="relative flex h-full w-full min-h-0 flex-col overflow-hidden rounded-2xl border border-white/15 bg-card/40 dark:bg-black/35 backdrop-blur-2xl shadow-2xl p-4">
+								<CommentsView videoId={playback.now?.videoId} />
+							</section>
+						{/if}
+					{/if}
 				</div>
 			</main>
 		{/if}
