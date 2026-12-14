@@ -30,7 +30,7 @@ use crate::state::AppState;
 const MISS_TTL_SECS: i64 = 24 * 3600;
 
 /// Bump when a parser change makes previously serialized positive lyrics unsafe to reuse.
-const LYRICS_CACHE_VERSION: u32 = 4;
+const LYRICS_CACHE_VERSION: u32 = 5;
 
 const LRCLIB_ROOT: &str = "https://lrclib.net/api";
 const UNISON_ENDPOINT: &str = "https://unison.betterlyrics.org/lyrics";
@@ -121,6 +121,8 @@ pub struct LyricLine {
     pub romanized: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub romanized_words: Option<Vec<LyricWord>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 impl LyricLine {
@@ -133,6 +135,7 @@ impl LyricLine {
             translation: None,
             romanized: None,
             romanized_words: None,
+            agent: None,
         }
     }
 }
@@ -1452,6 +1455,7 @@ fn convert_karaoke_mugen_lyrics(song: KaraokeMugenParsedSong) -> Option<Lyrics> 
             translation: None,
             romanized: None,
             romanized_words: None,
+            agent: None,
         });
     }
     from_parsed(KARAOKE_MUGEN_SOURCE, lines)
@@ -3038,6 +3042,19 @@ fn parse_youlyplus_structured(response: &serde_json::Value) -> Option<Lyrics> {
         if text.is_empty() && time_ms.is_none() && words.is_empty() {
             continue;
         }
+        let agent = item
+            .get("element")
+            .and_then(|e| e.get("singer"))
+            .and_then(|v| v.as_str())
+            .or_else(|| item.get("agent").and_then(|v| v.as_str()))
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                item.get("element")
+                    .and_then(|e| e.get("isOpposite"))
+                    .and_then(|v| v.as_bool())
+                    .map(|opp| if opp { "v2".to_owned() } else { "v1".to_owned() })
+            });
         lines.push(LyricLine {
             time_ms,
             end_time_ms,
@@ -3046,6 +3063,7 @@ fn parse_youlyplus_structured(response: &serde_json::Value) -> Option<Lyrics> {
             translation: None,
             romanized: None,
             romanized_words: None,
+            agent,
         });
     }
 
@@ -4396,6 +4414,11 @@ fn parse_lrc_or_ttml(text: &str) -> Vec<LyricLine> {
                             translation: None,
                             romanized: None,
                             romanized_words: None,
+                            agent: item
+                                .get("agent")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.trim().to_owned())
+                                .filter(|s| !s.is_empty()),
                         });
                     }
                 }
@@ -4487,6 +4510,7 @@ struct TtmlLineBuilder {
     text: String,
     words: Vec<TtmlPendingWord>,
     translations: Vec<String>,
+    agent: Option<String>,
 }
 
 fn ttml_attribute(element: &BytesStart<'_>, local_name: &[u8]) -> Option<String> {
@@ -4721,6 +4745,9 @@ fn parse_ttml_aaml(xml: &str) -> Vec<LyricLine> {
                         text: String::new(),
                         words: Vec::new(),
                         translations: Vec::new(),
+                        agent: ttml_attribute(&element, b"agent")
+                            .map(|s| s.trim().to_owned())
+                            .filter(|s| !s.is_empty()),
                     });
                     span_frames.clear();
                     span_order = 0;
@@ -4880,6 +4907,7 @@ fn parse_ttml_aaml(xml: &str) -> Vec<LyricLine> {
                                 translation: line.translations.into_iter().next(),
                                 romanized: None,
                                 romanized_words: None,
+                                agent: line.agent,
                             });
                         }
                     }

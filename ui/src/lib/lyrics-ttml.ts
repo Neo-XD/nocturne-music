@@ -48,6 +48,7 @@ export function lyricsToTtml(lyrics: Lyrics, showRomanized = true): string {
 
 	const paragraphs = sung.map((line, index) => {
 		const key = `L${index}`;
+		const agentAttr = line.agent ? ` ttm:agent="${escapeXml(line.agent)}"` : '';
 		if (showRomanized && line.romanized) {
 			if (line.romanized_words && line.romanized_words.length > 0) {
 				translitEntries.push(`<text for="${key}">${spansOf(line.romanized_words)}</text>`);
@@ -56,14 +57,14 @@ export function lyricsToTtml(lyrics: Lyrics, showRomanized = true): string {
 			}
 		}
 
-		if (!timed) return `<p itunes:key="${key}">${escapeXml(line.text)}</p>`;
+		if (!timed) return `<p itunes:key="${key}"${agentAttr}>${escapeXml(line.text)}</p>`;
 		const startMs = line.time_ms ?? line.words?.[0]?.start_ms ?? 0;
 		const nextStart = sung[index + 1]?.time_ms;
 
 		if (line.words && line.words.length > 0) {
 			const lastWordEnd = line.words[line.words.length - 1].end_ms;
 			const endMs = Math.max(line.end_time_ms ?? 0, lastWordEnd, startMs);
-			return `<p itunes:key="${key}" begin="${clockSecs(startMs)}" end="${clockSecs(endMs)}">${spansOf(line.words)}</p>`;
+			return `<p itunes:key="${key}"${agentAttr} begin="${clockSecs(startMs)}" end="${clockSecs(endMs)}">${spansOf(line.words)}</p>`;
 		}
 
 		const endMs =
@@ -72,7 +73,7 @@ export function lyricsToTtml(lyrics: Lyrics, showRomanized = true): string {
 				: nextStart !== undefined && nextStart > startMs
 					? nextStart
 					: startMs + 5000;
-		return `<p itunes:key="${key}" begin="${clockSecs(startMs)}" end="${clockSecs(Math.max(endMs, startMs))}">${escapeXml(line.text)}</p>`;
+		return `<p itunes:key="${key}"${agentAttr} begin="${clockSecs(startMs)}" end="${clockSecs(Math.max(endMs, startMs))}">${escapeXml(line.text)}</p>`;
 	});
 
 	const translitBlock =

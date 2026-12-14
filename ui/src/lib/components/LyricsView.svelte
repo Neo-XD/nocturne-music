@@ -212,6 +212,34 @@
 	// Offset adjusted position in ms (BetterLyrics style offset sync)
 	const posMs = $derived(interpolatedPosSecs * 1000 + lyricsSync.currentOffsetMs);
 
+	// Duet alignment: singer 1 left, singer 2 right, both/group (v1000/both/all) centered.
+	const lineAligns = $derived.by((): ('left' | 'right' | 'center')[] => {
+		const lines = lyrics?.lines;
+		if (!lines?.length) return [];
+		const isBoth = (a: string) => a === 'v1000' || a === 'both' || a === 'all' || a === 'group' || a === 'duet';
+		const soloSingers: string[] = [];
+		for (const l of lines) {
+			const a = l.agent?.trim().toLowerCase();
+			if (!a || isBoth(a)) continue;
+			if (!soloSingers.includes(a)) soloSingers.push(a);
+		}
+		if (soloSingers.length < 2) return lines.map(() => 'left');
+		// Sort v1, v2, ... numerically so v1 is always left and v2 is always right.
+		soloSingers.sort((a, b) => {
+			const na = /^v(\d+)$/.exec(a);
+			const nb = /^v(\d+)$/.exec(b);
+			if (na && nb) return Number(na[1]) - Number(nb[1]);
+			return 0;
+		});
+		return lines.map((l) => {
+			const a = l.agent?.trim().toLowerCase();
+			if (!a) return 'left';
+			if (isBoth(a)) return 'center';
+			const idx = soloSingers.indexOf(a);
+			return idx >= 0 && idx % 2 === 1 ? 'right' : 'left';
+		});
+	});
+
 	// Compute start and end times for every line for timing-accurate state and simultaneous lyrics
 	const lineTimings = $derived.by(() => {
 		const lines = lyrics?.lines;
@@ -509,10 +537,19 @@
 				};
 			}
 			if (isFinished) {
+				// Gently settle back down to baseline over 520ms after the word finishes.
+				const afterMs = Math.max(0, currentMs - word.end_ms);
+				const settleT = Math.min(1, afterMs / 520);
+				const easeOut = 1 - Math.pow(1 - settleT, 3);
+				const dropPx = -2.2 * (1 - easeOut);
+				const glowAlpha = (0.18 * (1 - easeOut)).toFixed(2);
 				return {
 					bg: 'linear-gradient(90deg, var(--foreground) 0%, var(--foreground) 100%)',
 					cls: '',
-					style: 'transform: translate3d(0, -2.20px, 0) scale(1); filter: drop-shadow(0 0 4.0px rgba(255,255,255,0.18)); will-change: transform;'
+					style:
+						settleT >= 1
+							? 'transform: translate3d(0, 0px, 0) scale(1);'
+							: `transform: translate3d(0, ${dropPx.toFixed(2)}px, 0) scale(1); filter: drop-shadow(0 0 4.0px rgba(255,255,255,${glowAlpha})); will-change: transform;`
 				};
 			}
 			const lead = Math.max(0, pct - 4);
@@ -663,17 +700,30 @@
 							: scrollTargetIndex >= 0
 								? Math.abs(i - scrollTargetIndex)
 								: 99}
+					{@const align = lineAligns[i] ?? 'left'}
+					{@const alignCls =
+						align === 'right'
+							? 'origin-right text-right'
+							: align === 'center'
+								? 'origin-center text-center'
+								: 'origin-left text-left'}
+					{@const flexAlignCls =
+						align === 'right'
+							? 'justify-end'
+							: align === 'center'
+								? 'justify-center'
+								: 'justify-start'}
 					<button
 						data-line={i}
 						onclick={() => seekTo(line)}
 						style="font-family: var(--font-lyrics, var(--font-heading, inherit));"
-						class="group/lyric-line block w-full origin-left cursor-pointer text-left leading-snug transition-[transform,opacity,filter] duration-300 ease-out hover:text-foreground
+						class="group/lyric-line block w-full cursor-pointer leading-snug transition-[transform,opacity,filter] duration-300 ease-out hover:text-foreground {alignCls}
 							{expanded ? 'py-3.5 text-3xl sm:text-4xl' : compact ? 'py-1 text-sm' : 'py-2.5 text-xl'}
 							{getLineClasses(isHighlight, isPast, dist, currentAnimStyle)}"
 					>
 						{#if line.words && line.words.length > 0}
 							<!-- Word-by-Word Animation Sweep with selectable styles -->
-							<span class="inline-flex flex-wrap items-baseline">
+							<span class="inline-flex flex-wrap items-baseline {flexAlignCls}">
 								{#each line.words as word, wIdx (wIdx)}
 									{@const isWordEnd = word.text.endsWith(' ')}
 									{@const cleanText = word.text.trimEnd()}
@@ -713,7 +763,7 @@
 								class="mt-0.5 block text-[length:max(0.54em,11px)] font-medium tracking-wide leading-snug"
 							>
 								{#if line.romanized_words && line.romanized_words.length > 0}
-									<span class="inline-flex flex-wrap items-baseline">
+									<span class="inline-flex flex-wrap items-baseline {flexAlignCls}">
 										{#each line.romanized_words as rWord, rwIdx (rwIdx)}
 											{@const rEnd = rWord.text.endsWith(' ')}
 											{@const rClean = rWord.text.trimEnd()}
