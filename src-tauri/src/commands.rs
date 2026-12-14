@@ -3614,6 +3614,13 @@ pub async fn karaoke_set_cache_limit_mb(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub async fn karaoke_unload_model(
+    engine: State<'_, Arc<crate::karaoke::KaraokeEngine>>,
+) -> Result<bool, String> {
+    Ok(engine.unload_any_loaded().await)
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppleArtistArt {

@@ -803,6 +803,7 @@ pub fn run() {
             commands::karaoke_retry_failed,
             commands::karaoke_cache_limit_mb,
             commands::karaoke_set_cache_limit_mb,
+            commands::karaoke_unload_model,
             commands::get_apple_artist_art,
             auto_backup::auto_backup_status,
             auto_backup::set_auto_backup,

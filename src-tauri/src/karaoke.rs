@@ -279,6 +279,30 @@ impl KaraokeEngine {
         *self.ctx.loaded_model.lock().unwrap_or_else(PoisonError::into_inner) == Some(id)
     }
 
+    pub fn has_any_loaded(&self) -> bool {
+        self.ctx.loaded_model.lock().unwrap_or_else(PoisonError::into_inner).is_some()
+    }
+
+    pub async fn unload_any_loaded(&self) -> bool {
+        let was_loaded = self.has_any_loaded();
+        if !self.ctx.board.is_enabled() {
+            self.ctx.board.with(|s| {
+                if let Some(r) = s.running.take() {
+                    r.cancel.store(true, Ordering::SeqCst);
+                }
+            });
+        }
+        self.ctx.board.notify();
+        if was_loaded {
+            let start = Instant::now();
+            while self.has_any_loaded() && start.elapsed() < Duration::from_secs(3) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+        crate::trim_memory();
+        was_loaded
+    }
+
     pub async fn unload_model_if_loaded(&self, id: ModelId) {
         if self.has_loaded(id) {
             self.ctx.board.notify();

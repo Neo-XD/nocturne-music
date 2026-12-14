@@ -20,7 +20,8 @@
 		retryKaraoke,
 		chooseKaraokeModel,
 		openKaraokeSettings,
-		setAudioFx
+		setAudioFx,
+		toast
 	} from '$lib/player.svelte';
 	import { thumb } from '$lib/thumb';
 	import { t } from '$lib/i18n.svelte';
@@ -67,6 +68,25 @@
 		// Not set up yet: turning on opens the setup dialog, which shouldn't sit behind this.
 		if (!on && !karaokeModels[karaokeSelection.model]?.installed) onclose();
 		toggleKaraoke();
+	}
+
+	let unloading = $state(false);
+
+	async function unloadModel() {
+		if (unloading) return;
+		unloading = true;
+		try {
+			const wasLoaded = await api.karaokeUnloadModel();
+			toast.success(
+				wasLoaded
+					? 'Unloaded karaoke model and freed memory'
+					: 'Karaoke model already unloaded — trimmed memory'
+			);
+		} catch (err) {
+			toast.error(`Failed to unload karaoke model: ${err}`);
+		} finally {
+			unloading = false;
+		}
 	}
 
 	function pick(v: string) {
@@ -122,9 +142,19 @@
 		</div>
 	</div>
 {:else if !on}
-	<p class="border-t px-4 py-3 text-xs leading-relaxed text-muted-foreground">
-		{t('karaoke.panel.off')}
-	</p>
+	<div class="border-t px-4 py-3 space-y-2">
+		<p class="text-xs leading-relaxed text-muted-foreground">
+			{t('karaoke.panel.off')}
+		</p>
+		<button
+			type="button"
+			disabled={unloading}
+			onclick={unloadModel}
+			class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+		>
+			{unloading ? 'Unloading model...' : 'Unload model to save RAM'}
+		</button>
+	</div>
 {/if}
 
 {#if on && now}
