@@ -407,10 +407,29 @@
 
 	$effect(() => () => stopGlide());
 
+	let containerHeight = $state(0);
+	const lyricPadPx = $derived(Math.max(24, Math.round(containerHeight * 0.44)));
+
+	$effect(() => {
+		const el = scroller;
+		if (!el || typeof ResizeObserver === 'undefined') return;
+		const update = () => {
+			const h = el.clientHeight;
+			if (h > 0 && Math.abs(h - containerHeight) >= 2) {
+				containerHeight = h;
+			}
+		};
+		update();
+		const ro = new ResizeObserver(update);
+		ro.observe(el);
+		return () => ro.disconnect();
+	});
+
 	let wasExpanded: boolean | undefined;
 
 	$effect(() => {
 		const i = scrollTargetIndex;
+		void containerHeight;
 		if (expanded !== wasExpanded) {
 			wasExpanded = expanded;
 			hasScrolled = false;
@@ -633,8 +652,11 @@
 				{/each}
 			</div>
 		{:else if lyrics && lyrics.synced}
-			<!-- Half-viewport vertical padding so both the first and last lyric lines center cleanly -->
-			<div class="{compact ? 'py-[30vh]' : expanded ? 'py-[44vh] mx-auto max-w-3xl' : 'py-[38vh]'}">
+			<!-- Proportional container-height padding so first, active, and last lyrics center at any container size -->
+			<div
+				class="{expanded ? 'mx-auto max-w-3xl' : ''}"
+				style="padding-top: {lyricPadPx}px; padding-bottom: {lyricPadPx}px;"
+			>
 				{#each lyrics.lines as line, i (i)}
 					{@const timing = lineTimings[i]}
 					{@const isActive = activeIndices.includes(i)}

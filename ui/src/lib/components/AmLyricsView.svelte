@@ -41,12 +41,31 @@
 		':not(.prev-2):not(.prev-3):not(.next-2):not(.next-3):not(.lyrics-gap) { opacity: 0.46; }';
 
 	const SIZING =
-		':host([data-full]) .lyrics-container { --lyplus-font-size-base: clamp(26px, 2.4vw, 40px); --lyplus-font-size-subtext: 0.52em; --am-lyrics-line-height: 1.22; --am-lyrics-line-spacing: 0.7em; --lyrics-scroll-padding-top: 46%; --am-lyrics-inline-padding: 28px; padding-top: 44vh !important; padding-bottom: 44vh !important; }' +
-		':host([data-compact]) .lyrics-container { --lyplus-font-size-base: 14px; --lyplus-font-size-subtext: 0.68em; --am-lyrics-line-height: 1.3; --am-lyrics-line-spacing: 0.55em; --lyrics-scroll-padding-top: 45%; --am-lyrics-inline-padding: 8px; padding-top: 30vh !important; padding-bottom: 30vh !important; scrollbar-width: none; }' +
+		':host([data-full]) .lyrics-container { --lyplus-font-size-base: clamp(24px, 2.4vw, 40px); --lyplus-font-size-subtext: 0.52em; --am-lyrics-line-height: 1.22; --am-lyrics-line-spacing: 0.7em; --lyrics-scroll-padding-top: 46%; --am-lyrics-inline-padding: 28px; padding-top: var(--am-lyric-pad, 44%) !important; padding-bottom: var(--am-lyric-pad, 44%) !important; }' +
+		':host([data-compact]) .lyrics-container { --lyplus-font-size-base: 14px; --lyplus-font-size-subtext: 0.68em; --am-lyrics-line-height: 1.3; --am-lyrics-line-spacing: 0.55em; --lyrics-scroll-padding-top: 45%; --am-lyrics-inline-padding: 8px; padding-top: var(--am-lyric-pad, 40%) !important; padding-bottom: var(--am-lyric-pad, 40%) !important; scrollbar-width: none; }' +
 		':host([data-compact]) .lyrics-container::-webkit-scrollbar { display: none; }' +
-		':host(:not([data-full]):not([data-compact])) .lyrics-container { --lyplus-font-size-base: 21px; --lyplus-font-size-subtext: 0.54em; --am-lyrics-line-height: 1.25; --am-lyrics-line-spacing: 0.65em; --lyrics-scroll-padding-top: 46%; --am-lyrics-inline-padding: 16px; padding-top: 38vh !important; padding-bottom: 38vh !important; }' +
+		':host(:not([data-full]):not([data-compact])) .lyrics-container { --lyplus-font-size-base: clamp(16px, var(--am-lyric-font, 21px), 22px); --lyplus-font-size-subtext: 0.54em; --am-lyrics-line-height: 1.25; --am-lyrics-line-spacing: 0.62em; --lyrics-scroll-padding-top: 46%; --am-lyrics-inline-padding: 16px; padding-top: var(--am-lyric-pad, 44%) !important; padding-bottom: var(--am-lyric-pad, 44%) !important; }' +
 		'.lyrics-romanization-container { font-size: var(--lyplus-font-size-subtext, 0.52em) !important; font-weight: 500; opacity: 0.75; padding-top: 0.16em !important; }' +
 		'.romanized-line { font-size: var(--lyplus-font-size-subtext, 0.52em) !important; opacity: 0.72; }';
+
+	let containerHeight = $state(0);
+	const lyricPadPx = $derived(Math.max(24, Math.round(containerHeight * 0.44)));
+	const sidebarFontPx = $derived(Math.max(15, Math.min(21, Math.round(containerHeight * 0.055))));
+
+	$effect(() => {
+		const el = host;
+		if (!el || typeof ResizeObserver === 'undefined') return;
+		const update = () => {
+			const h = el.clientHeight;
+			if (h > 0 && Math.abs(h - containerHeight) >= 2) {
+				containerHeight = h;
+			}
+		};
+		update();
+		const ro = new ResizeObserver(update);
+		ro.observe(el);
+		return () => ro.disconnect();
+	});
 
 	// Timestamped player reading shared with the RAF loop without triggering Svelte reactivity per frame.
 	let latestPosMs = 0;
@@ -203,5 +222,5 @@
 <div
 	bind:this={host}
 	class="flex min-h-0 flex-1 overflow-hidden"
-	style="mask-image: linear-gradient(180deg, transparent, #000 var(--lyrics-top-fade, 0px), #000 88%, transparent); -webkit-mask-image: linear-gradient(180deg, transparent, #000 var(--lyrics-top-fade, 0px), #000 88%, transparent);"
+	style="--am-lyric-pad: {lyricPadPx}px; --am-lyric-font: {sidebarFontPx}px; mask-image: linear-gradient(180deg, transparent, #000 var(--lyrics-top-fade, 0px), #000 88%, transparent); -webkit-mask-image: linear-gradient(180deg, transparent, #000 var(--lyrics-top-fade, 0px), #000 88%, transparent);"
 ></div>
