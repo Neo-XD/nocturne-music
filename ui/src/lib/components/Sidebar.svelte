@@ -208,7 +208,7 @@
 		? 'transition: none;'
 		: 'transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 240ms cubic-bezier(0.22, 1, 0.36, 1), margin 240ms cubic-bezier(0.22, 1, 0.36, 1);'}"
 	class="relative z-30 flex shrink-0 flex-col overflow-hidden p-3 text-sidebar-foreground will-change-[width] {prefs.appLayout === 'applemusic'
-		? 'bg-transparent rounded-none m-0 shadow-none'
+		? 'bg-sidebar/80 dark:bg-[#0d0d10]/80 backdrop-blur-xl rounded-none m-0 shadow-none'
 		: prefs.floatingSidebarLeft
 			? 'app-floating-panel m-2 rounded-2xl border border-border/70 shadow-xl backdrop-blur-xl bg-sidebar/80'
 			: 'bg-sidebar border-r border-border/70 rounded-none m-0 shadow-none'}"

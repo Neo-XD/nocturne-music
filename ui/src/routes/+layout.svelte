@@ -300,9 +300,22 @@
 		<ResizeBorders />
 		<Titlebar />
 		<!-- relative: the queue and lyrics panels are absolute overlays inside it (see QueuePanel). -->
-		<div class="relative z-10 flex min-h-0 flex-1 {prefs.appLayout === 'applemusic' ? 'bg-sidebar/75 dark:bg-black/35 backdrop-blur-xl' : ''}">
+		<div class="relative z-10 flex min-h-0 flex-1">
 			<Sidebar />
-			<div class="relative flex flex-1 min-w-0 flex-col overflow-hidden {prefs.appLayout === 'applemusic' ? 'rounded-l-[22px] border-l border-border/50 dark:border-white/[0.08] bg-background/65 dark:bg-background/45 shadow-[-8px_0_24px_rgba(0,0,0,0.22)]' : ''}">
+			<div class="relative flex flex-1 min-w-0 flex-col overflow-hidden">
+				{#if prefs.appLayout === 'applemusic'}
+					<!-- Concave top-left & bottom-left corner fillets extending the sidebar into the content curve without creating a backdrop-filter root -->
+					<div
+						aria-hidden="true"
+						class="pointer-events-none absolute top-0 left-0 z-30 size-[22px] bg-sidebar/80 dark:bg-[#0d0d10]/80"
+						style="-webkit-mask-image: radial-gradient(circle at 100% 100%, transparent 21.5px, black 22px); mask-image: radial-gradient(circle at 100% 100%, transparent 21.5px, black 22px);"
+					></div>
+					<div
+						aria-hidden="true"
+						class="pointer-events-none absolute bottom-0 left-0 z-30 size-[22px] bg-sidebar/80 dark:bg-[#0d0d10]/80"
+						style="-webkit-mask-image: radial-gradient(circle at 100% 0%, transparent 21.5px, black 22px); mask-image: radial-gradient(circle at 100% 0%, transparent 21.5px, black 22px);"
+					></div>
+				{/if}
 
 			<!-- dragScroll: dragging a card up to home's Shortcuts grid has to be possible from anywhere in
 			     the feed, so aiming at the top edge scrolls this container while the drag is in flight. -->
