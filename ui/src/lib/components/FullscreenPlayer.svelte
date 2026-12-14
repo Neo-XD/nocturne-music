@@ -611,7 +611,12 @@
 									class="flex h-12 w-12 cursor-pointer items-center justify-center rounded-full bg-white text-black shadow-lg transition hover:scale-105 active:scale-95"
 									aria-label={playback.paused ? 'Play' : 'Pause'}
 								>
-									<HugeiconsIcon icon={playback.paused ? PlayIcon : PauseIcon} class="h-6 w-6 fill-current" />
+									<HugeiconsIcon
+									icon={PauseIcon}
+									altIcon={PlayIcon}
+									showAlt={playback.paused}
+									class="h-6 w-6 fill-current"
+								/>
 								</button>
 								<button
 									type="button"
@@ -628,7 +633,9 @@
 									aria-label="Repeat: {repeat}"
 								>
 									<HugeiconsIcon
-										icon={repeat === 'one' ? RepeatOne01Icon : RepeatIcon}
+										icon={RepeatIcon}
+										altIcon={RepeatOne01Icon}
+										showAlt={repeat === 'one'}
 										class="h-4.5 w-4.5 {repeat !== 'off' ? 'text-primary' : ''}"
 									/>
 									{#if repeat !== 'off'}
@@ -695,7 +702,9 @@
 										aria-label={playback.volume === 0 ? 'Unmute' : 'Mute'}
 									>
 										<HugeiconsIcon
-											icon={playback.volume === 0 ? VolumeMute02Icon : VolumeHighIcon}
+											icon={VolumeHighIcon}
+											altIcon={VolumeMute02Icon}
+											showAlt={playback.volume === 0}
 											class="h-4 w-4"
 										/>
 									</button>
@@ -781,7 +790,12 @@
 						<!-- Subtle play/pause hover overlay -->
 						<div class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 transition-opacity duration-200 group-hover/art:opacity-100">
 							<div class="flex h-12 w-12 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-md shadow-lg">
-								<HugeiconsIcon icon={playback.paused ? PlayIcon : PauseIcon} class="h-6 w-6 fill-current" />
+								<HugeiconsIcon
+									icon={PauseIcon}
+									altIcon={PlayIcon}
+									showAlt={playback.paused}
+									class="h-6 w-6 fill-current"
+								/>
 							</div>
 						</div>
 					</div>
@@ -906,7 +920,12 @@
 									class="flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/25 transition hover:scale-105 active:scale-95 cursor-pointer"
 									aria-label={playback.paused ? 'Play' : 'Pause'}
 								>
-									<HugeiconsIcon icon={playback.paused ? PlayIcon : PauseIcon} class="h-7 w-7 fill-current" />
+									<HugeiconsIcon
+										icon={PauseIcon}
+										altIcon={PlayIcon}
+										showAlt={playback.paused}
+										class="h-7 w-7 fill-current"
+									/>
 								</button>
 								<Button
 									variant="ghost"
@@ -925,7 +944,9 @@
 									aria-label="Repeat: {repeat}"
 								>
 									<HugeiconsIcon
-										icon={repeat === 'one' ? RepeatOne01Icon : RepeatIcon}
+										icon={RepeatIcon}
+										altIcon={RepeatOne01Icon}
+										showAlt={repeat === 'one'}
 										class="h-4 w-4 {repeat !== 'off' ? 'text-primary' : ''}"
 									/>
 									{#if repeat !== 'off'}
@@ -943,7 +964,9 @@
 									aria-label={playback.volume === 0 ? 'Unmute' : 'Mute'}
 								>
 									<HugeiconsIcon
-										icon={playback.volume === 0 ? VolumeMute02Icon : VolumeHighIcon}
+										icon={VolumeHighIcon}
+											altIcon={VolumeMute02Icon}
+											showAlt={playback.volume === 0}
 										class="h-4 w-4"
 									/>
 								</button>
