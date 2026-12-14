@@ -29,6 +29,7 @@
 	import SettingsDialog from '$lib/components/SettingsDialog.svelte';
 	import Onboarding from '$lib/components/Onboarding.svelte';
 	import KaraokeSetupDialog from '$lib/components/KaraokeSetupDialog.svelte';
+	import UpdateDialog from '$lib/components/UpdateDialog.svelte';
 	import ShareDialog from '$lib/components/ShareDialog.svelte';
 	import ChannelPicker from '$lib/components/ChannelPicker.svelte';
 	import ListenTogether from '$lib/components/ListenTogether.svelte';
@@ -412,6 +413,7 @@
 	<SettingsDialog />
 	<Onboarding />
 	<KaraokeSetupDialog />
+	<UpdateDialog />
 	<ChannelPicker />
 	<ListenTogether />
 	<ListenTogetherRequestDialog />
@@ -437,21 +439,15 @@
 
 	<!-- The two notification banners below run at z-[100]. Dialogs and menus sit at z-50 and portal to
 	     <body>, so a z-50 banner loses the tie on DOM order and hides behind an open modal. -->
-	{#if updateState.available}
+	{#if updateState.available && !updateState.dialogOpen}
 		<div
 			transition:fly={{ y: 16, duration: 220, easing: cubicOut }}
 			class="fixed bottom-24 left-1/2 z-[100] flex -translate-x-1/2 items-center gap-3 rounded-lg border bg-card px-4 py-2 text-sm shadow-lg"
 		>
 			<span>Update available — v{updateState.available.version}</span>
-			{#if updateState.canInstall}
-				<Button size="sm" onclick={installUpdate} disabled={updateState.installing}>
-					{updateState.installing ? 'Updating…' : 'Update now'}
-				</Button>
-			{:else}
-				<!-- Packaged build (.rpm, AUR): the updater can only rewrite an AppImage, so send them
-				     to the releases page and let their package manager do it. -->
-				<Button size="sm" onclick={openDownloadPage}>Download</Button>
-			{/if}
+			<Button size="sm" onclick={() => (updateState.dialogOpen = true)}>
+				{updateState.installing ? 'Viewing…' : 'View update'}
+			</Button>
 			{#if !updateState.installing}
 				<button
 					class="text-muted-foreground hover:text-foreground"

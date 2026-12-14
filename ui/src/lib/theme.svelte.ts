@@ -54,6 +54,8 @@ const LEGACY_ACCENTS: Record<string, string | null> = {
 
 /** Font stacks bundled with the app (imported in layout.css). "System" needs no download. */
 export const FONTS: { label: string; value: string }[] = [
+	{ label: 'Inter', value: "'Inter Variable', 'Inter', system-ui, sans-serif" },
+	{ label: 'Bricolage Grotesque', value: "'Bricolage Grotesque Variable', 'Bricolage Grotesque', sans-serif" },
 	{ label: 'Outfit', value: "'Outfit Variable', sans-serif" },
 	{ label: 'IBM Plex Sans', value: "'IBM Plex Sans Variable', sans-serif" },
 	{ label: 'Oxanium', value: "'Oxanium Variable', sans-serif" },

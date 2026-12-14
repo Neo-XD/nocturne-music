@@ -341,33 +341,38 @@
 		springVelocity = 0;
 	}
 
-	function springScrollTo(el: HTMLElement, target: number) {
+	function easeInOutCubic(t: number): number {
+		return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+	}
+
+	function cubicScrollTo(el: HTMLElement, target: number, durationMs = 540) {
 		const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-		springTarget = Math.max(0, Math.min(target, maxScroll));
-		if (!springRaf) {
-			springPos = el.scrollTop;
-			let lastTime = performance.now();
-			const step = (now: number) => {
-				if (!scroller || Date.now() < userScrollUntil) {
-					stopSpringScroll();
-					return;
-				}
-				const dt = Math.min((now - lastTime) / 1000, 0.05);
-				lastTime = now;
-				const displacement = springTarget - springPos;
-				const accel = displacement * 180 - springVelocity * 26;
-				springVelocity += accel * dt;
-				springPos += springVelocity * dt;
-				if (Math.abs(displacement) < 0.5 && Math.abs(springVelocity) < 5) {
-					scroller.scrollTop = springTarget;
-					stopSpringScroll();
-					return;
-				}
-				scroller.scrollTop = springPos;
-				springRaf = requestAnimationFrame(step);
-			};
-			springRaf = requestAnimationFrame(step);
+		const clampedTarget = Math.max(0, Math.min(target, maxScroll));
+		const startPos = el.scrollTop;
+		const delta = clampedTarget - startPos;
+		stopSpringScroll();
+		if (Math.abs(delta) < 0.5) {
+			el.scrollTop = clampedTarget;
+			return;
 		}
+		const startTime = performance.now();
+		springTarget = clampedTarget;
+		const step = (now: number) => {
+			if (!scroller || Date.now() < userScrollUntil) {
+				stopSpringScroll();
+				return;
+			}
+			const elapsed = now - startTime;
+			const progress = Math.min(1, elapsed / durationMs);
+			scroller.scrollTop = startPos + delta * easeInOutCubic(progress);
+			if (progress >= 1) {
+				scroller.scrollTop = clampedTarget;
+				stopSpringScroll();
+				return;
+			}
+			springRaf = requestAnimationFrame(step);
+		};
+		springRaf = requestAnimationFrame(step);
 	}
 
 	function onUserScroll() {
@@ -411,16 +416,14 @@
 		const lineRect = line.getBoundingClientRect();
 		const boxRect = scroller.getBoundingClientRect();
 		const targetTop =
-			i === 0 && !expanded
-				? 0
-				: scroller.scrollTop + (lineRect.top - boxRect.top) - (boxRect.height - lineRect.height) / 2;
-		if (hasScrolled && currentAnimStyle === 'spicy') {
-			springScrollTo(scroller, targetTop);
+			scroller.scrollTop + (lineRect.top - boxRect.top) - (boxRect.height - lineRect.height) / 2;
+		if (hasScrolled) {
+			cubicScrollTo(scroller, targetTop);
 		} else {
 			stopSpringScroll();
 			scroller.scrollTo({
 				top: targetTop,
-				behavior: hasScrolled ? 'smooth' : 'instant'
+				behavior: 'instant'
 			});
 		}
 		hasScrolled = true;
@@ -619,8 +622,8 @@
 				{/each}
 			</div>
 		{:else if lyrics && lyrics.synced}
-			<!-- BetterLyrics-style dynamic vertical spacing: tight padding on sidebar/compact, expansive on fullscreen -->
-			<div class="{compact ? 'py-4' : expanded ? 'py-[25vh] mx-auto max-w-3xl' : 'py-8'}">
+			<!-- Half-viewport vertical padding so both the first and last lyric lines center cleanly -->
+			<div class="{compact ? 'py-[30vh]' : expanded ? 'py-[44vh] mx-auto max-w-3xl' : 'py-[38vh]'}">
 				{#each lyrics.lines as line, i (i)}
 					{@const timing = lineTimings[i]}
 					{@const isActive = activeIndices.includes(i)}

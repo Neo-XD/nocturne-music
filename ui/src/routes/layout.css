@@ -1,6 +1,8 @@
 @import 'tailwindcss';
 @import "tw-animate-css";
 @import "shadcn-svelte/tailwind.css";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/bricolage-grotesque";
 @import "@fontsource-variable/oxanium";
 @import "@fontsource-variable/ibm-plex-sans";
 @import "@fontsource-variable/montserrat";
@@ -80,9 +82,9 @@
 	--sidebar-accent-foreground: oklch(0.145 0 var(--hue));
 	--sidebar-border: oklch(0 0 0 / 10%);
 	--sidebar-ring: oklch(0.145 0 var(--hue));
-	--font-sans: 'Outfit Variable', sans-serif;
-	--font-heading: 'Outfit Variable', sans-serif;
-	--font-lyrics: 'Outfit Variable', sans-serif;
+	--font-sans: 'Inter Variable', 'Inter', system-ui, sans-serif;
+	--font-heading: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', sans-serif;
+	--font-lyrics: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', sans-serif;
 	--font-serif: ui-serif, Georgia, serif;
 	--font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	/* Tailwind's stock shadow scale. Restated here because @theme inline maps the shadow
@@ -401,8 +403,8 @@
 	--sidebar-border: oklch(0.9205 0.0086 225.0878);
 	--sidebar-ring: oklch(0.6726 0.2904 341.4084);
 	--radius: 0.5rem;
-	--font-sans: 'Outfit Variable', sans-serif;
-	--font-heading: 'Outfit Variable', sans-serif;
+	--font-sans: 'Inter Variable', 'Inter', system-ui, sans-serif;
+	--font-heading: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', sans-serif;
 	--font-serif: ui-serif, Georgia, Cambria, 'Times New Roman', Times, serif;
 	--font-mono: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	--shadow-2xs: 0px 4px 8px -2px hsl(0 0% 0% / 0.05);
@@ -856,8 +858,8 @@
 	--sidebar: oklch(0 0 0);
 	--sidebar-foreground: oklch(0.985 0 0);
 	--radius: 5px;
-	--font-sans: 'Outfit Variable', sans-serif;
-	--font-heading: 'Outfit Variable', sans-serif;
+	--font-sans: 'Inter Variable', 'Inter', system-ui, sans-serif;
+	--font-heading: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', sans-serif;
 }
 
 /* Sidebar is an absolute overlay; backdrop blur + translucent background driven by --sidebar-opacity */

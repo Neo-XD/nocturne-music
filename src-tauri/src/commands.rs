@@ -3493,6 +3493,115 @@ pub async fn karaoke_cache_limit_mb(app: tauri::AppHandle) -> u64 {
 }
 
 #[tauri::command]
+pub async fn download_and_run_installer(
+    app: tauri::AppHandle,
+    url: String,
+    file_name: String,
+) -> Result<(), String> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+
+    let parsed =
+        reqwest::Url::parse(url.trim()).map_err(|_| "Invalid installer URL".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("Installer URL must use HTTPS".to_string());
+    }
+    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    let allowed = (host == "github.com"
+        && parsed.path().starts_with("/Neo-XD/nocturne-music/releases/download/"))
+        || host == "objects.githubusercontent.com"
+        || host == "release-assets.githubusercontent.com";
+    if !allowed {
+        return Err("Installer URL host is not an official Nocturne release host".to_string());
+    }
+
+    let safe_name: String = file_name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    if safe_name.is_empty()
+        || !(safe_name.ends_with(".exe")
+            || safe_name.ends_with(".msi")
+            || safe_name.ends_with(".dmg")
+            || safe_name.ends_with(".AppImage"))
+    {
+        return Err("Unsupported installer file type".to_string());
+    }
+
+    let dest = std::env::temp_dir().join(format!("nocturne-update-{safe_name}"));
+    let resp = crate::http::client()
+        .get(url.trim())
+        .header("User-Agent", "NocturneMusic-Updater")
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach GitHub Releases: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("Release download failed: {e}"))?;
+
+    let total = resp.content_length().unwrap_or(0);
+    let mut file = tokio::fs::File::create(&dest)
+        .await
+        .map_err(|e| format!("Failed to create temporary installer: {e}"))?;
+
+    let mut downloaded: u64 = 0;
+    let mut last_emit = std::time::Instant::now();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk.map_err(|e| format!("Download interrupted: {e}"))?;
+        file.write_all(&bytes).await.map_err(|e| format!("Failed writing installer: {e}"))?;
+        downloaded += bytes.len() as u64;
+        if last_emit.elapsed().as_millis() >= 60 {
+            let percent = if total > 0 {
+                ((downloaded as f64 / total as f64) * 100.0).min(100.0)
+            } else {
+                0.0
+            };
+            let _ = app.emit(
+                "update-download-progress",
+                serde_json::json!({
+                    "downloaded_bytes": downloaded,
+                    "total_bytes": if total > 0 { Some(total) } else { None },
+                    "percent": percent,
+                    "status": "downloading"
+                }),
+            );
+            last_emit = std::time::Instant::now();
+        }
+    }
+    file.flush().await.map_err(|e| format!("Failed finalizing installer: {e}"))?;
+    drop(file);
+
+    let _ = app.emit(
+        "update-download-progress",
+        serde_json::json!({
+            "downloaded_bytes": downloaded,
+            "total_bytes": Some(total.max(downloaded)),
+            "percent": 100.0,
+            "status": "installing"
+        }),
+    );
+
+    #[cfg(target_os = "windows")]
+    {
+        if safe_name.ends_with(".msi") {
+            std::process::Command::new("msiexec")
+                .args(["/i", &dest.to_string_lossy()])
+                .spawn()
+                .map_err(|e| format!("Failed to launch MSI installer: {e}"))?;
+        } else {
+            std::process::Command::new(&dest)
+                .spawn()
+                .map_err(|e| format!("Failed to launch installer: {e}"))?;
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = open_external(dest.to_string_lossy().into_owned());
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn karaoke_set_cache_limit_mb(
     state: State<'_, Arc<AppState>>,
     engine: State<'_, Arc<crate::karaoke::KaraokeEngine>>,

@@ -744,6 +744,7 @@ pub fn run() {
             commands::lastfm_preview,
             commands::release_notes,
             commands::can_self_update,
+            commands::download_and_run_installer,
             commands::open_external,
             commands::download_song,
             commands::get_downloaded_songs,

@@ -1,27 +1,47 @@
-// Auto-update via Tauri's updater plugin. Checks a signed latest.json on GitHub Releases; the
-// startup check is silent unless an update exists, the Settings check always reports a result.
-// Only self-updates the AppImage build on Linux (Tauri limitation) — .deb, .rpm and distro packages
-// update through their package manager, so they get a download link instead. See `canInstall`.
+// Auto-update via Tauri's updater plugin with live progress and direct GitHub installer fallback.
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { getVersion } from '@tauri-apps/api/app';
 import { toast } from './player.svelte';
-import { canSelfUpdate, getSettings, openExternal } from './api';
+import {
+	canSelfUpdate,
+	downloadAndRunInstaller,
+	getSettings,
+	onUpdateDownloadProgress,
+	openExternal
+} from './api';
 import { friendlyNetError } from './neterr';
 
 const RELEASES_URL = 'https://github.com/Neo-XD/nocturne-music/releases/latest';
+const RELEASES_API = 'https://api.github.com/repos/Neo-XD/nocturne-music/releases/latest';
 
 export const QUIET_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
+export interface UpdateInfo {
+	version: string;
+	currentVersion: string;
+	notes: string;
+	publishedAt: string | null;
+	releaseUrl: string;
+	installerUrl: string | null;
+	installerName: string | null;
+}
+
 export const updateState = $state({
-	available: null as { version: string } | null, // set when a newer version is waiting
-	canInstall: true, // false on packaged Linux builds; always resolved before `available` is set
-	checking: false, // Settings "Check for updates" is in flight
-	installing: false // downloading/installing the update
+	available: null as UpdateInfo | null,
+	canInstall: true,
+	checking: false,
+	installing: false,
+	dialogOpen: false,
+	stage: 'idle' as 'idle' | 'downloading' | 'installing' | 'error',
+	progress: 0,
+	downloadedBytes: 0,
+	totalBytes: 0,
+	error: null as string | null
 });
 
-// The resolved handle to download; kept out of reactive state (it's not serializable/renderable).
 let pending: Update | null = null;
+let popupShownThisLaunch = false;
 
 function isNewer(latest: string, current: string): boolean {
 	const split = (v: string) => {
@@ -42,62 +62,124 @@ function isNewer(latest: string, current: string): boolean {
 	return l.pre.localeCompare(c.pre, undefined, { numeric: true }) > 0;
 }
 
-async function look(): Promise<boolean> {
+interface ReleaseAsset {
+	name: string;
+	browser_download_url: string;
+}
+
+function pickInstallerAsset(assets: ReleaseAsset[]): ReleaseAsset | null {
+	const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
+	const isWin = ua.includes('windows') || ua.includes('win64') || ua.includes('win32');
+	const isMac = ua.includes('mac os') || ua.includes('macintosh');
+	if (isWin) {
+		return (
+			assets.find((a) => /setup\.exe$/i.test(a.name)) ??
+			assets.find((a) => /\.exe$/i.test(a.name)) ??
+			assets.find((a) => /\.msi$/i.test(a.name)) ??
+			null
+		);
+	}
+	if (isMac) {
+		return assets.find((a) => /\.dmg$/i.test(a.name)) ?? null;
+	}
+	return assets.find((a) => /\.AppImage$/i.test(a.name)) ?? null;
+}
+
+async function fetchLatestReleaseMeta(): Promise<{
+	tag: string;
+	notes: string;
+	publishedAt: string | null;
+	releaseUrl: string;
+	installer: ReleaseAsset | null;
+} | null> {
+	try {
+		const res = await fetch(RELEASES_API, {
+			headers: { Accept: 'application/vnd.github.v3+json' }
+		});
+		if (!res.ok) return null;
+		const data = await res.json();
+		const tag = String(data.tag_name || '').replace(/^v/, '');
+		const assets: ReleaseAsset[] = Array.isArray(data.assets) ? data.assets : [];
+		return {
+			tag,
+			notes: String(data.body || '').trim(),
+			publishedAt: data.published_at ? String(data.published_at) : null,
+			releaseUrl: data.html_url ? String(data.html_url) : RELEASES_URL,
+			installer: pickInstallerAsset(assets)
+		};
+	} catch {
+		return null;
+	}
+}
+
+async function look(openDialogOnFind = false): Promise<boolean> {
+	const currentVersion = await getVersion().catch(() => '');
+	const releaseMeta = await fetchLatestReleaseMeta();
+
 	try {
 		const u = await check();
 		if (u) {
 			pending = u;
-			// Before `available`, so the banner never renders with the wrong button for a frame. On the
-			// (unlikely) IPC failure, fall back to the download link: it works everywhere, while
-			// "Update now" on a packaged build does not.
-			updateState.canInstall = await canSelfUpdate().catch(() => false);
-			updateState.available = { version: u.version };
+			const selfUp = await canSelfUpdate().catch(() => false);
+			updateState.canInstall = selfUp || Boolean(releaseMeta?.installer);
+			updateState.available = {
+				version: u.version,
+				currentVersion,
+				notes: (u.body || releaseMeta?.notes || '').trim(),
+				publishedAt: u.date ?? releaseMeta?.publishedAt ?? null,
+				releaseUrl: releaseMeta?.releaseUrl ?? RELEASES_URL,
+				installerUrl: releaseMeta?.installer?.browser_download_url ?? null,
+				installerName: releaseMeta?.installer?.name ?? null
+			};
+			if (openDialogOnFind && !popupShownThisLaunch) {
+				popupShownThisLaunch = true;
+				updateState.dialogOpen = true;
+			}
 			return true;
 		}
 	} catch (e) {
 		console.debug('Tauri update check:', e);
 	}
-	// Fallback to releases API when updater manifest is missing a platform entry
-	try {
-		const res = await fetch('https://api.github.com/repos/Neo-XD/nocturne-music/releases/latest', {
-			headers: { Accept: 'application/vnd.github.v3+json' }
-		});
-		if (res.ok) {
-			const data = await res.json();
-			const tag = (data.tag_name || '').replace(/^v/, '');
-			const current = await getVersion().catch(() => '');
-			if (tag && current && isNewer(tag, current)) {
-				updateState.canInstall = false;
-				updateState.available = { version: tag };
-				return true;
-			}
+
+	if (releaseMeta?.tag && currentVersion && isNewer(releaseMeta.tag, currentVersion)) {
+		pending = null;
+		updateState.canInstall = Boolean(releaseMeta.installer);
+		updateState.available = {
+			version: releaseMeta.tag,
+			currentVersion,
+			notes: releaseMeta.notes,
+			publishedAt: releaseMeta.publishedAt,
+			releaseUrl: releaseMeta.releaseUrl,
+			installerUrl: releaseMeta.installer?.browser_download_url ?? null,
+			installerName: releaseMeta.installer?.name ?? null
+		};
+		if (openDialogOnFind && !popupShownThisLaunch) {
+			popupShownThisLaunch = true;
+			updateState.dialogOpen = true;
 		}
-	} catch (e) {
-		console.debug('Releases API fallback check:', e);
+		return true;
 	}
+
 	return false;
 }
 
-/** On app open: show the update banner if one exists, stay silent otherwise. With `update_banner`
- *  off the check is skipped entirely (no banner, no request), leaving Settings > About > Check for
- *  updates as the only way to find one. */
 export async function checkForUpdatesQuiet() {
 	try {
 		if (updateState.available) return;
 		if ((await getSettings()).update_banner === 'false') return;
-		await look();
+		await look(true);
 	} catch (e) {
-		console.debug('update check failed', e); // no endpoint / offline — don't nag on launch
+		console.debug('update check failed', e);
 	}
 }
 
-/** From Settings: return the outcome so the modal can show it inline (a toast renders behind the
- *  dialog). `error` picks the Alert variant. */
 export async function checkForUpdatesInteractive(): Promise<{ message: string; error: boolean }> {
 	updateState.checking = true;
 	try {
-		if (await look())
+		if (await look(false)) {
+			updateState.dialogOpen = true;
 			return { message: `Update available: v${updateState.available!.version}`, error: false };
+		}
 		return { message: 'You are running the latest version', error: false };
 	} catch (e) {
 		const detail = friendlyNetError(String(e), 'No internet connection or server unreachable');
@@ -107,32 +189,80 @@ export async function checkForUpdatesInteractive(): Promise<{ message: string; e
 	}
 }
 
-/** Send a packaged build to the releases page. Their package manager does the actual updating; all
- *  the app can do is say a new version exists and get out of the way. */
 export function openDownloadPage() {
-	openExternal(RELEASES_URL).catch((e) => toast.error(`Couldn't open the browser: ${e}`));
+	const url = updateState.available?.releaseUrl || RELEASES_URL;
+	openExternal(url).catch((e) => toast.error(`Couldn't open the browser: ${e}`));
 }
 
-/** Download + install the pending update, then relaunch into the new version. */
 export async function installUpdate() {
-	if (!updateState.available) return;
+	if (!updateState.available || updateState.installing) return;
 	updateState.installing = true;
-	try {
-		// Re-read the manifest so an installer replaced in place after the banner appeared passes verification.
-		if (!(await look())) {
-			updateState.available = null;
-			updateState.installing = false;
+	updateState.stage = 'downloading';
+	updateState.progress = 0;
+	updateState.downloadedBytes = 0;
+	updateState.totalBytes = 0;
+	updateState.error = null;
+
+	// 1. Try native Tauri signed updater first when available.
+	if (pending && (await canSelfUpdate().catch(() => false))) {
+		try {
+			let downloaded = 0;
+			let total = 0;
+			await pending.downloadAndInstall((event) => {
+				if (event.event === 'Started') {
+					total = event.data.contentLength ?? 0;
+					updateState.totalBytes = total;
+				} else if (event.event === 'Progress') {
+					downloaded += event.data.chunkLength;
+					updateState.downloadedBytes = downloaded;
+					if (total > 0) {
+						updateState.progress = Math.min(100, (downloaded / total) * 100);
+					}
+				} else if (event.event === 'Finished') {
+					updateState.progress = 100;
+					updateState.stage = 'installing';
+				}
+			});
+			await relaunch();
 			return;
+		} catch (e) {
+			console.warn('Tauri native updater failed, trying direct installer fallback:', e);
 		}
-		if (!updateState.canInstall || !pending) {
-			openDownloadPage();
-			updateState.installing = false;
-			return;
-		}
-		await pending.downloadAndInstall();
-		await relaunch();
-	} catch (e) {
-		toast.error(`Update failed: ${e}`);
-		updateState.installing = false;
 	}
+
+	// 2. Fallback: stream the GitHub Release installer directly and launch it.
+	const info = updateState.available;
+	if (info?.installerUrl && info.installerName) {
+		let unlisten: (() => void) | null = null;
+		try {
+			unlisten = await onUpdateDownloadProgress((p) => {
+				updateState.downloadedBytes = p.downloaded_bytes;
+				updateState.totalBytes = p.total_bytes ?? 0;
+				updateState.progress = p.percent;
+				if (p.percent >= 100) {
+					updateState.stage = 'installing';
+				}
+			});
+			await downloadAndRunInstaller(info.installerUrl, info.installerName);
+			toast.success('Installer launched — follow the prompts to finish updating.');
+			updateState.installing = false;
+			updateState.stage = 'idle';
+			updateState.dialogOpen = false;
+			return;
+		} catch (e) {
+			const msg = friendlyNetError(String(e), String(e));
+			updateState.stage = 'error';
+			updateState.error = msg;
+			toast.error(`Update download failed: ${msg}`);
+			updateState.installing = false;
+			return;
+		} finally {
+			unlisten?.();
+		}
+	}
+
+	// 3. Final fallback: open the GitHub release page.
+	openDownloadPage();
+	updateState.installing = false;
+	updateState.stage = 'idle';
 }

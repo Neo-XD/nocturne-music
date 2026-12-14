@@ -1673,6 +1673,10 @@ export const setVisualizerActive = (active: boolean) =>
 export const onAudioBeat = (cb: (frame: BeatFrame) => void): Promise<UnlistenFn> =>
 	listen<BeatFrame>('audio-beat', (e) => cb(e.payload));
 
+// --- Fallback Direct Installer Download ---
+export const downloadAndRunInstaller = (url: string, fileName: string) =>
+	invoke<void>('download_and_run_installer', { url, fileName });
+
 
 
 
