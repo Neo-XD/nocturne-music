@@ -3554,7 +3554,15 @@ impl AppState {
         });
     }
 
+    pub async fn current_stream_meta(&self) -> (Option<String>, Option<String>) {
+        let q = self.queue.lock().await;
+        (q.current_audio_quality.clone(), q.current_client.clone())
+    }
+
     fn effective_loudness_gain(&self, loudness_db: Option<f64>) -> Option<f64> {
+        if self.player.is_bit_perfect() {
+            return None;
+        }
         loudness_gain_if_enabled(self.normalize_volume_enabled(), loudness_db)
     }
 

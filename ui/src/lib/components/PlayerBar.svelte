@@ -55,7 +55,7 @@
 	import TempoPitchDialog from './TempoPitchDialog.svelte';
 	import WaveformSeekbar from './WaveformSeekbar.svelte';
 	import AudioQualityBadge from './AudioQualityBadge.svelte';
-	import logo from '$lib/assets/icon.png';
+	import NocturneLogo from './NocturneLogo.svelte';
 
 	let {
 		onToggleQueue,
@@ -316,7 +316,7 @@
 				</div>
 			{:else}
 				<div class="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground/70">
-					<img src={logo} alt="" class="h-5 w-5 opacity-60 pointer-events-none" />
+					<NocturneLogo class="h-5 w-5 opacity-70 pointer-events-none" />
 					<span>Not playing</span>
 				</div>
 			{/if}

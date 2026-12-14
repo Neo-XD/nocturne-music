@@ -335,6 +335,9 @@ pub fn run() {
                     let _ = player.set_equalizer(eq_enabled, preamp, bands);
                 }
             }
+            if db.get_setting("bit_perfect").as_deref() == Some("true") {
+                let _ = player.set_bit_perfect(true);
+            }
             let events = player.take_events().expect("player events");
 
             // Phase 2 extraction stack: cipher + PoToken hidden webviews behind the orchestrator.
@@ -804,6 +807,7 @@ pub fn run() {
             commands::karaoke_cache_limit_mb,
             commands::karaoke_set_cache_limit_mb,
             commands::karaoke_unload_model,
+            commands::get_audio_stream_info,
             commands::get_apple_artist_art,
             auto_backup::auto_backup_status,
             auto_backup::set_auto_backup,

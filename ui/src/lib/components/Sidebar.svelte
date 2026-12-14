@@ -23,7 +23,7 @@
 		FavouriteIcon,
 		Analytics01Icon
 	} from '@hugeicons/core-free-icons';
-	import logo from '$lib/assets/icon.png';
+	import NocturneLogo from './NocturneLogo.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -230,7 +230,7 @@
 				: 'max-w-[140px] opacity-100 pl-1'}"
 		>
 			{#if prefs.appLayout === 'applemusic'}
-				<img src={logo} alt="" class="pointer-events-none h-5 w-5 shrink-0 rounded-md" />
+				<NocturneLogo class="pointer-events-none h-5 w-5 shrink-0" />
 			{/if}
 			<span class="font-heading text-lg font-bold tracking-tight">Nocturne</span>
 		</div>

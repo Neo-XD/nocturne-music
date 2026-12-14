@@ -99,6 +99,7 @@
 	import AppleIcon from '$lib/components/icons/AppleIcon.svelte';
 	import SpotifyIcon from '$lib/components/icons/SpotifyIcon.svelte';
 	import NocturneIcon from '$lib/components/icons/NocturneIcon.svelte';
+	import NocturneLogo from '$lib/components/NocturneLogo.svelte';
 	import * as Popover from '$lib/components/ui/popover';
 	import {
 		THEMES,
@@ -1034,11 +1035,22 @@
 	const crossfadeSecs = $derived(parseInt(settings.crossfade_seconds || '0', 10) || 0);
 	const automixOn = $derived(settings.automix === 'true');
 	const normalizeOn = $derived(settings.normalize_volume !== 'false');
+	const bitPerfectOn = $derived(settings.bit_perfect === 'true');
 	const directAddonStreamingOn = $derived(settings.direct_addon_streaming === 'true');
 
 	async function setNormalize(on: boolean) {
 		settings.normalize_volume = on ? 'true' : 'false';
 		await api.setSetting('normalize_volume', settings.normalize_volume);
+	}
+
+	async function setBitPerfect(on: boolean) {
+		settings.bit_perfect = on ? 'true' : 'false';
+		await api.setSetting('bit_perfect', settings.bit_perfect);
+		toast.success(
+			on
+				? 'Bit-Perfect Exclusive Mode enabled (EQ, FX & software volume bypassed)'
+				: 'Bit-Perfect Exclusive Mode disabled'
+		);
 	}
 
 	async function setDirectAddonStreaming(on: boolean) {
@@ -2163,6 +2175,12 @@
 											below: fullscreenLayoutSelector,
 											tall: true
 										})}
+										{@render row({
+											title: 'App Logo Style',
+											desc: 'Crisp vector Nocturne mark — choose between the classic dark squircle badge or a minimal monochrome crescent.',
+											control: logoStyleSelector,
+											tall: true
+										})}
 									</div>
 								{/if}
 							</section>
@@ -2694,6 +2712,13 @@
 									title: 'Volume normalization',
 									desc: 'Match loudness across tracks using replay gain / YouTube loudness data. Turn off for untouched audio masters.',
 									control: normalizeSwitch,
+									tall: true
+								})}
+								{@render row({
+									title: 'Bit-Perfect Audio (Exclusive Mode)',
+									badge: 'Audiophile',
+									desc: 'Send raw PCM straight to your DAC via WASAPI Exclusive Mode without OS resampling. Bypasses EQ, loudness normalization, audio effects, and software volume.',
+									control: bitPerfectSwitch,
 									tall: true
 								})}
 								{@render row({
@@ -4358,6 +4383,31 @@
 {#snippet autoplaySwitch()}<Switch checked={autoplayOn} onCheckedChange={setAutoplay} />{/snippet}
 {#snippet resumePlaybackOnStartupSwitch()}<Switch checked={resumePlaybackOnStartupOn} onCheckedChange={setResumePlaybackOnStartup} />{/snippet}
 {#snippet normalizeSwitch()}<Switch checked={normalizeOn} onCheckedChange={setNormalize} />{/snippet}
+{#snippet bitPerfectSwitch()}<Switch checked={bitPerfectOn} onCheckedChange={setBitPerfect} />{/snippet}
+{#snippet logoStyleSelector()}
+	<div class="inline-flex items-center gap-1 rounded-lg border border-border/60 bg-muted/40 p-1">
+		<button
+			type="button"
+			onclick={() => setAppearance({ logoStyle: 'classic' })}
+			class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors {appearance.logoStyle === 'classic'
+				? 'bg-background text-foreground shadow-xs'
+				: 'text-muted-foreground hover:text-foreground'}"
+		>
+			<NocturneLogo variant="classic" class="h-4 w-4" />
+			<span>Classic</span>
+		</button>
+		<button
+			type="button"
+			onclick={() => setAppearance({ logoStyle: 'monochrome' })}
+			class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors {appearance.logoStyle === 'monochrome'
+				? 'bg-background text-foreground shadow-xs'
+				: 'text-muted-foreground hover:text-foreground'}"
+		>
+			<NocturneLogo variant="monochrome" class="h-4 w-4" />
+			<span>Monochrome</span>
+		</button>
+	</div>
+{/snippet}
 {#snippet showAudioQualitySwitch()}<Switch checked={prefs.showAudioQuality} onCheckedChange={setShowAudioQuality} />{/snippet}
 {#snippet seekbarStyleSelector()}
 	<div class="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">

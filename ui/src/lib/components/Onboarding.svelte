@@ -6,7 +6,7 @@
 	import * as api from '$lib/api';
 	import { auth, prefs, setAppLayout, toast, ui, type AppLayoutMode } from '$lib/player.svelte';
 	import { applyTheme, pushLook, theme, THEMES } from '$lib/theme.svelte';
-	import logo from '$lib/assets/icon.png';
+	import NocturneLogo from './NocturneLogo.svelte';
 	import DiscordIcon from '$lib/components/DiscordIcon.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Switch } from '$lib/components/ui/switch';
@@ -125,7 +125,7 @@
 			<!-- Top bar: Brand + step indicator -->
 			<div class="flex items-center justify-between border-b border-border/50 px-6 py-4">
 				<div class="flex items-center gap-2.5">
-					<img src={logo} alt="Nocturne" class="size-7 rounded-lg object-contain" />
+					<NocturneLogo class="size-7 shrink-0" />
 					<span class="text-sm font-semibold tracking-tight">Nocturne</span>
 				</div>
 				<div class="flex items-center gap-2">
@@ -158,7 +158,7 @@
 					<div in:fly={{ x: 18, duration: 240, easing: cubicOut }} class="space-y-5">
 						{#if step === 0}
 							<div class="flex flex-col items-center text-center pt-4 space-y-4">
-								<img src={logo} alt="Nocturne" class="size-16 rounded-2xl shadow-xl" />
+								<NocturneLogo class="size-16 shrink-0 drop-shadow-xl" />
 								<div class="space-y-1.5 max-w-md">
 									<h1 class="text-2xl font-bold tracking-tight">Welcome to Nocturne</h1>
 									<p class="text-sm text-muted-foreground">

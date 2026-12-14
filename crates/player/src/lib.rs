@@ -110,6 +110,7 @@ struct AudioFilters {
     eq_bands: Vec<EqBand>,
     reverb: f64,
     vocal_reduction: f64,
+    bit_perfect: bool,
 }
 
 /// Internal events from each deck's event loop to the central arbiter.
@@ -261,6 +262,7 @@ pub struct Player {
     shared_af: Arc<std::sync::Mutex<AudioFilters>>,
     volume: Arc<AtomicI64>,
     speed: Arc<AtomicU64>,
+    bit_perfect: Arc<AtomicBool>,
     current_device: Arc<std::sync::Mutex<String>>,
 }
 
@@ -355,6 +357,7 @@ impl Player {
             shared_af,
             volume,
             speed,
+            bit_perfect: Arc::new(AtomicBool::new(false)),
             current_device,
         })
     }
@@ -772,12 +775,44 @@ impl Player {
     /// Set output volume (0–100) mapped to perceptual scale across both decks.
     pub fn set_volume(&self, volume: i64) -> Result<(), Error> {
         self.volume.store(volume, Ordering::SeqCst);
+        if self.bit_perfect.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         let mpv_vol = perceptual_to_mpv(volume);
         if !self.crossfade_in_progress.load(Ordering::SeqCst) {
             self.deck_a.mpv.set_property("volume", mpv_vol)?;
             self.deck_b.mpv.set_property("volume", mpv_vol)?;
         }
         Ok(())
+    }
+
+    /// Enable or disable Bit-Perfect Exclusive Mode (WASAPI Exclusive / CoreAudio / ALSA).
+    /// Bypasses OS mixer resampling, EQ, loudness gain, audio FX, and software volume.
+    pub fn set_bit_perfect(&self, enabled: bool) -> Result<(), Error> {
+        self.bit_perfect.store(enabled, Ordering::SeqCst);
+        {
+            let mut shared = self.shared_af.lock().unwrap();
+            shared.bit_perfect = enabled;
+        }
+        let exclusive = if enabled { "yes" } else { "no" };
+        let vol =
+            if enabled { 100.0 } else { perceptual_to_mpv(self.volume.load(Ordering::SeqCst)) };
+        let speed = if enabled { 1.0 } else { f64::from_bits(self.speed.load(Ordering::SeqCst)) };
+        for deck in [&self.deck_a, &self.deck_b] {
+            let _ = deck.mpv.set_property("audio-exclusive", exclusive);
+            let _ = deck.mpv.set_property("volume", vol);
+            let _ = deck.mpv.set_property("speed", speed);
+            {
+                let mut af = deck.af.lock().unwrap();
+                af.bit_perfect = enabled;
+            }
+            let _ = deck.apply_af();
+        }
+        Ok(())
+    }
+
+    pub fn is_bit_perfect(&self) -> bool {
+        self.bit_perfect.load(Ordering::SeqCst)
     }
 
     /// Apply a per-track loudness gain (dB) to active deck.
@@ -963,6 +998,9 @@ impl Player {
 
 /// The whole `af` chain: loudness gain, pitch, crossfade, and parametric equalizer.
 fn af_chain(af: &AudioFilters) -> String {
+    if af.bit_perfect {
+        return String::new();
+    }
     let mut chain = Vec::new();
 
     // Volume / Preamp / ReplayGain

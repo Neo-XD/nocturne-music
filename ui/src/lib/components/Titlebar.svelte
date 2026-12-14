@@ -33,7 +33,7 @@
 	import DiscordIcon from './DiscordIcon.svelte';
 	import AccountMenu from './AccountMenu.svelte';
 	import TopSearchBar from './TopSearchBar.svelte';
-	import logo from '$lib/assets/icon.png';
+	import NocturneLogo from './NocturneLogo.svelte';
 	import * as api from '$lib/api';
 	import { np, prefs, openMiniPlayer, toast, ui, refreshView, downloaded, toggleOfflineMode } from '$lib/player.svelte';
 	import { theme } from '$lib/theme.svelte';
@@ -217,7 +217,7 @@
 >
 	<div data-tauri-drag-region class="flex h-full items-center shrink-0">
 		<!-- pointer-events-none: the logo is decoration; clicks on it should drag the window. -->
-		<img src={logo} alt="" class="pointer-events-none ml-2 mr-1 h-4 w-4" />
+		<NocturneLogo class="pointer-events-none ml-2 mr-1 h-4 w-4" />
 
 		<!-- Bigger and heavier than the icons on the right: these are navigation, and at their
 		     weight the arrow read as decoration and got missed. -->

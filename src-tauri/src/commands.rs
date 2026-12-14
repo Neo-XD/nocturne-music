@@ -309,6 +309,7 @@ pub(crate) const UI_SETTINGS: &[&str] = &[
     "crossfade_seconds",
     "automix",
     "normalize_volume",
+    "bit_perfect",
     "dolby_atmos",
     "direct_addon_streaming",
     "equalizer_enabled",
@@ -407,6 +408,11 @@ pub async fn set_setting(
         let _ = state.player.set_automix(value == "true");
     }
     if key == "normalize_volume" {
+        state.apply_normalize_volume().await;
+    }
+    if key == "bit_perfect" {
+        let on = value == "true";
+        let _ = state.player.set_bit_perfect(on);
         state.apply_normalize_volume().await;
     }
     if key == "auto_pause_other_audio" {
@@ -3619,6 +3625,50 @@ pub async fn karaoke_unload_model(
     engine: State<'_, Arc<crate::karaoke::KaraokeEngine>>,
 ) -> Result<bool, String> {
     Ok(engine.unload_any_loaded().await)
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioStreamDetails {
+    pub codec: Option<String>,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u32>,
+    pub bitrate_kbps: Option<u32>,
+    pub channels: Option<u32>,
+    pub quality_label: Option<String>,
+    pub source: Option<String>,
+    pub bit_perfect: bool,
+}
+
+#[tauri::command]
+pub async fn get_audio_stream_info(
+    state: State<'_, Arc<AppState>>,
+) -> Result<AudioStreamDetails, String> {
+    let info = state.player.active_audio_stream_info();
+    let (quality_label, raw_client) = state.current_stream_meta().await;
+    let source = raw_client.as_deref().map(|c| {
+        if let Some(rest) = c.strip_prefix("addon:") {
+            format!("Addon ({rest})")
+        } else if c == "local" {
+            "Local file".to_string()
+        } else if c == "download" {
+            "Downloaded".to_string()
+        } else if c == "cache" {
+            "Cached stream".to_string()
+        } else {
+            format!("YouTube Music ({c})")
+        }
+    });
+    Ok(AudioStreamDetails {
+        codec: info.as_ref().map(|i| i.codec.clone()),
+        sample_rate: info.as_ref().and_then(|i| i.sample_rate),
+        bit_depth: info.as_ref().and_then(|i| i.bit_depth),
+        bitrate_kbps: info.as_ref().and_then(|i| i.bitrate_kbps),
+        channels: info.as_ref().and_then(|i| i.channels),
+        quality_label,
+        source,
+        bit_perfect: state.player.is_bit_perfect(),
+    })
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

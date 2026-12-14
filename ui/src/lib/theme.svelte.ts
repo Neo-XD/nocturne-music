@@ -118,7 +118,11 @@ export const custom = $state<Custom>({
  * the theme above (a pure UI preference, no backend round-trip), which also means a component can
  * read it during its first render instead of flashing the default while a command round-trips.
  */
+export type LogoStyle = 'classic' | 'monochrome';
+
 export const appearance = $state({
+	/** Crisp SVG app logo style: dark squircle + crescent ('classic') or minimal 'monochrome'. */
+	logoStyle: 'classic' as LogoStyle,
 	/** Blur the playing track's artwork behind the now-playing view. */
 	artworkBackground: true,
 	/**
