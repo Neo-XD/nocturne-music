@@ -22,8 +22,7 @@
         "visible": false,
         "decorations": false,
         "transparent": true,
-        "dragDropEnabled": false,
-        "additionalBrowserArgs": "--js-flags=--max-old-space-size=256 --disk-cache-size=52428800 --media-cache-size=33554432"
+        "dragDropEnabled": false
       }
     ],
     "macOSPrivateApi": true,
