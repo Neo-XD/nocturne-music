@@ -300,9 +300,9 @@
 		<ResizeBorders />
 		<Titlebar />
 		<!-- relative: the queue and lyrics panels are absolute overlays inside it (see QueuePanel). -->
-		<div class="relative z-10 flex min-h-0 flex-1">
+		<div class="relative z-10 flex min-h-0 flex-1 {prefs.appLayout === 'applemusic' ? 'bg-sidebar/75 dark:bg-black/35 backdrop-blur-xl' : ''}">
 			<Sidebar />
-			<div class="relative flex flex-1 min-w-0 flex-col overflow-hidden">
+			<div class="relative flex flex-1 min-w-0 flex-col overflow-hidden {prefs.appLayout === 'applemusic' ? 'rounded-l-[22px] border-l border-border/50 dark:border-white/[0.08] bg-background/65 dark:bg-background/45 shadow-[-8px_0_24px_rgba(0,0,0,0.22)]' : ''}">
 
 			<!-- dragScroll: dragging a card up to home's Shortcuts grid has to be possible from anywhere in
 			     the feed, so aiming at the top edge scrolls this container while the drag is in flight. -->
