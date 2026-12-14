@@ -52,6 +52,9 @@
 		if (lyrics.authors?.length) {
 			return `Synced by ${lyrics.authors.join(', ')} · ${lyrics.source}`;
 		}
+		if (lyrics.via) {
+			return `Lyrics from ${lyrics.source} · via ${lyrics.via}`;
+		}
 		return lyrics.source.startsWith('Source:') ? lyrics.source : `Lyrics from ${lyrics.source}`;
 	});
 
@@ -141,17 +144,17 @@
 	}
 
 	function candidateKind(c: api.LyricCandidate): { label: string; cls: string } {
-		const hasWords = c.lyrics.lines.some((l) => l.words && l.words.length > 0);
+		const hasWords = c.has_words || c.lyrics.lines.some((l) => l.words && l.words.length > 0);
 		if (hasWords) {
 			return {
-				label: 'Word',
-				cls: 'bg-primary/15 text-primary border-primary/30'
+				label: 'Synced - Word',
+				cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
 			};
 		}
 		if (c.synced) {
 			return {
 				label: 'Synced',
-				cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+				cls: 'bg-sky-500/15 text-sky-400 border-sky-500/30'
 			};
 		}
 		return {
@@ -199,7 +202,15 @@
 		<div class="flex items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2.5">
 			<div class="min-w-0">
 				<p class="text-xs font-semibold text-foreground">Lyrics source</p>
-				<p class="truncate text-[11px] text-muted-foreground">{title}</p>
+				<p class="truncate text-[11px] text-muted-foreground">
+					{#if lyrics?.authors?.length}
+						Synced by {lyrics.authors.join(', ')} · {lyrics.source}
+					{:else if lyrics?.via}
+						{lyrics.source} · via {lyrics.via}
+					{:else}
+						{title}
+					{/if}
+				</p>
 			</div>
 			<button
 				type="button"
@@ -288,11 +299,17 @@
 						</span>
 						<span class="min-w-0 flex-1">
 							<span class="block truncate text-xs {active ? 'font-semibold text-foreground' : 'font-medium text-foreground/90'}">
-								{candidate.source}
+								{candidate.source}{#if candidate.lyrics.via}<span class="ml-1 font-normal text-muted-foreground">· via {candidate.lyrics.via}</span>{/if}
 							</span>
-							<span class="block truncate text-[11px] text-muted-foreground">
-								{candidate.title}{candidate.artist ? ` · ${candidate.artist}` : ''}
-							</span>
+							{#if candidate.lyrics.authors?.length}
+								<span class="block truncate text-[11px] text-primary/90">
+									Synced by {candidate.lyrics.authors.join(', ')}
+								</span>
+							{:else}
+								<span class="block truncate text-[11px] text-muted-foreground">
+									{candidate.title}{candidate.artist ? ` · ${candidate.artist}` : ''}
+								</span>
+							{/if}
 						</span>
 						{#if applyingId === candidate.id}
 							<HugeiconsIcon icon={Loading03Icon} class="size-3.5 shrink-0 animate-spin text-primary" />

@@ -249,12 +249,12 @@
 									</span>
 								</div>
 								<div class="text-xs text-muted-foreground truncate mt-0.5">
-									{candidate.artist || (candidate.title ? 'Artist not supplied' : 'Exact lookup result')}
+									{#if candidate.lyrics.authors?.length}<span class="text-primary/90 font-medium">Synced by {candidate.lyrics.authors.join(', ')}</span>{:else}{candidate.artist || (candidate.title ? 'Artist not supplied' : 'Exact lookup result')}{/if}
 								</div>
 								<div class="mt-2 flex items-center gap-1.5 flex-wrap text-[10px]">
 									{#if candidate.has_words}
-										<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-medium">
-											Word-by-word
+										<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-medium">
+											Synced - Word
 										</span>
 									{/if}
 									{#if candidate.synced}
@@ -281,7 +281,7 @@
 						<div class="p-3 border-b border-border/30 flex items-center justify-between bg-muted/20">
 							<div>
 								<span class="text-xs font-semibold text-foreground">Preview: {selectedCandidate.source}</span>
-								<p class="text-[11px] text-muted-foreground">{selectedCandidate.lyrics.lines.length} lines</p>
+								<p class="text-[11px] text-muted-foreground">{selectedCandidate.lyrics.lines.length} lines{#if selectedCandidate.lyrics.authors?.length} · Synced by {selectedCandidate.lyrics.authors.join(', ')}{/if}</p>
 							</div>
 							<button
 								onclick={() => applyCandidate(selectedCandidate!)}

@@ -30,7 +30,7 @@ use crate::state::AppState;
 const MISS_TTL_SECS: i64 = 24 * 3600;
 
 /// Bump when a parser change makes previously serialized positive lyrics unsafe to reuse.
-const LYRICS_CACHE_VERSION: u32 = 2;
+const LYRICS_CACHE_VERSION: u32 = 3;
 
 const LRCLIB_ROOT: &str = "https://lrclib.net/api";
 const UNISON_ENDPOINT: &str = "https://unison.betterlyrics.org/lyrics";
@@ -147,6 +147,8 @@ pub struct Lyrics {
     pub instrumental: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
     pub lines: Vec<LyricLine>,
 }
 
@@ -1039,6 +1041,12 @@ pub(crate) struct LimusicAnswer {
 }
 
 pub(crate) fn limusic_to_lyrics(a: LimusicAnswer) -> Option<Lyrics> {
+    let via = match a.origin.as_str() {
+        "unison" => Some("Unison".into()),
+        "boidu" => Some("Better Lyrics".into()),
+        "lyricsplus" => Some("LyricsPlus".into()),
+        _ => None,
+    };
     let authors: Vec<String> =
         a.authors.into_iter().filter(|h| !h.trim().is_empty()).take(5).collect();
     if a.instrumental {
@@ -1047,10 +1055,11 @@ pub(crate) fn limusic_to_lyrics(a: LimusicAnswer) -> Option<Lyrics> {
             synced: false,
             instrumental: true,
             authors,
+            via,
             lines: Vec::new(),
         });
     }
-    from_parsed("Limusic", a.lines).map(|l| Lyrics { authors, ..l })
+    from_parsed("Limusic", a.lines).map(|l| Lyrics { authors, via, ..l })
 }
 
 pub(crate) fn filed_id(_state: &AppState, video_id: &str) -> String {

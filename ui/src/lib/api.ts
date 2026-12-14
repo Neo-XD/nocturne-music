@@ -781,6 +781,7 @@ export interface Lyrics {
 	offset_ms?: number;
 	revision?: number;
 	authors?: string[];
+	via?: string;
 	singers?: Singers;
 	limusic_id?: string;
 }
@@ -1637,6 +1638,7 @@ export const karaokeClearCache = () => invoke<void>('karaoke_clear_cache');
 export const karaokeCacheLimitMb = () => invoke<number>('karaoke_cache_limit_mb');
 export const karaokeSetCacheLimitMb = (mb: number) =>
 	invoke<number>('karaoke_set_cache_limit_mb', { mb });
+export const karaokeUnloadModel = () => invoke<boolean>('karaoke_unload_model');
 export const karaokeRetryFailed = (): Promise<void> => invoke<void>('karaoke_retry_failed');
 
 export const onKaraoke = (cb: (v: boolean) => void): Promise<UnlistenFn> =>
