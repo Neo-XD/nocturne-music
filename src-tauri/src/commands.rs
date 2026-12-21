@@ -1703,6 +1703,44 @@ pub fn lyrics_providers(state: St<'_>) -> Vec<crate::lyrics::ProviderInfo> {
     crate::lyrics::providers(state.inner())
 }
 
+// --- AI-generated music tagging & optional filter -----------------------------------------
+
+#[tauri::command]
+pub fn ai_filter_snapshot(state: St<'_>) -> crate::aifilter::AiSnapshot {
+    crate::aifilter::snapshot(state.inner())
+}
+
+#[tauri::command]
+pub async fn ai_filter_refresh(
+    state: St<'_>,
+    force: Option<bool>,
+) -> Result<crate::aifilter::AiSnapshot, String> {
+    let st = state.inner().clone();
+    let _ = crate::aifilter::refresh(st.clone(), force.unwrap_or(false)).await;
+    Ok(crate::aifilter::snapshot(&st))
+}
+
+#[tauri::command]
+pub fn ai_filter_set_hide(state: St<'_>, enabled: bool) -> crate::aifilter::AiSnapshot {
+    crate::aifilter::set_hide_enabled(state.inner(), enabled);
+    crate::aifilter::snapshot(state.inner())
+}
+
+#[tauri::command]
+pub fn ai_filter_set_override(
+    state: St<'_>,
+    id: Option<String>,
+    name: String,
+    mode: String,
+) -> crate::aifilter::AiSnapshot {
+    crate::aifilter::set_override(
+        state.inner(),
+        crate::aifilter::AiArtistEntry { id, name },
+        &mode,
+    );
+    crate::aifilter::snapshot(state.inner())
+}
+
 // --- Limusic Lyrics (community contribution, Powered by Limusic) ----------------------------
 
 #[tauri::command]

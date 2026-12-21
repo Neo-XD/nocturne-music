@@ -43,6 +43,7 @@
 		isArtistBlocked
 	} from '$lib/player.svelte';
 	import { getCached, putCached } from '$lib/pagecache';
+	import { aiOverrideOf, classifyArtist, setAiOverride } from '$lib/aifilter.svelte';
 	import { anchorMenu, fitMenu, NO_ANCHOR } from '$lib/menu';
 
 	let artist = $state<ArtistPage | null>(null);
@@ -378,6 +379,25 @@
 				>
 					<HugeiconsIcon icon={Radio02Icon} class="h-4 w-4" /> Radio
 				</button>
+				{#if artist?.name}
+					{@const artistName = artist.name}
+					{@const verdict = classifyArtist(id, artistName)}
+					{@const override = aiOverrideOf(id, artistName)}
+					<button
+						type="button"
+						class="flex cursor-pointer items-center gap-1.5 rounded-full border px-4 py-2.5 text-xs font-semibold transition hover:bg-accent/10 {verdict !== 'clean'
+							? 'border-amber-500/40 bg-amber-500/15 text-amber-400'
+							: 'text-muted-foreground'}"
+						onclick={() => {
+							const next = override === 'ai' ? 'human' : override === 'human' ? 'reset' : verdict !== 'clean' ? 'human' : 'ai';
+							setAiOverride(id, artistName, next);
+							toast.info(next === 'ai' ? 'Marked as AI-generated' : next === 'human' ? 'Marked as not AI' : 'Reset AI tag to community list');
+						}}
+						title="Click to override AI-generated music tag"
+					>
+						<span>{verdict !== 'clean' ? 'AI Artist' : override === 'human' ? 'Not AI' : 'Mark AI'}</span>
+					</button>
+				{/if}
 				<!-- Subscribing is a YouTube write action. Signed out, the same slot saves the artist to
 				     the local library instead of offering a button that can only fail. -->
 				{#if auth.account?.signedIn}

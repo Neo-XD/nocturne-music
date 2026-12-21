@@ -14,6 +14,7 @@
 	import { thumb } from '$lib/thumb';
 	import { lt } from '$lib/lt.svelte';
 	import { anySaved, isLiked, playback, ratingOf, savedPlaylists, toast, toggleRating } from '$lib/player.svelte';
+	import { isSongAi } from '$lib/aifilter.svelte';
 	import SavedInPlaylists from './SavedInPlaylists.svelte';
 	import TrackMenu from './TrackMenu.svelte';
 	import ArtistLine from './ArtistLine.svelte';
@@ -81,6 +82,7 @@
 	const duration = $derived(/^[\d:]+$/.test(song.duration ?? '') ? song.duration : undefined);
 
 	const rated = $derived(ratingOf(song));
+	const aiVerdict = $derived(isSongAi(song));
 	// A local file has no YouTube identity, so there is nothing to rate (the same guard the ⋯ menu
 	// applies to its like item). The compact variant has no room: it keeps its single heart.
 	const showRating = $derived(!compact && !hideRating && !api.isLocalId(song.video_id));
@@ -187,6 +189,14 @@
 				<span class="min-w-0 truncate text-sm font-medium {active ? 'text-primary' : ''}">
 					{song.title}
 				</span>
+				{#if aiVerdict !== 'clean'}
+					<span
+						class="shrink-0 rounded px-1 py-px text-[9px] font-bold uppercase tracking-wider border border-amber-500/40 bg-amber-500/15 text-amber-400"
+						title={aiVerdict === 'hide' ? 'AI-generated artist (community list)' : 'Possible AI-generated artist'}
+					>
+						AI
+					</span>
+				{/if}
 				{#if song.queued_by}
 					<span
 						class="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary"

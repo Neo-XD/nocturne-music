@@ -706,7 +706,7 @@ impl Orchestrator {
     /// must never be able to make audio slower or less reliable. A `None` here just means the view
     /// keeps the artwork.
     pub async fn resolve_video(&self, video_id: &str, max_height: i32) -> Option<String> {
-        for key in ["VISIONOS"] {
+        for key in ["VISIONOS", "VISIONOS_1_02"] {
             let Some(client) = self.clients.get(key) else { continue };
             let resp = match self.it.player(client, video_id, None, None, None).await {
                 Ok(r) => r,

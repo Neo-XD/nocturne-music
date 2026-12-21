@@ -40,6 +40,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Switch } from '$lib/components/ui/switch';
+	import { aiFilter, setAiHideEnabled } from '$lib/aifilter.svelte';
 	import { Slider } from '$lib/components/ui/slider';
 	import { Alert, AlertDescription } from '$lib/components/ui/alert';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -2942,6 +2943,25 @@
 										</p>
 									</div>
 								{/if}
+							</div>
+						</section>
+
+						<section class={GROUP}>
+							<h3 class={LABEL}>AI-Generated Music</h3>
+
+							<div class={CARD}>
+								<div class="flex items-center justify-between gap-4 px-4 py-3">
+									<div class="min-w-0">
+										<p class="text-sm font-medium text-foreground">Hide AI-generated music</p>
+										<p class="text-xs text-muted-foreground">
+											Matching artists (AiSList & SoundProof) are always badged as AI. Turn this on to hide them from lists.
+										</p>
+									</div>
+									<Switch
+										checked={aiFilter.hideEnabled}
+										onCheckedChange={(on) => setAiHideEnabled(on)}
+									/>
+								</div>
 							</div>
 						</section>
 

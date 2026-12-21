@@ -1,6 +1,7 @@
 //! Nocturne Music Tauri app. Wires transport + player + db + orchestrator behind the command boundary.
 
 pub mod addons;
+mod aifilter;
 pub mod appicon;
 mod audioproxy;
 mod auto_backup;
@@ -714,6 +715,10 @@ pub fn run() {
             commands::playback_clock,
             commands::set_crossfade_hold,
             commands::limusic_providers,
+            commands::ai_filter_snapshot,
+            commands::ai_filter_refresh,
+            commands::ai_filter_set_hide,
+            commands::ai_filter_set_override,
             commands::limusic_status,
             commands::limusic_sign_in,
             commands::limusic_cancel,

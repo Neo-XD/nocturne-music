@@ -53,6 +53,7 @@
 	import { lyricSelector } from '$lib/lyric-selector.svelte';
 	import { auth, initApp, np, playback, prefs, ui } from '$lib/player.svelte';
 	import { watchLimusic } from '$lib/limusic.svelte';
+	import { initAiFilter } from '$lib/aifilter.svelte';
 	import { win, initWin, setWindowFullscreen, onFullscreenExit } from '$lib/win.svelte';
 	import { initZoom } from '$lib/zoom';
 	import { initShortcuts } from '$lib/shortcuts.svelte';
@@ -204,6 +205,7 @@
 		const updateTimer = setInterval(checkForUpdatesQuiet, QUIET_INTERVAL_MS);
 		const teardownApp = initApp();
 		const teardownLimusic = watchLimusic();
+		const teardownAiFilter = initAiFilter();
 		const teardownThemeSync = watchLinkedTheme();
 		try {
 			if (!localStorage.getItem('nocturne_onboarding_done')) {
@@ -216,6 +218,7 @@
 			clearInterval(updateTimer);
 			teardownApp();
 			teardownLimusic();
+			teardownAiFilter();
 			teardownThemeSync();
 			teardownWin();
 			teardownZoom();
@@ -251,6 +254,28 @@
 	onpointerdowncapture={notePress}
 	onclickcapture={skipSelectClick}
 	onclick={handleGlobalClick}
+	onkeydown={(e) => {
+		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
+		if (np.fullscreenOpen || np.open) return;
+		if (e.key === 'PageDown' || e.key === 'PageUp' || e.key === 'Home' || e.key === 'End') {
+			const main = document.querySelector('main[data-main-scroll]');
+			if (!main) return;
+			const step = Math.round(main.clientHeight * 0.85);
+			if (e.key === 'PageDown') {
+				e.preventDefault();
+				main.scrollBy({ top: step, behavior: 'smooth' });
+			} else if (e.key === 'PageUp') {
+				e.preventDefault();
+				main.scrollBy({ top: -step, behavior: 'smooth' });
+			} else if (e.key === 'Home') {
+				e.preventDefault();
+				main.scrollTo({ top: 0, behavior: 'smooth' });
+			} else if (e.key === 'End') {
+				e.preventDefault();
+				main.scrollTo({ top: main.scrollHeight, behavior: 'smooth' });
+			}
+		}
+	}}
 />
 
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
@@ -331,6 +356,7 @@
 			<!-- dragScroll: dragging a card up to home's Shortcuts grid has to be possible from anywhere in
 			     the feed, so aiming at the top edge scrolls this container while the drag is in flight. -->
 			<main
+				data-main-scroll
 				style="contain: layout style;"
 				class="min-w-0 flex-1 overflow-y-auto {prefs.appLayout === 'applemusic' ? 'pt-2' : ''}"
 				{@attach dragScroll}

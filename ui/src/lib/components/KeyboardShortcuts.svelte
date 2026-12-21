@@ -28,6 +28,8 @@
 			rows: [
 				['Search & command palette', formatKey(keybindings.search)],
 				['Toggle now playing panel', formatKey(keybindings.nowPlaying)],
+				['Fullscreen lyrics / queue / comments', 'L / Q / C'],
+				['Scroll page', 'PgUp / PgDn / Home / End'],
 				['Show this list', formatKey(keybindings.shortcutsList)],
 				['Zoom in', `${MOD}+`],
 				['Zoom out', `${MOD}-`],

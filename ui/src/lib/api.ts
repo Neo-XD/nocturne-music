@@ -828,6 +828,26 @@ export interface LimusicAccountState {
 	/** A code (`expired`, `banned`, `failed`, `session_ended`) when a sign-in or a session ended badly. */
 	error?: string | null;
 }
+export interface AiArtistEntry {
+	id: string | null;
+	name: string;
+}
+export interface AiSnapshot {
+	hideEnabled: boolean;
+	channelHideHashes: string[];
+	channelMarkHashes: string[];
+	nameHideHashes: string[];
+	nameMarkHashes: string[];
+	marked: AiArtistEntry[];
+	allowed: AiArtistEntry[];
+	loaded: boolean;
+}
+export const aiFilterSnapshot = () => invoke<AiSnapshot>('ai_filter_snapshot');
+export const aiFilterRefresh = (force = false) => invoke<AiSnapshot>('ai_filter_refresh', { force });
+export const aiFilterSetHide = (enabled: boolean) => invoke<AiSnapshot>('ai_filter_set_hide', { enabled });
+export const aiFilterSetOverride = (id: string | null, name: string, mode: 'ai' | 'human' | 'reset') =>
+	invoke<AiSnapshot>('ai_filter_set_override', { id, name, mode });
+
 export interface LimusicProviders {
 	/** The identities that can be linked. May be empty. */
 	providers: string[];
