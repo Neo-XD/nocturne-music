@@ -98,8 +98,8 @@
 	// (and re-measure on resize) only if the button starts showing up under one-liners.
 	const longDescription = $derived((pl?.description?.length ?? 0) > 120);
 	// The artwork on the page: whatever the user picked on this machine, else YouTube's own.
-	const art = $derived(thumb(pl?.cover ?? pl?.thumbnail, 400));
-	const headerImage = $derived(thumb(pl?.cover ?? pl?.thumbnail, 1200) ?? fallbackImage);
+	const art = $derived(thumb(pl?.cover ?? pl?.thumbnail, 320));
+	const headerImage = $derived(thumb(pl?.cover ?? pl?.thumbnail, 480) ?? fallbackImage);
 
 	// Header filter box: matches title / artist / album over the rows loaded so far.
 	//
@@ -753,24 +753,7 @@
 		     album page. -->
 		<div class="content-in min-h-0 flex-1 overflow-y-auto" bind:this={scrollContainer} {@attach sc.attach}>
 			<div class="relative flex min-h-[38vh] shrink-0 items-end gap-6 overflow-hidden p-6 pt-8">
-				{#if motionArtworkUrl}
-					<div
-						class="pointer-events-none absolute inset-0 overflow-hidden"
-						style="mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.9) 35%, rgba(0,0,0,0.5) 65%, transparent 100%), linear-gradient(to right, rgba(0,0,0,0.3) 0%, rgba(0,0,0,0.9) 25%, rgba(0,0,0,0.95) 60%, rgba(0,0,0,0.7) 85%, transparent 100%); -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.9) 35%, rgba(0,0,0,0.5) 65%, transparent 100%), linear-gradient(to right, rgba(0,0,0,0.3) 0%, rgba(0,0,0,0.9) 25%, rgba(0,0,0,0.95) 60%, rgba(0,0,0,0.7) 85%, transparent 100%); -webkit-mask-composite: source-in; mask-composite: intersect;"
-					>
-						<video
-							src={motionArtworkUrl}
-							autoplay
-							loop
-							muted
-							playsinline
-							class="h-full w-full scale-105 object-cover object-center opacity-65 dark:opacity-55 blur-xs transition-opacity duration-700"
-						></video>
-					</div>
-					<!-- Soft, subtle translucent easing to page background at bottom and left -->
-					<div class="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-background to-transparent"></div>
-					<div class="pointer-events-none absolute inset-y-0 left-0 w-64 bg-gradient-to-r from-background/70 to-transparent"></div>
-				{:else if headerImage}
+				{#if headerImage}
 					<div
 						class="pointer-events-none absolute inset-0 overflow-hidden"
 						style="mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.9) 35%, rgba(0,0,0,0.5) 65%, transparent 100%), linear-gradient(to right, rgba(0,0,0,0.3) 0%, rgba(0,0,0,0.9) 25%, rgba(0,0,0,0.95) 60%, rgba(0,0,0,0.7) 85%, transparent 100%); -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.9) 35%, rgba(0,0,0,0.5) 65%, transparent 100%), linear-gradient(to right, rgba(0,0,0,0.3) 0%, rgba(0,0,0,0.9) 25%, rgba(0,0,0,0.95) 60%, rgba(0,0,0,0.7) 85%, transparent 100%); -webkit-mask-composite: source-in; mask-composite: intersect;"
@@ -778,6 +761,7 @@
 						<img
 							src={headerImage}
 							alt=""
+							decoding="async"
 							class="h-full w-full scale-105 object-cover object-center opacity-55 dark:opacity-45 blur-xs transition-opacity duration-700"
 						/>
 					</div>

@@ -214,9 +214,21 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
-		onUserActivity();
 		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-		if (e.key === 'Escape' || e.key.toLowerCase() === 'f' || e.key === 'F11') {
+		const key = e.key.toLowerCase();
+		if (key === 'l' || key === 'q' || key === 'c') {
+			e.preventDefault();
+			const tab = key === 'l' ? 'lyrics' : key === 'q' ? 'queue' : 'comments';
+			if (userShowPanel && activeTab === tab) {
+				userShowPanel = false;
+			} else {
+				activeTab = tab;
+				userShowPanel = true;
+			}
+			return;
+		}
+		onUserActivity();
+		if (e.key === 'Escape' || key === 'f' || e.key === 'F11') {
 			e.preventDefault();
 			np.fullscreenOpen = false;
 		} else if (e.key === ' ' || e.code === 'Space') {
@@ -234,30 +246,6 @@
 		} else if (e.key === 'ArrowDown') {
 			e.preventDefault();
 			nudgeVolume(-5);
-		} else if (e.key.toLowerCase() === 'l') {
-			e.preventDefault();
-			if (userShowPanel && activeTab === 'lyrics') {
-				userShowPanel = false;
-			} else {
-				activeTab = 'lyrics';
-				userShowPanel = true;
-			}
-		} else if (e.key.toLowerCase() === 'q') {
-			e.preventDefault();
-			if (userShowPanel && activeTab === 'queue') {
-				userShowPanel = false;
-			} else {
-				activeTab = 'queue';
-				userShowPanel = true;
-			}
-		} else if (e.key.toLowerCase() === 'c') {
-			e.preventDefault();
-			if (userShowPanel && activeTab === 'comments') {
-				userShowPanel = false;
-			} else {
-				activeTab = 'comments';
-				userShowPanel = true;
-			}
 		}
 	}
 
@@ -296,7 +284,7 @@
 	{#if coverSrc}
 		{#if prefs.animatedArtwork}
 			<AnimatedArtwork
-				src={coverSrc}
+				src={thumb(playback.now?.thumbnail, 256) ?? coverSrc}
 				class="pointer-events-none absolute inset-0 h-full w-full scale-115 object-cover"
 				style="opacity: {Math.min(1, Math.max(0.55, appearance.fullscreenLightness * 1.35))}; filter: saturate({Math.round(Math.max(1.25, appearance.fullscreenSaturation) * 100)}%) contrast(1.12);"
 				intensity={appearance.fullscreenWarp}
