@@ -40,7 +40,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Switch } from '$lib/components/ui/switch';
-	import { aiFilter, setAiHideEnabled } from '$lib/aifilter.svelte';
+	import { aiFilter, setAiHideEnabled, setAiAutoSkip } from '$lib/aifilter.svelte';
 	import { Slider } from '$lib/components/ui/slider';
 	import { Alert, AlertDescription } from '$lib/components/ui/alert';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -2960,6 +2960,18 @@
 									<Switch
 										checked={aiFilter.hideEnabled}
 										onCheckedChange={(on) => setAiHideEnabled(on)}
+									/>
+								</div>
+								<div class="flex items-center justify-between gap-4 border-t border-border/50 px-4 py-3">
+									<div class="min-w-0">
+										<p class="text-sm font-medium text-foreground">Auto-skip AI-generated tracks</p>
+										<p class="text-xs text-muted-foreground">
+											Automatically skip tracks by confirmed or manually marked AI artists during playback.
+										</p>
+									</div>
+									<Switch
+										checked={aiFilter.autoSkip}
+										onCheckedChange={(on) => setAiAutoSkip(on)}
 									/>
 								</div>
 							</div>

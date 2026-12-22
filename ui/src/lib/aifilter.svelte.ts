@@ -21,8 +21,11 @@ function normName(s: string): string {
 
 export type AiVerdict = 'clean' | 'mark' | 'hide';
 
+const AUTO_SKIP_KEY = 'nocturne_ai_auto_skip';
+
 export const aiFilter = $state({
 	hideEnabled: false,
+	autoSkip: false,
 	loaded: false,
 	marked: [] as api.AiArtistEntry[],
 	allowed: [] as api.AiArtistEntry[]
@@ -58,6 +61,9 @@ let started = false;
 export function initAiFilter(): () => void {
 	if (started) return () => {};
 	started = true;
+	try {
+		aiFilter.autoSkip = localStorage.getItem(AUTO_SKIP_KEY) === '1';
+	} catch {}
 	api.aiFilterSnapshot().then(applySnapshot).catch(() => {});
 	api.aiFilterRefresh(false).then(applySnapshot).catch(() => {});
 	let unlisten: (() => void) | null = null;
@@ -76,6 +82,13 @@ export function initAiFilter(): () => void {
 
 export async function setAiHideEnabled(enabled: boolean): Promise<void> {
 	applySnapshot(await api.aiFilterSetHide(enabled));
+}
+
+export function setAiAutoSkip(enabled: boolean): void {
+	aiFilter.autoSkip = enabled;
+	try {
+		localStorage.setItem(AUTO_SKIP_KEY, enabled ? '1' : '0');
+	} catch {}
 }
 
 export async function setAiOverride(

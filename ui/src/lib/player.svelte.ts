@@ -22,6 +22,7 @@ import { thumb } from './thumb';
 import { parseScrobbleConfig } from './scrobble';
 import { notifyVideoSeek } from './video.svelte';
 import { t, type TranslationKey } from './i18n.svelte';
+import { aiFilter, isSongAi } from './aifilter.svelte';
 
 export const playback = $state({
 	now: null as NowPlaying | null,
@@ -1893,6 +1894,11 @@ export function initApp(mini = false): () => void {
 			}
 			if (isArtistBlocked(n.artistId, n.artists)) {
 				toast(`Skipped track by blocked artist: ${n.artists}`);
+				api.nextTrack().catch(() => {});
+				return;
+			}
+			if (aiFilter.autoSkip && isSongAi({ artists: n.artists ?? '', artist_runs: n.artistRuns }) === 'hide') {
+				toast(`Skipped AI-generated track: ${n.title}`);
 				api.nextTrack().catch(() => {});
 				return;
 			}
