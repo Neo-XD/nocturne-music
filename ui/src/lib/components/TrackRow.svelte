@@ -15,6 +15,7 @@
 	import { lt } from '$lib/lt.svelte';
 	import { anySaved, isLiked, playback, ratingOf, savedPlaylists, toast, toggleRating } from '$lib/player.svelte';
 	import { isSongAi } from '$lib/aifilter.svelte';
+	import AiBadge from './AiBadge.svelte';
 	import SavedInPlaylists from './SavedInPlaylists.svelte';
 	import TrackMenu from './TrackMenu.svelte';
 	import ArtistLine from './ArtistLine.svelte';
@@ -189,14 +190,7 @@
 				<span class="min-w-0 truncate text-sm font-medium {active ? 'text-primary' : ''}">
 					{song.title}
 				</span>
-				{#if aiVerdict !== 'clean'}
-					<span
-						class="shrink-0 rounded px-1 py-px text-[9px] font-bold uppercase tracking-wider border border-amber-500/40 bg-amber-500/15 text-amber-400"
-						title={aiVerdict === 'hide' ? 'AI-generated artist (community list)' : 'Possible AI-generated artist'}
-					>
-						AI
-					</span>
-				{/if}
+				<AiBadge verdict={aiVerdict} />
 				{#if song.queued_by}
 					<span
 						class="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary"

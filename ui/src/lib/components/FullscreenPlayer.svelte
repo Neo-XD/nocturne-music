@@ -22,6 +22,8 @@
 	} from '@hugeicons/core-free-icons';
 	import * as api from '$lib/api';
 	import type { SongItem } from '$lib/api';
+	import { isSongAi } from '$lib/aifilter.svelte';
+	import AiBadge from './AiBadge.svelte';
 	import {
 		playback,
 		prefs,
@@ -507,9 +509,14 @@
 					class="pointer-events-none fixed bottom-8 left-10 right-10 sm:left-14 sm:right-14 z-20 flex items-center gap-3 max-w-xl transition-transform duration-300 ease-out {controlsVisible ? '-translate-y-28 sm:-translate-y-32' : 'translate-y-0'}"
 				>
 					<div class="min-w-0 flex-1">
-						<h2 class="truncate font-heading text-xl sm:text-2xl font-bold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.5)]">
-							{playback.now?.title ?? 'Nothing playing'}
-						</h2>
+						<div class="flex items-center gap-2 min-w-0">
+							<h2 class="truncate font-heading text-xl sm:text-2xl font-bold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.5)]">
+								{playback.now?.title ?? 'Nothing playing'}
+							</h2>
+							{#if playback.now}
+								<AiBadge verdict={isSongAi({ artists: playback.now.artists ?? '', artist_runs: playback.now.artistRuns })} />
+							{/if}
+						</div>
 						<div class="mt-0.5 flex items-center gap-1.5 text-sm font-medium text-white/75 drop-shadow-[0_1px_6px_rgba(0,0,0,0.45)] truncate">
 							<span class="truncate pointer-events-auto">
 								<ArtistLine
@@ -820,9 +827,14 @@
 					<div class="mt-6 w-full {userShowPanel ? 'text-left' : 'max-w-lg text-left'}">
 						<div class="flex items-center justify-between gap-4">
 							<div class="min-w-0 flex-1">
-								<h2 class="font-heading text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground truncate">
-									{playback.now?.title ?? 'Nothing playing'}
-								</h2>
+								<div class="flex items-center gap-2 min-w-0">
+									<h2 class="font-heading text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground truncate">
+										{playback.now?.title ?? 'Nothing playing'}
+									</h2>
+									{#if playback.now}
+										<AiBadge verdict={isSongAi({ artists: playback.now.artists ?? '', artist_runs: playback.now.artistRuns })} />
+									{/if}
+								</div>
 								<div class="mt-1 flex items-center gap-2 text-sm sm:text-base font-medium text-muted-foreground">
 									{#if playback.now?.explicit}
 										<ExplicitIcon class="h-3.5 w-3.5 shrink-0" />

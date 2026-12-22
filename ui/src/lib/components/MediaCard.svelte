@@ -14,10 +14,19 @@
 	import { createFolderFromPlaylists, toast } from '$lib/player.svelte';
 	import ItemMenu from './ItemMenu.svelte';
 	import ExplicitIcon from './ExplicitIcon.svelte';
+	import AiBadge from './AiBadge.svelte';
+	import { classifyArtist, isSongAi } from '$lib/aifilter.svelte';
 
 	let { item, compact = false }: { item: BrowseItem; compact?: boolean } = $props();
 
 	const round = $derived(item.kind === 'artist');
+	const aiVerdict = $derived(
+		item.kind === 'artist'
+			? classifyArtist(item.id, item.title)
+			: item.kind === 'song' && item.subtitle
+				? isSongAi({ artists: item.subtitle })
+				: 'clean'
+	);
 	// On Repeat has no artwork by nature, so its cover is the icon rather than the neutral
 	// placeholder every failed thumbnail lands on.
 	const onRepeat = $derived(item.id === ON_REPEAT_ID);
@@ -178,7 +187,10 @@
 			</div>
 		</div>
 		<div class="min-w-0 {round ? 'text-center' : ''}">
-			<div class="truncate font-medium {compact ? 'text-xs' : 'text-sm'}">{item.title}</div>
+			<div class="flex items-center gap-1.5 {round ? 'justify-center' : ''} min-w-0">
+				<div class="truncate font-medium {compact ? 'text-xs' : 'text-sm'}">{item.title}</div>
+				<AiBadge verdict={aiVerdict} />
+			</div>
 			{#if item.subtitle || item.explicit}
 				<div
 					class="flex items-center gap-1 text-muted-foreground {round

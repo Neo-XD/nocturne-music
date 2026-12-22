@@ -56,6 +56,8 @@
 	import WaveformSeekbar from './WaveformSeekbar.svelte';
 	import AudioQualityBadge from './AudioQualityBadge.svelte';
 	import NocturneLogo from './NocturneLogo.svelte';
+	import AiBadge from './AiBadge.svelte';
+	import { isSongAi } from '$lib/aifilter.svelte';
 
 	let {
 		onToggleQueue,
@@ -278,6 +280,9 @@
 						<div class="flex items-center justify-between gap-1.5 min-w-0">
 							<div class="flex items-center gap-1 min-w-0">
 								<Marquee text={playback.now?.title ?? ''} class="text-[12.5px] font-semibold leading-tight truncate" />
+								{#if playback.now}
+									<AiBadge verdict={isSongAi({ artists: playback.now.artists ?? '', artist_runs: playback.now.artistRuns })} />
+								{/if}
 								{@render audioQualityBadge()}
 							</div>
 							<span class="hidden sm:inline shrink-0 text-[10px] font-mono text-muted-foreground/80 tabular-nums">
@@ -456,6 +461,9 @@
 					</button>
 				{:else}
 					{@render title()}
+				{/if}
+				{#if playback.now}
+					<AiBadge verdict={isSongAi({ artists: playback.now.artists ?? '', artist_runs: playback.now.artistRuns })} />
 				{/if}
 				{#if autoplayTrack}
 					<span
