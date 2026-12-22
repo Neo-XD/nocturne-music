@@ -183,20 +183,32 @@ pub fn run() {
     #[cfg(target_os = "windows")]
     {
         if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
-            std::env::set_var(
-                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                concat!(
-                    "--disable-features=CalculateNativeWinOcclusion,",
-                    "ResourceSuspension,TranslateUI ",
-                    "--enable-features=",
-                    "ThrottleDisplayNoneAndVisibilityHiddenCrossOriginIframes,",
-                    "CanvasOOMHandling ",
-                    "--enable-gpu-rasterization ",
-                    "--disable-backgrounding-occluded-windows ",
-                    "--disable-background-networking ",
-                    "--disable-component-update",
-                ),
-            );
+            let mut args = concat!(
+                "--disable-features=CalculateNativeWinOcclusion,",
+                "ResourceSuspension,TranslateUI ",
+                "--enable-features=",
+                "ThrottleDisplayNoneAndVisibilityHiddenCrossOriginIframes,",
+                "CanvasOOMHandling ",
+                "--enable-gpu-rasterization ",
+                "--disable-backgrounding-occluded-windows ",
+                "--disable-background-networking ",
+                "--disable-component-update",
+            )
+            .to_owned();
+            // Opt-in experimental flags stored in app_data_dir so WebView2 applies them identically to every window.
+            let experimental = std::env::var_os("APPDATA")
+                .map(|d| {
+                    std::path::PathBuf::from(d)
+                        .join("com.nocturne.music")
+                        .join("experimental_webview_ram.flag")
+                })
+                .is_some_and(|p| p.exists());
+            if experimental {
+                args.push_str(
+                    " --js-flags=--max-old-space-size=256 --disable-gpu-shader-disk-cache --renderer-process-limit=2",
+                );
+            }
+            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args);
         }
     }
 
@@ -741,6 +753,8 @@ pub fn run() {
             commands::limusic_admin_update,
             commands::limusic_revert,
             commands::limusic_submit,
+            commands::get_webview_ram_flags,
+            commands::set_webview_ram_flags,
             commands::lastfm_connect,
             commands::lastfm_disconnect,
             commands::lastfm_status,

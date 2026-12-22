@@ -11,6 +11,8 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import ExplicitIcon from './ExplicitIcon.svelte';
+	import AiBadge from './AiBadge.svelte';
+	import { classifyArtist, isSongAi } from '$lib/aifilter.svelte';
 	import type { BrowseItem } from '$lib/api';
 	import { asSong, openItem, searchPreview } from '$lib/browse';
 	import { openAddToPlaylist } from '$lib/player.svelte';
@@ -233,7 +235,16 @@
 							</div>
 						{/if}
 						<div class="min-w-0 flex-1">
-							<div class="truncate {hero ? 'font-semibold' : 'text-sm'}">{item.title}</div>
+							<div class="flex items-center gap-1.5 min-w-0">
+								<div class="truncate {hero ? 'font-semibold' : 'text-sm'}">{item.title}</div>
+								<AiBadge
+									verdict={item.kind === 'artist'
+										? classifyArtist(item.id, item.title)
+										: item.kind === 'song' && item.subtitle
+											? isSongAi({ artists: item.subtitle })
+											: 'clean'}
+								/>
+							</div>
 							<div class="flex items-center gap-1 text-xs text-muted-foreground">
 								{#if item.explicit}
 									<ExplicitIcon class="h-3 w-3 shrink-0" />

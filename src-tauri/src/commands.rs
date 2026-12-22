@@ -1907,6 +1907,27 @@ pub async fn limusic_revert(
 }
 
 #[tauri::command]
+pub fn get_webview_ram_flags(app: tauri::AppHandle) -> bool {
+    app.path()
+        .app_data_dir()
+        .map(|d| d.join("experimental_webview_ram.flag").exists())
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn set_webview_ram_flags(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let flag = dir.join("experimental_webview_ram.flag");
+    if enabled {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(&flag, b"1").map_err(|e| e.to_string())?;
+    } else if flag.exists() {
+        std::fs::remove_file(&flag).map_err(|e| e.to_string())?;
+    }
+    Ok(enabled)
+}
+
+#[tauri::command]
 pub async fn limusic_submit(
     state: St<'_>,
     submission: crate::limusic::Submission,

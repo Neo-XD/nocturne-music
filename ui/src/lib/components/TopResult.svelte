@@ -11,6 +11,8 @@
 	import ExplicitIcon from './ExplicitIcon.svelte';
 	import ItemMenu from './ItemMenu.svelte';
 	import TrackRow from './TrackRow.svelte';
+	import AiBadge from './AiBadge.svelte';
+	import { classifyArtist, isSongAi } from '$lib/aifilter.svelte';
 
 	let { item, related = [] }: { item: BrowseItem; related?: BrowseItem[] } = $props();
 
@@ -95,13 +97,22 @@
 				{/if}
 			</div>
 			<div class="min-w-0">
-				<div
-					class="line-clamp-2 font-heading font-bold leading-tight tracking-tight {item.title
-						.length > 28
-						? 'text-2xl'
-						: 'text-3xl'}"
-				>
-					{item.title}
+				<div class="flex items-center gap-2 min-w-0">
+					<div
+						class="line-clamp-2 font-heading font-bold leading-tight tracking-tight {item.title
+							.length > 28
+							? 'text-2xl'
+							: 'text-3xl'}"
+					>
+						{item.title}
+					</div>
+					<AiBadge
+						verdict={item.kind === 'artist'
+							? classifyArtist(item.id, item.title)
+							: item.kind === 'song' && item.subtitle
+								? isSongAi({ artists: item.subtitle })
+								: 'clean'}
+					/>
 				</div>
 				{#if subtitle || item.explicit}
 					<div class="mt-2 flex items-center gap-1.5 text-sm text-muted-foreground">

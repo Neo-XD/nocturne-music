@@ -16,6 +16,8 @@
 		ArrowTurnBackwardIcon
 	} from '@hugeicons/core-free-icons';
 	import SectionHeading from './SectionHeading.svelte';
+	import AiBadge from './AiBadge.svelte';
+	import { classifyArtist, isSongAi } from '$lib/aifilter.svelte';
 	import { ON_REPEAT_ID } from '$lib/api';
 	import type { BrowseItem } from '$lib/api';
 	import { thumb } from '$lib/thumb';
@@ -101,7 +103,16 @@
 					{/if}
 				</div>
 				<div class="min-w-0 flex-1">
-					<div class="truncate text-sm font-medium">{item.title}</div>
+					<div class="flex items-center gap-1.5 min-w-0">
+						<div class="truncate text-sm font-medium">{item.title}</div>
+						<AiBadge
+							verdict={item.kind === 'artist'
+								? classifyArtist(item.id, item.title)
+								: item.kind === 'song' && item.subtitle
+									? isSongAi({ artists: item.subtitle })
+									: 'clean'}
+						/>
+					</div>
 					<!-- Subtitle when there is one (a creator or an artist tells you more than the kind
 					     does); the kind is the fallback so the second line never collapses. -->
 					<div class="truncate text-xs capitalize text-muted-foreground">

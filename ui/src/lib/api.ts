@@ -847,6 +847,8 @@ export const aiFilterRefresh = (force = false) => invoke<AiSnapshot>('ai_filter_
 export const aiFilterSetHide = (enabled: boolean) => invoke<AiSnapshot>('ai_filter_set_hide', { enabled });
 export const aiFilterSetOverride = (id: string | null, name: string, mode: 'ai' | 'human' | 'reset') =>
 	invoke<AiSnapshot>('ai_filter_set_override', { id, name, mode });
+export const getWebviewRamFlags = () => invoke<boolean>('get_webview_ram_flags');
+export const setWebviewRamFlags = (enabled: boolean) => invoke<boolean>('set_webview_ram_flags', { enabled });
 
 export interface LimusicProviders {
 	/** The identities that can be linked. May be empty. */

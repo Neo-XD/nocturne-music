@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { fade, fly } from 'svelte/transition';
+	import AiBadge from './AiBadge.svelte';
+	import { isSongAi } from '$lib/aifilter.svelte';
 	import { cubicOut } from 'svelte/easing';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import {
@@ -390,9 +392,14 @@
 		<div class="space-y-2">
 			<div class="flex items-start justify-between gap-3">
 				<div class="min-w-0 flex-1">
-					<h3 class="font-heading text-lg font-bold leading-tight text-foreground truncate">
-						{playback.now?.title ?? 'Nothing playing'}
-					</h3>
+					<div class="flex items-center gap-1.5 min-w-0">
+						<h3 class="font-heading text-lg font-bold leading-tight text-foreground truncate">
+							{playback.now?.title ?? 'Nothing playing'}
+						</h3>
+						{#if playback.now}
+							<AiBadge verdict={isSongAi({ artists: playback.now.artists ?? '', artist_runs: playback.now.artistRuns })} />
+						{/if}
+					</div>
 					<div class="mt-0.5 truncate text-sm text-muted-foreground">
 						<ArtistLine
 							runs={playback.now?.artistRuns}
@@ -556,7 +563,10 @@
 						{/if}
 					</div>
 					<div class="min-w-0 flex-1">
-						<div class="truncate text-xs font-semibold text-foreground">{nextSong.title}</div>
+						<div class="flex items-center gap-1.5 min-w-0">
+							<div class="truncate text-xs font-semibold text-foreground">{nextSong.title}</div>
+							<AiBadge verdict={isSongAi(nextSong)} />
+						</div>
 						<div class="truncate text-[11px] text-muted-foreground">{nextSong.artists}</div>
 					</div>
 				</div>

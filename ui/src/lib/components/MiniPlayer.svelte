@@ -8,6 +8,8 @@
 	// rounded card, and `data-tauri-drag-region="deep"` makes every part of it a drag handle
 	// except the controls (Tauri's drag script stops at buttons and inputs on its own).
 	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import AiBadge from './AiBadge.svelte';
+	import { isSongAi } from '$lib/aifilter.svelte';
 	import {
 		PreviousIcon,
 		NextIcon,
@@ -233,10 +235,15 @@
 		</div>
 
 		<div class="min-w-0 [text-shadow:0_1px_4px_rgb(0_0_0/0.7)]">
-			<Marquee
-				text={now?.title ?? 'Nothing playing'}
-				class="font-heading text-[0.95rem] font-semibold leading-tight text-white"
-			/>
+			<div class="flex items-center gap-1.5 min-w-0">
+				<Marquee
+					text={now?.title ?? 'Nothing playing'}
+					class="font-heading text-[0.95rem] font-semibold leading-tight text-white"
+				/>
+				{#if now}
+					<AiBadge verdict={isSongAi({ artists: now.artists ?? '', artist_runs: now.artistRuns })} />
+				{/if}
+			</div>
 			<Marquee text={now?.artists ?? ''} class="text-xs leading-snug text-white/75" />
 		</div>
 
@@ -301,6 +308,7 @@
 						</div>
 					{/if}
 					<span class="truncate text-xs">{item.title}</span>
+					<AiBadge verdict={isSongAi(item)} />
 				</button>
 			{:else}
 				<p class="px-1.5 py-0.5 text-xs text-muted-foreground">Nothing up next</p>

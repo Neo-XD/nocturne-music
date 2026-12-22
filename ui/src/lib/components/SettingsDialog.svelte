@@ -1470,6 +1470,14 @@
 	}
 
 	let ramDetailsOpen = $state(false);
+	let experimentalWebviewRam = $state(false);
+	$effect(() => {
+		if (ui.settingsOpen) {
+			api.getWebviewRamFlags()
+				.then((on) => (experimentalWebviewRam = on))
+				.catch(() => {});
+		}
+	});
 	const ramUnloadTrayMode = $derived(
 		(settings.ram_unload_tray_mode as 'off' | 'balanced' | 'ultra' | undefined) ?? 'off'
 	);
@@ -3326,6 +3334,14 @@
 									tall: true
 								})}
 								{@render row({
+									title: 'Experimental WebView2 Memory Flags (Windows)',
+									badge: 'Restart required',
+									badgeVariant: 'warning',
+									desc: 'Caps Chromium JS heap (256 MB), limits renderer processes to 2, and disables GPU shader disk cache across all windows.',
+									control: experimentalWebviewRamSwitch,
+									tall: true
+								})}
+								{@render row({
 									title: 'Reduce transparency & frosted blur',
 									badge: 'Saves GPU & Battery',
 									badgeVariant: 'saving',
@@ -4723,6 +4739,19 @@
 {#snippet reduceTransparencySwitch()}<Switch
 		checked={appearance.reduceTransparency}
 		onCheckedChange={(on) => setAppearance({ reduceTransparency: on })}
+	/>{/snippet}
+{#snippet experimentalWebviewRamSwitch()}<Switch
+		checked={experimentalWebviewRam}
+		onCheckedChange={async (on) => {
+			experimentalWebviewRam = on;
+			try {
+				await api.setWebviewRamFlags(on);
+				toast(on ? 'Experimental WebView2 RAM flags enabled. Restart Nocturne to apply.' : 'Experimental WebView2 RAM flags disabled. Restart Nocturne to apply.');
+			} catch {
+				experimentalWebviewRam = !on;
+				toast.error('Failed to update WebView2 flags.');
+			}
+		}}
 	/>{/snippet}
 {#snippet aggressiveTrimSwitch()}<Switch
 		checked={settings.aggressive_memory_trimming === 'true'}
