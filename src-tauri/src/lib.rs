@@ -854,20 +854,7 @@ pub fn run() {
                                 let _ = window.app_handle().emit("ui-visible", false);
                             }
                             #[cfg(target_os = "windows")]
-                            {
-                                extern "system" {
-                                    fn GetCurrentProcess() -> isize;
-                                    fn SetProcessWorkingSetSize(
-                                        hProcess: isize,
-                                        min: usize,
-                                        max: usize,
-                                    ) -> i32;
-                                }
-                                unsafe {
-                                    let proc = GetCurrentProcess();
-                                    SetProcessWorkingSetSize(proc, usize::MAX, usize::MAX);
-                                }
-                            }
+                            trim_memory();
                         }
                     }
                     // Nothing in the widget closes it, but a WM shortcut still can. Turn that into
@@ -883,15 +870,7 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             if let tauri::WindowEvent::Focused(false) = event {
                 if window.is_minimized().unwrap_or(false) {
-                    extern "system" {
-                        fn GetCurrentProcess() -> isize;
-                        fn SetProcessWorkingSetSize(hProcess: isize, min: usize, max: usize)
-                            -> i32;
-                    }
-                    unsafe {
-                        let proc = GetCurrentProcess();
-                        SetProcessWorkingSetSize(proc, usize::MAX, usize::MAX);
-                    }
+                    trim_memory();
                 }
             }
         })

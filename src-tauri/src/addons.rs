@@ -497,6 +497,10 @@ pub async fn test_addon_manifest(url: &str) -> Result<AddonManifest, String> {
     if raw.is_empty() {
         return Err("URL cannot be empty".to_string());
     }
+    let parsed = reqwest::Url::parse(raw).map_err(|_| "Invalid addon URL".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err("Addon URL must use HTTP or HTTPS".to_string());
+    }
     let base = normalize_base_url(raw);
     if base.is_empty() {
         return Err("Invalid addon URL".to_string());

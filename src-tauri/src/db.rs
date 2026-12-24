@@ -157,12 +157,12 @@ impl Db {
     }
 
     pub fn try_get_setting(&self, key: &str) -> rusqlite::Result<Option<String>> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()
     }
 
     pub fn try_set_setting(&self, key: &str, value: &str) -> rusqlite::Result<()> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "INSERT INTO settings(key, value) VALUES(?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -175,15 +175,24 @@ impl Db {
         &self,
         f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> rusqlite::Result<T> {
-        let mut conn = self.0.lock().unwrap();
+        let mut conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction()?;
         let out = f(&tx)?;
         tx.commit()?;
         Ok(out)
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_conn<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        f(&conn)
+    }
+
     pub fn delete_setting(&self, key: &str) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let _ = conn.execute("DELETE FROM settings WHERE key = ?1", [key]);
     }
 
@@ -197,7 +206,7 @@ impl Db {
         data_sync_id: Option<&str>,
         account_json: &str,
     ) -> rusqlite::Result<()> {
-        let mut conn = self.0.lock().unwrap();
+        let mut conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction()?;
         tx.execute(
             "INSERT INTO settings(key, value) VALUES('session_cookie', ?1)
@@ -231,7 +240,7 @@ impl Db {
     /// the marker and removal of stale identity projections in the same transaction means a crash
     /// during the required picker cannot restart into YouTube's default channel silently.
     pub fn set_pending_auth_selection(&self, session_cookie: &str) -> rusqlite::Result<()> {
-        let mut conn = self.0.lock().unwrap();
+        let mut conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction()?;
         tx.execute(
             "INSERT INTO settings(key, value) VALUES('session_cookie', ?1)
@@ -250,7 +259,7 @@ impl Db {
     }
 
     pub fn clear_auth_identity(&self) -> rusqlite::Result<()> {
-        let mut conn = self.0.lock().unwrap();
+        let mut conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction()?;
         for key in
             ["selected_identity_json", "data_sync_id", "account_json", "account_selection_pending"]
@@ -261,7 +270,7 @@ impl Db {
     }
 
     pub fn all_settings(&self) -> Vec<(String, String)> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = Vec::new();
         if let Ok(mut stmt) = conn.prepare("SELECT key, value FROM settings") {
             if let Ok(rows) = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))) {
@@ -275,7 +284,7 @@ impl Db {
 
     /// Return the cached URL only if still valid (`expires_at` in the future). context/11.
     pub fn get_stream(&self, video_id: &str, now: i64) -> Option<CachedStream> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         conn.query_row(
             "SELECT url, itag, expires_at, loudness_db, is_video, ping_url, ping_client, artists FROM stream_url_cache WHERE video_id = ?1 AND expires_at > ?2",
             rusqlite::params![video_id, now],
@@ -297,7 +306,7 @@ impl Db {
 
     /// Drop a cached URL (e.g. it 403'd on the real GET). context/06 §2.
     pub fn evict_stream(&self, video_id: &str) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let _ = conn.execute("DELETE FROM stream_url_cache WHERE video_id = ?1", [video_id]);
     }
 
@@ -308,7 +317,7 @@ impl Db {
     /// only ever grew. Measured on a real install before this: 1803 rows / 2.5 MB, nearly all of
     /// them URLs that expired hours or weeks ago.
     pub fn put_stream(&self, video_id: &str, row: &CachedStream, now: i64) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let _ = conn.execute(
             "INSERT INTO stream_url_cache(video_id, url, itag, expires_at, loudness_db, is_video, ping_url, ping_client, artists) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(video_id) DO UPDATE SET url = excluded.url, itag = excluded.itag, expires_at = excluded.expires_at, loudness_db = excluded.loudness_db, is_video = excluded.is_video, ping_url = excluded.ping_url, ping_client = excluded.ping_client, artists = excluded.artists",
@@ -329,7 +338,7 @@ impl Db {
 
     /// Own plays since `since` (unix secs, inclusive), oldest first, as `(played_at, secs, song_json)`.
     pub fn own_listens_since(&self, since: i64, limit: usize) -> Vec<(i64, i64, String)> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(mut st) = conn.prepare(
             "SELECT played_at, secs, song_json FROM plays
              WHERE origin = '' AND played_at >= ?1
@@ -352,7 +361,7 @@ impl Db {
         origin: &str,
         plays: &[(String, i64, i64, String)],
     ) -> bool {
-        let mut conn = self.0.lock().unwrap();
+        let mut conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(tx) = conn.transaction() else { return false };
         let saved = plays.iter().try_for_each(|(video_id, played_at, secs, json)| {
             tx.execute(
@@ -373,7 +382,7 @@ impl Db {
 
     /// Wipe the whole URL cache (settings "Clear caches"). context/11.
     pub fn clear_stream_cache(&self) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let _ = conn.execute("DELETE FROM stream_url_cache", []);
         let _ = conn.execute("DELETE FROM lyrics_cache", []);
     }
@@ -382,7 +391,7 @@ impl Db {
     /// has to invalidate what earlier ones already answered, or the setting appears to do nothing
     /// on every track whose lyrics were already fetched (cache hits never expire).
     pub fn clear_lyrics_cache(&self) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let _ = conn.execute("DELETE FROM lyrics_cache", []);
     }
 
@@ -391,7 +400,7 @@ impl Db {
     /// Cached lyrics JSON for a track. `Some(None)` = a cached "no lyrics" verdict (NULL row),
     /// still valid; misses expire after `miss_ttl` secs while hits live forever.
     pub fn get_lyrics(&self, video_id: &str, now: i64, miss_ttl: i64) -> Option<Option<String>> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let (lyrics, fetched_at): (Option<String>, i64) = conn
             .query_row(
                 "SELECT lyrics, fetched_at FROM lyrics_cache WHERE video_id = ?1",
@@ -407,7 +416,7 @@ impl Db {
 
     /// `lyrics = None` records a "no lyrics found" verdict.
     pub fn put_lyrics(&self, video_id: &str, lyrics: Option<&str>, now: i64) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let _ = conn.execute(
             "INSERT INTO lyrics_cache(video_id, lyrics, fetched_at) VALUES(?1, ?2, ?3)
              ON CONFLICT(video_id) DO UPDATE SET lyrics = excluded.lyrics, fetched_at = excluded.fetched_at",
@@ -416,7 +425,7 @@ impl Db {
     }
 
     pub fn delete_lyrics(&self, video_id: &str) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let _ = conn.execute("DELETE FROM lyrics_cache WHERE video_id = ?1", [video_id]);
     }
 
@@ -427,7 +436,7 @@ impl Db {
     /// playlist. `song_json` is the serialized `SongItem`, kept per row so the playlist can be
     /// rebuilt without asking YouTube for metadata it already gave us.
     pub fn record_play(&self, video_id: &str, song_json: &str, now: i64, window: i64) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let _ = conn.execute(
             "INSERT INTO plays(video_id, played_at, song_json) VALUES(?1, ?2, ?3)",
             rusqlite::params![video_id, now, song_json],
@@ -439,7 +448,7 @@ impl Db {
     /// by recency. Each row's JSON comes from that song's latest play: SQLite resolves a bare
     /// column against the row matching the single `max()` in the query.
     pub fn top_plays(&self, since: i64, limit: usize) -> Vec<(String, i64)> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = Vec::new();
         if let Ok(mut stmt) = conn.prepare(
             "SELECT song_json, COUNT(*) AS plays, MAX(played_at) AS last FROM plays
@@ -461,7 +470,7 @@ impl Db {
     /// songs"; this answers "how many times have I played each of these", which is what sorting an
     /// arbitrary playlist by plays needs. Same table, so the same trailing window applies.
     pub fn play_counts(&self, since: i64) -> Vec<(String, i64)> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = Vec::new();
         if let Ok(mut stmt) = conn
             .prepare("SELECT video_id, COUNT(*) FROM plays WHERE played_at >= ?1 GROUP BY video_id")
@@ -475,7 +484,7 @@ impl Db {
 
     /// Raw play history `(played_at, song_json)` since `since`.
     pub fn raw_plays(&self, since: i64) -> Vec<(i64, String)> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = Vec::new();
         let sql = "SELECT played_at, song_json FROM plays WHERE played_at >= ?1 \
                    ORDER BY played_at DESC";
@@ -495,7 +504,7 @@ impl Db {
     /// Replace one playlist's tracks. Delete-then-insert, not an upsert: a removal made on another
     /// device only disappears if the rows the crawl no longer saw go away with it.
     pub fn set_playlist_tracks(&self, playlist_id: &str, video_ids: &[String]) {
-        let mut conn = self.0.lock().unwrap();
+        let mut conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(tx) = conn.transaction() else { return };
         let _ = tx.execute("DELETE FROM playlist_track WHERE playlist_id = ?1", [playlist_id]);
         for video_id in video_ids {
@@ -509,7 +518,7 @@ impl Db {
 
     /// One track added to one playlist, so an add made here shows its mark without a re-crawl.
     pub fn add_playlist_track(&self, playlist_id: &str, video_id: &str) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let _ = conn.execute(
             "INSERT OR IGNORE INTO playlist_track(playlist_id, video_id) VALUES(?1, ?2)",
             [playlist_id, video_id],
@@ -517,7 +526,7 @@ impl Db {
     }
 
     pub fn remove_playlist_track(&self, playlist_id: &str, video_id: &str) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let _ = conn.execute(
             "DELETE FROM playlist_track WHERE playlist_id = ?1 AND video_id = ?2",
             [playlist_id, video_id],
@@ -525,14 +534,14 @@ impl Db {
     }
 
     pub fn forget_playlist(&self, playlist_id: &str) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let _ = conn.execute("DELETE FROM playlist_track WHERE playlist_id = ?1", [playlist_id]);
     }
 
     /// Drop every playlist the crawl no longer saw: deleted, unsaved, or no longer owned. An
     /// empty list means nothing was indexed, which is the same thing as an empty index.
     pub fn retain_playlists(&self, keep: &[String]) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if keep.is_empty() {
             let _ = conn.execute("DELETE FROM playlist_track", []);
             return;
@@ -549,7 +558,7 @@ impl Db {
     /// `local_tracks`, since an owned-playlist library is thousands of rows and the UI needs random
     /// access to it on every row it draws.
     pub fn playlist_memberships(&self) -> std::collections::HashMap<String, Vec<String>> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut out: std::collections::HashMap<String, Vec<String>> =
             std::collections::HashMap::new();
         if let Ok(mut stmt) = conn.prepare("SELECT video_id, playlist_id FROM playlist_track") {
@@ -566,7 +575,7 @@ impl Db {
 
     /// The index is per-account, so signing out or switching channel empties it.
     pub fn clear_playlist_index(&self) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let _ = conn.execute("DELETE FROM playlist_track", []);
     }
 
@@ -574,7 +583,7 @@ impl Db {
 
     /// Every known file with its recorded mtime — the scanner re-reads tags only where it differs.
     pub fn local_mtimes(&self) -> std::collections::HashMap<String, i64> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = std::collections::HashMap::new();
         if let Ok(mut stmt) = conn.prepare("SELECT path, mtime FROM local_tracks") {
             if let Ok(rows) = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))) {
@@ -590,7 +599,7 @@ impl Db {
         if tracks.is_empty() {
             return;
         }
-        let mut conn = self.0.lock().unwrap();
+        let mut conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(tx) = conn.transaction() else { return };
         for t in tracks {
             let _ = tx.execute(
@@ -617,7 +626,7 @@ impl Db {
         if paths.is_empty() {
             return;
         }
-        let mut conn = self.0.lock().unwrap();
+        let mut conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(tx) = conn.transaction() else { return };
         for p in paths {
             let _ = tx.execute("DELETE FROM local_tracks WHERE path = ?1", [p]);
@@ -626,7 +635,7 @@ impl Db {
     }
 
     pub fn has_local_track(&self, path: &str) -> bool {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         conn.query_row("SELECT 1 FROM local_tracks WHERE path = ?1 LIMIT 1", [path], |_| Ok(()))
             .is_ok()
     }
@@ -634,7 +643,7 @@ impl Db {
     /// All tracks, or one album's, in album order. ponytail: loads the whole table — a personal
     /// collection is thousands of rows, so paging it would buy nothing.
     pub fn local_tracks(&self, album_key: Option<&str>) -> Vec<LocalTrack> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let sql =
             "SELECT path, title, artist, album, album_key, album_artist, track_no, duration_secs, cover, mtime
                    FROM local_tracks {WHERE} ORDER BY album, track_no, title";
@@ -668,7 +677,7 @@ impl Db {
     }
 
     pub fn save_downloaded_track(&self, track: &DownloadedTrack) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let _ = conn.execute(
             "INSERT INTO downloaded_tracks(video_id, title, artist, album, duration, duration_secs, thumbnail, path, file_size, downloaded_at)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
@@ -692,7 +701,7 @@ impl Db {
     }
 
     pub fn get_downloaded_track(&self, video_id: &str) -> Option<DownloadedTrack> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn
             .prepare(
                 "SELECT video_id, title, artist, album, duration, duration_secs, thumbnail, path, file_size, downloaded_at
@@ -722,7 +731,7 @@ impl Db {
     }
 
     pub fn get_all_downloaded_tracks(&self) -> Vec<DownloadedTrack> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let sql = "SELECT video_id, title, artist, album, duration, duration_secs, thumbnail, path, file_size, downloaded_at
                    FROM downloaded_tracks ORDER BY downloaded_at DESC";
         let mut out = Vec::new();
@@ -754,7 +763,7 @@ impl Db {
     }
 
     pub fn delete_downloaded_track(&self, video_id: &str) -> bool {
-        let conn = self.0.lock().unwrap();
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute("DELETE FROM downloaded_tracks WHERE video_id = ?1", [video_id])
             .map(|n| n > 0)
             .unwrap_or(false)
@@ -769,7 +778,7 @@ impl Db {
             }
         }
         if !missing.is_empty() {
-            let mut conn = self.0.lock().unwrap();
+            let mut conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
             let Ok(tx) = conn.transaction() else {
                 return missing;
             };
@@ -941,7 +950,10 @@ mod tests {
             // setting it via `pragma_update` would silently do nothing (and `:memory:` cannot be
             // WAL at all, which is why this can't live in its own in-memory test).
             let mode: String =
-                d.0.lock().unwrap().query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+                d.0.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+                    .unwrap();
             assert_eq!(mode, "wal");
             d.record_play("LOCAL:/music/a.mp3", "{\"local\":1}", 1_000, 10_000);
             d.record_play("dQw4w9WgXcQ", "{\"yt\":1}", 1_000, 10_000);

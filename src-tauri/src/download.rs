@@ -181,7 +181,8 @@ pub async fn download_song_track(
         let target_path = dir.join(&filename);
 
         if src_path != target_path && src_path.is_file() {
-            let _ = std::fs::copy(&src_path, &target_path);
+            std::fs::copy(&src_path, &target_path)
+                .map_err(|e| format!("Failed to copy local file to {:?}: {e}", target_path))?;
         }
         let saved_path_str = target_path.to_string_lossy().to_string();
         let duration_secs = parse_duration_secs(effective_duration.as_deref());
@@ -275,6 +276,11 @@ pub async fn download_song_track(
     // Try downloading; if server returns 403/410 or connection fails, evict cache and retry with fresh resolve
     for attempt in 0..2 {
         let raw_url = &current_playback.stream_url;
+        let parsed_url =
+            reqwest::Url::parse(raw_url).map_err(|_| "Invalid stream URL".to_string())?;
+        if !matches!(parsed_url.scheme(), "http" | "https") {
+            return Err("Unsupported stream URL scheme".to_string());
+        }
         // Leverage local audioproxy for un-throttled bounded chunk streaming only for googlevideo streams
         let download_url = if raw_url.contains("googlevideo.com") {
             crate::audioproxy::register(raw_url, &current_playback.headers)

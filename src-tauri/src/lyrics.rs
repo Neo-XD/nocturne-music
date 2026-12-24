@@ -5582,6 +5582,8 @@ mod tests {
                 synced: true,
                 instrumental: false,
                 lines: vec![LyricLine::simple(Some(1000), "Test line".into())],
+                authors: Vec::new(),
+                via: None,
             },
         };
 
@@ -5603,6 +5605,8 @@ mod tests {
                 synced: false,
                 instrumental: false,
                 lines: vec![LyricLine::simple(None, "Test line".into())],
+                authors: Vec::new(),
+                via: None,
             },
         };
 
@@ -6976,7 +6980,10 @@ mod tests {
                 translation: None,
                 romanized: None,
                 romanized_words: None,
+                agent: None,
             }],
+            authors: Vec::new(),
+            via: None,
         };
 
         let quality = provider_word_quality(&lyrics);
@@ -6997,6 +7004,7 @@ mod tests {
                 translation: None,
                 romanized: None,
                 romanized_words: None,
+                agent: None,
             })
             .collect();
         let lyrics = Lyrics {
@@ -7004,6 +7012,8 @@ mod tests {
             synced: true,
             instrumental: false,
             lines,
+            authors: Vec::new(),
+            via: None,
         };
 
         let quality = provider_word_quality(&lyrics);
@@ -7027,6 +7037,8 @@ mod tests {
             synced: true,
             instrumental: false,
             lines,
+            authors: Vec::new(),
+            via: None,
         };
 
         let quality = provider_word_quality(&lyrics);
@@ -7054,7 +7066,10 @@ mod tests {
                 translation: None,
                 romanized: None,
                 romanized_words: None,
+                agent: None,
             }],
+            authors: Vec::new(),
+            via: None,
         };
 
         let quality = provider_word_quality(&lyrics);
@@ -7309,6 +7324,8 @@ mod tests {
             synced: true,
             instrumental: false,
             lines: vec![LyricLine::simple(Some(10000), "Hello world".into())],
+            authors: Vec::new(),
+            via: None,
         };
 
         let legacy = serde_json::to_string(&lyrics).unwrap();
@@ -7336,6 +7353,8 @@ mod tests {
             synced: false,
             instrumental: false,
             lines: vec![LyricLine::simple(None, "Unison lyric".into())],
+            authors: Vec::new(),
+            via: None,
         };
         let existing = Lyrics { source: "LRCLIB".into(), ..unison.clone() };
 
@@ -7351,6 +7370,8 @@ mod tests {
             synced: false,
             instrumental: false,
             lines: vec![LyricLine::simple(None, "Unison lyric".into())],
+            authors: Vec::new(),
+            via: None,
         };
         let existing = Lyrics { source: "LRCLIB".into(), ..unison.clone() };
 
@@ -7463,6 +7484,7 @@ mod tests {
             translation: Some("Halo dunia".into()),
             romanized: None,
             romanized_words: None,
+            agent: None,
         }];
         let muxed = lrc_mux(primary, word_source);
         assert_eq!(muxed.len(), 1);

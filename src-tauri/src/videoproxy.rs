@@ -154,17 +154,21 @@ async fn handle(
     if let Some(range) = req.headers().get(header::RANGE) {
         out = out.header(header::RANGE.as_str(), range);
     }
-    let upstream_resp = match out.send().await {
-        Ok(r) if r.status().is_success() => r,
+    let upstream_resp = match crate::audioproxy::no_stall(out.send()).await {
+        Ok(Ok(r)) if r.status().is_success() => r,
         // Expired URL (googlevideo links last ~6h) or a network failure. The element errors and the
         // view falls back to artwork; see plan 031's maintenance notes.
-        Ok(r) => {
+        Ok(Ok(r)) => {
             tracing::debug!(video_id, status = %r.status(), "video proxy: upstream refused");
             return Err(StatusCode::BAD_GATEWAY);
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             tracing::debug!(video_id, error = %e, "video proxy: upstream failed");
             return Err(StatusCode::BAD_GATEWAY);
+        }
+        Err(e) => {
+            tracing::debug!(video_id, error = %e, "video proxy: upstream stalled");
+            return Err(StatusCode::GATEWAY_TIMEOUT);
         }
     };
 

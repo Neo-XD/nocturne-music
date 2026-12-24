@@ -69,20 +69,35 @@ interface ReleaseAsset {
 
 function pickInstallerAsset(assets: ReleaseAsset[]): ReleaseAsset | null {
 	const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
+	const platform = typeof navigator !== 'undefined' ? (navigator.platform || '').toLowerCase() : '';
+	const archHint = `${ua} ${platform}`;
+	const isArm = archHint.includes('arm64') || archHint.includes('aarch64');
+	const isX64 = /\b(x86_64|x64|amd64|win64|wow64)\b/.test(archHint);
+	const archRe = isArm ? /(?:aarch64|arm64)/i : isX64 ? /(?:x64|x86_64|amd64)/i : null;
+
+	const pick = (osFilter: (name: string) => boolean) => {
+		const matching = assets.filter((a) => osFilter(a.name));
+		if (archRe) {
+			const archMatch = matching.find((a) => archRe.test(a.name));
+			if (archMatch) return archMatch;
+		}
+		return matching[0] ?? null;
+	};
+
 	const isWin = ua.includes('windows') || ua.includes('win64') || ua.includes('win32');
 	const isMac = ua.includes('mac os') || ua.includes('macintosh');
 	if (isWin) {
 		return (
-			assets.find((a) => /setup\.exe$/i.test(a.name)) ??
-			assets.find((a) => /\.exe$/i.test(a.name)) ??
-			assets.find((a) => /\.msi$/i.test(a.name)) ??
+			pick((n) => /setup\.exe$/i.test(n)) ??
+			pick((n) => /\.exe$/i.test(n)) ??
+			pick((n) => /\.msi$/i.test(n)) ??
 			null
 		);
 	}
 	if (isMac) {
-		return assets.find((a) => /\.dmg$/i.test(a.name)) ?? null;
+		return pick((n) => /\.dmg$/i.test(n));
 	}
-	return assets.find((a) => /\.AppImage$/i.test(a.name)) ?? null;
+	return pick((n) => /\.AppImage$/i.test(n));
 }
 
 async function fetchLatestReleaseMeta(): Promise<{
@@ -160,6 +175,7 @@ async function look(openDialogOnFind = false): Promise<boolean> {
 		return true;
 	}
 
+	pending = null;
 	return false;
 }
 
@@ -226,6 +242,16 @@ export async function installUpdate() {
 			await relaunch();
 			return;
 		} catch (e) {
+			const raw = String(e);
+			// Never downgrade to the fallback installer when signature/integrity verification fails.
+			if (/signature|verify|invalid\s+sig|minisign|integrity/i.test(raw)) {
+				const msg = `Update verification failed: ${raw}`;
+				updateState.stage = 'error';
+				updateState.error = msg;
+				toast.error(msg);
+				updateState.installing = false;
+				return;
+			}
 			console.warn('Tauri native updater failed, trying direct installer fallback:', e);
 		}
 	}

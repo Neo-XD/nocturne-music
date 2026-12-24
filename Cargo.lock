@@ -3089,7 +3089,7 @@ dependencies = [
 
 [[package]]
 name = "innertube"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "hex",
  "reqwest 0.12.28",
@@ -3327,7 +3327,7 @@ dependencies = [
 
 [[package]]
 name = "karaoke"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "flacenc",
@@ -3765,7 +3765,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "listen-protocol"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4076,7 +4076,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-app"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "any_ascii",
  "anyhow",
@@ -4097,6 +4097,7 @@ dependencies = [
  "listen-protocol",
  "lofty",
  "md-5",
+ "minisign-verify",
  "notify-rust",
  "pinyin",
  "player",
@@ -4810,7 +4811,7 @@ checksum = "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
 
 [[package]]
 name = "player"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -6593,7 +6594,7 @@ dependencies = [
 
 [[package]]
 name = "sync-server"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "futures-util",
  "listen-protocol",

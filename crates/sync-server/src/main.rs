@@ -52,6 +52,12 @@ const LINK_IDLE_TTL: Duration = Duration::from_secs(12 * 60 * 60);
 const PAIR_TTL: Duration = Duration::from_secs(120);
 /// Pairing claims one connection may make, right or wrong.
 const MAX_PAIR_CLAIMS: u8 = 3;
+/// Global pairing claims allowed per window across all connections (reverse proxies share IPs).
+const MAX_GLOBAL_PAIR_CLAIMS: usize = 30;
+const PAIR_CLAIM_WINDOW: Duration = Duration::from_secs(60);
+/// Pending track suggestions capped per room and per user to bound memory.
+const MAX_SUGGESTIONS_PER_ROOM: usize = 50;
+const MAX_SUGGESTIONS_PER_USER: usize = 5;
 /// Link rooms live in the same map as Listen Together rooms, under this prefix plus the secret.
 /// No room code contains `:`, so the two can't collide.
 const LINK_PREFIX: &str = "link:";
@@ -259,6 +265,7 @@ impl Room {
 #[derive(Default)]
 struct Server {
     rooms: Mutex<HashMap<String, Room>>,
+    pair_claims: Mutex<Vec<Instant>>,
 }
 
 fn now_ms() -> i64 {
@@ -540,6 +547,18 @@ impl Server {
                     return; // host adds tracks directly
                 }
                 let Some(peer) = room.peers.get(&me) else { return };
+                if room.suggestions.len() >= MAX_SUGGESTIONS_PER_ROOM {
+                    let _ = tx.send(err("too_many_suggestions", "Too many pending suggestions."));
+                    return;
+                }
+                let user_count = room.suggestions.values().filter(|s| s.from_user_id == me).count();
+                if user_count >= MAX_SUGGESTIONS_PER_USER {
+                    let _ = tx.send(err(
+                        "too_many_suggestions",
+                        "You have too many pending suggestions.",
+                    ));
+                    return;
+                }
                 let suggestion = Suggestion {
                     id: gen_token(),
                     from_user_id: me.clone(),
@@ -811,13 +830,24 @@ impl Server {
             }
 
             ClientMessage::PairClaim { code } => {
-                // ponytail: per-connection limit only; Tailscale Funnel gives every client the same IP, so a global claim rate is the upgrade if anyone brute-forces codes.
                 if *claims >= MAX_PAIR_CLAIMS {
                     return;
                 }
+                let now = Instant::now();
+                {
+                    let mut window = self.pair_claims.lock().await;
+                    window.retain(|t| now.duration_since(*t) < PAIR_CLAIM_WINDOW);
+                    if window.len() >= MAX_GLOBAL_PAIR_CLAIMS {
+                        let _ = tx.send(err(
+                            "rate_limited",
+                            "Too many pairing attempts, try again shortly.",
+                        ));
+                        return;
+                    }
+                    window.push(now);
+                }
                 *claims += 1;
                 let code = code.trim().to_uppercase();
-                let now = Instant::now();
                 let mut rooms = self.rooms.lock().await;
                 match rooms.iter_mut().find(|(_, r)| r.live_pair(now) == Some(code.as_str())) {
                     Some((key, room)) => {

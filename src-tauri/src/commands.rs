@@ -3134,40 +3134,80 @@ pub async fn create_comment_reply(
     state.it.create_comment_reply(client, &reply_params, &text).await.map_err(|e| e.to_string())
 }
 
+fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast())
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_public_ip(std::net::IpAddr::V4(mapped));
+            }
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
 fn is_public_image_host(parsed: &reqwest::Url) -> bool {
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
     let Some(host) = parsed.host_str() else { return false };
     let trimmed = host.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
-        return match ip {
-            std::net::IpAddr::V4(v4) => {
-                !(v4.is_private()
-                    || v4.is_loopback()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast()
-                    || v4.is_multicast())
-            }
-            std::net::IpAddr::V6(v6) => {
-                !(v6.is_loopback()
-                    || v6.is_unspecified()
-                    || v6.is_multicast()
-                    || (v6.segments()[0] & 0xfe00) == 0xfc00
-                    || (v6.segments()[0] & 0xffc0) == 0xfe80)
-            }
-        };
+        return is_public_ip(ip);
     }
     let lower = host.to_ascii_lowercase();
     lower != "localhost" && !lower.ends_with(".localhost") && !lower.ends_with(".local")
+}
+
+async fn build_public_image_client(parsed: &reqwest::Url) -> Result<reqwest::Client, String> {
+    let host = parsed.host_str().ok_or_else(|| "Invalid image URL host".to_string())?;
+    let port =
+        parsed.port_or_known_default().ok_or_else(|| "Invalid image URL port".to_string())?;
+    let trimmed = host.trim_start_matches('[').trim_end_matches(']');
+    let mut builder =
+        reqwest::Client::builder().redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("Too many redirects");
+            }
+            if is_public_image_host(attempt.url()) {
+                attempt.follow()
+            } else {
+                attempt.error("Disallowed image redirect target")
+            }
+        }));
+    if trimmed.parse::<std::net::IpAddr>().is_err() {
+        let resolved: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port))
+            .await
+            .map_err(|e| format!("Failed to resolve image host: {e}"))?
+            .collect();
+        if resolved.is_empty() || resolved.iter().any(|addr| !is_public_ip(addr.ip())) {
+            return Err("Invalid or disallowed image URL".to_string());
+        }
+        builder = builder.resolve_to_addrs(host, &resolved);
+    }
+    builder.build().map_err(|e| format!("Failed to build image client: {e}"))
 }
 
 #[tauri::command]
 pub async fn fetch_image_data_url(url: String) -> Result<String, String> {
     const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
     let parsed = reqwest::Url::parse(&url).map_err(|_| "Invalid URL".to_string())?;
-    if !matches!(parsed.scheme(), "http" | "https") || !is_public_image_host(&parsed) {
+    if !is_public_image_host(&parsed) {
         return Err("Invalid or disallowed image URL".to_string());
     }
-    let client = crate::http::client();
+    // Pin resolved public IPs and re-check every redirect hop to prevent SSRF and DNS rebinding.
+    let client = build_public_image_client(&parsed).await?;
     let mut res = client.get(parsed).send().await.map_err(|e| e.to_string())?;
     if !res.status().is_success() {
         return Err(format!("Image fetch failed with HTTP {}", res.status()));
@@ -3557,6 +3597,49 @@ pub async fn karaoke_cache_limit_mb(app: tauri::AppHandle) -> u64 {
     crate::state::saved_karaoke_cache_limit_mb(&app.state::<Arc<AppState>>().db)
 }
 
+const MAX_INSTALLER_SIG_BYTES: usize = 16 * 1024;
+
+fn decode_minisign_text(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Empty minisign payload".to_string());
+    }
+    if trimmed.starts_with("untrusted comment:") {
+        return Ok(trimmed.to_string());
+    }
+    use base64::Engine;
+    let compact: String = trimmed.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(compact)
+        .map_err(|e| format!("Invalid base64 minisign payload: {e}"))?;
+    String::from_utf8(decoded).map_err(|e| format!("Minisign payload is not valid UTF-8: {e}"))
+}
+
+fn updater_pubkey_from_config() -> Result<minisign_verify::PublicKey, String> {
+    let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+        .map_err(|e| format!("Failed to parse tauri.conf.json: {e}"))?;
+    let pubkey_raw = conf
+        .pointer("/plugins/updater/pubkey")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Missing plugins.updater.pubkey in tauri.conf.json".to_string())?;
+    let pubkey_text = decode_minisign_text(pubkey_raw)?;
+    minisign_verify::PublicKey::decode(&pubkey_text)
+        .map_err(|e| format!("Invalid updater public key: {e}"))
+}
+
+fn verify_installer_bytes(
+    bytes: &[u8],
+    sig_raw: &str,
+    pubkey: &minisign_verify::PublicKey,
+) -> Result<(), String> {
+    let sig_text = decode_minisign_text(sig_raw)?;
+    let sig = minisign_verify::Signature::decode(&sig_text)
+        .map_err(|e| format!("Invalid installer signature format: {e}"))?;
+    pubkey
+        .verify(bytes, &sig, false)
+        .map_err(|e| format!("Installer signature verification failed: {e}"))
+}
+
 #[tauri::command]
 pub async fn download_and_run_installer(
     app: tauri::AppHandle,
@@ -3572,11 +3655,9 @@ pub async fn download_and_run_installer(
         return Err("Installer URL must use HTTPS".to_string());
     }
     let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
-    let allowed = (host == "github.com"
-        && parsed.path().starts_with("/Neo-XD/nocturne-music/releases/download/"))
-        || host == "objects.githubusercontent.com"
-        || host == "release-assets.githubusercontent.com";
-    if !allowed {
+    let is_official_release = host == "github.com"
+        && parsed.path().starts_with("/Neo-XD/nocturne-music/releases/download/");
+    if !is_official_release {
         return Err("Installer URL host is not an official Nocturne release host".to_string());
     }
 
@@ -3593,77 +3674,153 @@ pub async fn download_and_run_installer(
         return Err("Unsupported installer file type".to_string());
     }
 
-    let dest = std::env::temp_dir().join(format!("nocturne-update-{safe_name}"));
-    let resp = crate::http::client()
-        .get(url.trim())
-        .header("User-Agent", "NocturneMusic-Updater")
-        .send()
+    let nonce: u64 = rand::random();
+    let dest_dir = std::env::temp_dir().join(format!("nocturne-update-{nonce:016x}"));
+    tokio::fs::create_dir(&dest_dir)
         .await
-        .map_err(|e| format!("Failed to reach GitHub Releases: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("Release download failed: {e}"))?;
+        .map_err(|e| format!("Failed to create temporary update directory: {e}"))?;
+    let dest = dest_dir.join(&safe_name);
 
-    let total = resp.content_length().unwrap_or(0);
-    let mut file = tokio::fs::File::create(&dest)
-        .await
-        .map_err(|e| format!("Failed to create temporary installer: {e}"))?;
+    let result: Result<(), String> = async {
+        // Allow GitHub's release redirect to its asset CDN only after validating the official repo URL.
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 3 {
+                    return attempt.error("Too many installer redirects");
+                }
+                let target = attempt.url();
+                if target.scheme() != "https" {
+                    return attempt.error("Installer redirect must use HTTPS");
+                }
+                let h = target.host_str().unwrap_or_default().to_ascii_lowercase();
+                let allowed_hop = (h == "github.com"
+                    && target.path().starts_with("/Neo-XD/nocturne-music/releases/download/"))
+                    || h == "objects.githubusercontent.com"
+                    || h == "release-assets.githubusercontent.com";
+                if allowed_hop {
+                    attempt.follow()
+                } else {
+                    attempt.error("Disallowed installer redirect host")
+                }
+            }))
+            .build()
+            .map_err(|e| format!("Failed to build updater client: {e}"))?;
 
-    let mut downloaded: u64 = 0;
-    let mut last_emit = std::time::Instant::now();
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let bytes = chunk.map_err(|e| format!("Download interrupted: {e}"))?;
-        file.write_all(&bytes).await.map_err(|e| format!("Failed writing installer: {e}"))?;
-        downloaded += bytes.len() as u64;
-        if last_emit.elapsed().as_millis() >= 60 {
-            let percent = if total > 0 {
-                ((downloaded as f64 / total as f64) * 100.0).min(100.0)
-            } else {
-                0.0
-            };
-            let _ = app.emit(
-                "update-download-progress",
-                serde_json::json!({
-                    "downloaded_bytes": downloaded,
-                    "total_bytes": if total > 0 { Some(total) } else { None },
-                    "percent": percent,
-                    "status": "downloading"
-                }),
-            );
-            last_emit = std::time::Instant::now();
+        let pubkey = updater_pubkey_from_config()?;
+
+        let mut sig_url = parsed.clone();
+        sig_url.set_path(&format!("{}.sig", parsed.path()));
+        let sig_resp = client
+            .get(sig_url)
+            .header("User-Agent", "NocturneMusic-Updater")
+            .send()
+            .await
+            .map_err(|e| format!("Failed to fetch installer signature: {e}"))?
+            .error_for_status()
+            .map_err(|e| format!("Installer signature download failed: {e}"))?;
+        if sig_resp.content_length().is_some_and(|n| n > MAX_INSTALLER_SIG_BYTES as u64) {
+            return Err("Installer signature response exceeds size limit".to_string());
         }
-    }
-    file.flush().await.map_err(|e| format!("Failed finalizing installer: {e}"))?;
-    drop(file);
+        let mut sig_buf = Vec::new();
+        let mut sig_stream = sig_resp.bytes_stream();
+        while let Some(chunk) = sig_stream.next().await {
+            let bytes = chunk.map_err(|e| format!("Signature download interrupted: {e}"))?;
+            if sig_buf.len().saturating_add(bytes.len()) > MAX_INSTALLER_SIG_BYTES {
+                return Err("Installer signature response exceeds size limit".to_string());
+            }
+            sig_buf.extend_from_slice(&bytes);
+        }
+        let sig_text = String::from_utf8(sig_buf)
+            .map_err(|e| format!("Installer signature is not valid UTF-8: {e}"))?;
 
-    let _ = app.emit(
-        "update-download-progress",
-        serde_json::json!({
-            "downloaded_bytes": downloaded,
-            "total_bytes": Some(total.max(downloaded)),
-            "percent": 100.0,
-            "status": "installing"
-        }),
-    );
+        let resp = client
+            .get(parsed)
+            .header("User-Agent", "NocturneMusic-Updater")
+            .send()
+            .await
+            .map_err(|e| format!("Failed to reach GitHub Releases: {e}"))?
+            .error_for_status()
+            .map_err(|e| format!("Release download failed: {e}"))?;
 
-    #[cfg(target_os = "windows")]
-    {
-        if safe_name.ends_with(".msi") {
-            std::process::Command::new("msiexec")
-                .args(["/i", &dest.to_string_lossy()])
-                .spawn()
-                .map_err(|e| format!("Failed to launch MSI installer: {e}"))?;
-        } else {
-            std::process::Command::new(&dest)
-                .spawn()
+        let total = resp.content_length().unwrap_or(0);
+        let mut file = tokio::fs::File::create(&dest)
+            .await
+            .map_err(|e| format!("Failed to create temporary installer: {e}"))?;
+
+        let mut downloaded: u64 = 0;
+        let mut last_emit = std::time::Instant::now();
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk.map_err(|e| format!("Download interrupted: {e}"))?;
+            file.write_all(&bytes).await.map_err(|e| format!("Failed writing installer: {e}"))?;
+            downloaded += bytes.len() as u64;
+            if last_emit.elapsed().as_millis() >= 60 {
+                let percent = if total > 0 {
+                    ((downloaded as f64 / total as f64) * 100.0).min(100.0)
+                } else {
+                    0.0
+                };
+                let _ = app.emit(
+                    "update-download-progress",
+                    serde_json::json!({
+                        "downloaded_bytes": downloaded,
+                        "total_bytes": if total > 0 { Some(total) } else { None },
+                        "percent": percent,
+                        "status": "downloading"
+                    }),
+                );
+                last_emit = std::time::Instant::now();
+            }
+        }
+        file.flush().await.map_err(|e| format!("Failed finalizing installer: {e}"))?;
+        drop(file);
+
+        let verify_path = dest.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let bytes = std::fs::read(&verify_path).map_err(|e| {
+                format!("Failed to read downloaded installer for verification: {e}")
+            })?;
+            verify_installer_bytes(&bytes, &sig_text, &pubkey)
+        })
+        .await
+        .map_err(|e| format!("Verification task failed: {e}"))??;
+
+        let _ = app.emit(
+            "update-download-progress",
+            serde_json::json!({
+                "downloaded_bytes": downloaded,
+                "total_bytes": Some(total.max(downloaded)),
+                "percent": 100.0,
+                "status": "installing"
+            }),
+        );
+
+        #[cfg(target_os = "windows")]
+        {
+            if safe_name.ends_with(".msi") {
+                std::process::Command::new("msiexec")
+                    .args(["/i", &dest.to_string_lossy()])
+                    .spawn()
+                    .map_err(|e| format!("Failed to launch MSI installer: {e}"))?;
+            } else {
+                std::process::Command::new(&dest)
+                    .spawn()
+                    .map_err(|e| format!("Failed to launch installer: {e}"))?;
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            open_external(dest.to_string_lossy().into_owned())
                 .map_err(|e| format!("Failed to launch installer: {e}"))?;
         }
+        Ok(())
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = open_external(dest.to_string_lossy().into_owned());
+    .await;
+
+    if result.is_err() {
+        let _ = tokio::fs::remove_dir_all(&dest_dir).await;
     }
-    Ok(())
+    result
 }
 
 #[tauri::command]
@@ -4013,5 +4170,15 @@ mod tests {
             SongItem { video_id: "abc".into(), title: "Grace".into(), ..Default::default() }
         );
         assert_eq!(row.title, played.title, "the song itself survives");
+    }
+
+    #[test]
+    fn updater_pubkey_and_signature_verification() {
+        let pk = updater_pubkey_from_config().expect("tauri.conf.json pubkey must decode");
+        assert!(verify_installer_bytes(b"hello", "", &pk).is_err());
+        assert!(verify_installer_bytes(b"hello", "not-a-valid-sig", &pk).is_err());
+
+        let raw_comment = "untrusted comment: test\nabc";
+        assert_eq!(decode_minisign_text(raw_comment).unwrap(), raw_comment);
     }
 }
