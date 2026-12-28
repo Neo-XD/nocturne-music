@@ -67,6 +67,14 @@ jobs:
         working-directory: ui
         run: pnpm build
 
+      - name: Unit checks
+        working-directory: ui
+        run: |
+          for f in src/lib/*.check.ts; do
+            echo "=== $f ==="
+            node --experimental-strip-types "$f"
+          done
+
   linux:
     name: Linux Build & Test
     runs-on: ubuntu-24.04
@@ -104,11 +112,8 @@ jobs:
         with:
           workspaces: . -> target
 
-      - name: Test core crates
-        run: cargo test -p innertube -p listen-protocol -p sync-server
-
-      - name: Check nocturne-app
-        run: cargo check -p nocturne-app
+      - name: Test workspace
+        run: cargo test --workspace
 
   windows:
     name: Windows Build
