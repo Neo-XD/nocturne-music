@@ -121,10 +121,9 @@ async function read(url: string): Promise<string | null> {
 			timeoutPromise
 		]);
 
-		const canvas = document.createElement('canvas');
-		canvas.width = canvas.height = SIZE;
-		const ctx = canvas.getContext('2d', { willReadFrequently: true });
+		const ctx = scratchCtx();
 		if (!ctx) return null;
+		ctx.clearRect(0, 0, SIZE, SIZE);
 		ctx.drawImage(img, 0, 0, SIZE, SIZE);
 		return pickAccent(ctx.getImageData(0, 0, SIZE, SIZE).data);
 	} catch {

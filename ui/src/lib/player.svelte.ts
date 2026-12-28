@@ -2130,7 +2130,7 @@ export function initApp(mini = false): () => void {
 	// Advance seekbar and synced lyrics smoothly while mirroring a remote Play Anywhere device.
 	const remoteTickTimer = browser
 		? setInterval(() => {
-				if (document.hidden && localStorage.getItem('ram_pause_bg_ui') === 'true') return;
+				if (document.hidden) return;
 				if (!link.remote || playback.paused || !playback.duration || !playback.positionAt) return;
 				const now = performance.now();
 				const dt = (now - playback.positionAt) / 1000;
@@ -2201,22 +2201,13 @@ export function initApp(mini = false): () => void {
 			if (m) karaokeSelection.model = m;
 		})
 		.catch(() => {});
-	// While controlling a remote linked device, mpv is paused so local position events don't fire;
-	// advance the seekbar smoothly in between relay updates (paused when hidden if RAM saver is on).
-	const remotePosTimer = setInterval(() => {
-		if (document.hidden && localStorage.getItem('nocturne_ram_pause_bg_ui') === 'true') return;
-		if (link.remote && !playback.paused && playback.duration > 0) {
-			playback.position = Math.min(playback.duration, playback.position + 0.25);
-		}
-	}, 250);
 	const onVisRefresh = () => {
-		if (!document.hidden && localStorage.getItem('nocturne_ram_pause_bg_ui') === 'true') {
+		if (!document.hidden && link.remote) {
 			api.linkState().then(applyLinkState).catch(() => {});
 		}
 	};
 	document.addEventListener('visibilitychange', onVisRefresh);
 	return () => {
-		clearInterval(remotePosTimer);
 		document.removeEventListener('visibilitychange', onVisRefresh);
 		teardown();
 	};

@@ -184,8 +184,7 @@
 		const baseAt = performance.now();
 		interpolatedPosSecs = pos;
 		let frameId = 0;
-		const shouldPauseHidden = () =>
-			document.hidden && localStorage.getItem('nocturne_ram_pause_bg_ui') === 'true';
+		const shouldPauseHidden = () => document.hidden;
 		const tick = () => {
 			if (shouldPauseHidden()) {
 				frameId = 0;
