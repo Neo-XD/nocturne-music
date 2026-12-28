@@ -179,9 +179,6 @@
 	}
 </script>
 
-<!-- The chevron button below is the keyboard equivalent of clicking the bar, so the bar itself
-     stays a plain region rather than becoming a focusable control wrapping every other control. -->
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->
 {#snippet audioQualityBadge()}
 	<AudioQualityBadge
 		quality={playback.now?.audioQuality}
@@ -189,6 +186,9 @@
 	/>
 {/snippet}
 
+<!-- The chevron button below is the keyboard equivalent of clicking the bar, so the bar itself
+     stays a plain region rather than becoming a focusable control wrapping every other control. -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->
 <footer
 	data-player-bar
 	onpointerdown={(e) => (pressedControl = isControl(e.target))}
