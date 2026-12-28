@@ -179,7 +179,7 @@ pub fn show_main(app: &AppHandle) {
                 .visible(false)
                 .decorations(false)
                 .transparent(true)
-                .drag_drop_enabled(false)
+                .disable_drag_drop_handler()
                 .build();
         match built {
             Ok(w) => {
