@@ -69,7 +69,7 @@ pub fn open(app: &AppHandle) -> Result<(), String> {
     // Last, and only once the widget is actually up: a failed build must not leave the app with
     // no window at all, reachable only from the tray.
     if let Some(main) = app.get_webview_window("main") {
-        let _ = main.hide();
+        crate::tray::hide_main_to_tray(app, &main);
     }
     Ok(())
 }

@@ -45,6 +45,9 @@ fn cache_addon_stream(key: String, video_id: Option<&str>, quality_pref: &str, d
     if let Ok(mut cache) = get_addon_cache().lock() {
         if cache.len() >= 500 {
             cache.retain(|_, (t, _)| t.elapsed() < Duration::from_secs(7200));
+            if cache.len() >= 500 {
+                cache.clear();
+            }
         }
         cache.insert(key, (Instant::now(), data.clone()));
         if let Some(vid) = video_id {
@@ -89,6 +92,12 @@ fn get_cached_manifest(base_url: &str) -> Option<AddonManifest> {
 
 fn cache_manifest(base_url: &str, manifest: AddonManifest) {
     if let Ok(mut cache) = get_manifest_cache().lock() {
+        if cache.len() >= 64 {
+            cache.retain(|_, (t, _)| t.elapsed() < Duration::from_secs(600));
+            if cache.len() >= 64 {
+                cache.clear();
+            }
+        }
         cache.insert(base_url.to_string(), (Instant::now(), manifest));
     }
 }

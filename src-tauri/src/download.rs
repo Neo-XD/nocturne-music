@@ -281,8 +281,8 @@ pub async fn download_song_track(
         if !matches!(parsed_url.scheme(), "http" | "https") {
             return Err("Unsupported stream URL scheme".to_string());
         }
-        // Leverage local audioproxy for un-throttled bounded chunk streaming only for googlevideo streams
-        let download_url = if raw_url.contains("googlevideo.com") {
+        // Only use loopback audioproxy when no external HTTP proxy is set, otherwise reqwest routes 127.0.0.1 through it.
+        let download_url = if raw_url.contains("googlevideo.com") && !crate::http::has_proxy() {
             crate::audioproxy::register(raw_url, &current_playback.headers)
                 .unwrap_or_else(|| raw_url.clone())
         } else {
@@ -682,6 +682,8 @@ pub async fn download_full_playlist(
     );
 
     let mut completed_tracks = 0;
+    let mut failed_tracks = 0;
+    let mut last_error: Option<String> = None;
     for item in items {
         let title = item.title.clone();
         let artist = item.artists.clone();
@@ -718,11 +720,35 @@ pub async fn download_full_playlist(
                 completed_tracks += 1;
             }
             Err(e) => {
+                failed_tracks += 1;
+                last_error = Some(e.clone());
                 tracing::warn!(error = %e, "Failed to download track in playlist");
             }
         }
     }
 
+    if total_tracks > 0 && completed_tracks == 0 {
+        let msg = last_error.unwrap_or_else(|| "All tracks failed to download".into());
+        let _ = app.emit(
+            "download-playlist-progress",
+            PlaylistDownloadProgress {
+                playlist_name: playlist_name.clone(),
+                total_tracks,
+                completed_tracks,
+                current_track: None,
+                status: "error".into(),
+                error: Some(msg.clone()),
+                destination_dir: playlist_dir_str.clone(),
+            },
+        );
+        return Err(msg);
+    }
+
+    let partial_error = if failed_tracks > 0 {
+        Some(format!("{failed_tracks} of {total_tracks} tracks failed to download"))
+    } else {
+        None
+    };
     let _ = app.emit(
         "download-playlist-progress",
         PlaylistDownloadProgress {
@@ -731,7 +757,7 @@ pub async fn download_full_playlist(
             completed_tracks,
             current_track: None,
             status: "complete".into(),
-            error: None,
+            error: partial_error,
             destination_dir: playlist_dir_str.clone(),
         },
     );
@@ -785,6 +811,8 @@ pub fn get_downloaded_file(
                 let _ = std::fs::remove_file(p);
                 db.delete_downloaded_track(video_id);
             }
+        } else {
+            db.delete_downloaded_track(video_id);
         }
     }
 

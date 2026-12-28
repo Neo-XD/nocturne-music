@@ -1345,7 +1345,9 @@ impl AppState {
         let has_active_addons = crate::addons::is_addons_enabled(&self.db)
             && crate::addons::get_addons(&self.db).iter().any(|a| a.enabled);
 
-        if (quality_is_above_high || has_active_addons)
+        // Skip addons when retrying a failed download (`bypass_cache`) so fallback reaches YouTube Music.
+        if !bypass_cache
+            && (quality_is_above_high || has_active_addons)
             && crate::addons::is_addons_enabled(&self.db)
         {
             let t = title.unwrap_or_default();
@@ -2522,7 +2524,7 @@ impl AppState {
             .collect::<String>();
 
         let raw_url = &playback.stream_url;
-        let stream_url = if raw_url.contains("googlevideo.com") {
+        let stream_url = if raw_url.contains("googlevideo.com") && !crate::http::has_proxy() {
             crate::audioproxy::register(raw_url, &playback.headers)
                 .unwrap_or_else(|| raw_url.clone())
         } else {
@@ -3639,12 +3641,25 @@ impl AppState {
             return 0; // user moved on while we fetched
         }
         let added = {
+            const MAX_HISTORY: usize = 200;
             let mut q = self.queue.lock().await;
             let current_existing: HashSet<String> =
                 q.items.iter().map(|i| i.video_id.clone()).collect();
             let mut combined_existing = existing;
             combined_existing.extend(current_existing);
-            merge_radio(&mut q.items, fresh, combined_existing, AUTOPLAY_BATCH)
+            let n = merge_radio(&mut q.items, fresh, combined_existing, AUTOPLAY_BATCH);
+            if n > 0 && q.current > MAX_HISTORY {
+                let drop_count = q.current - MAX_HISTORY;
+                let dropped_ids: HashSet<String> =
+                    q.items.drain(..drop_count).map(|i| i.video_id).collect();
+                q.current -= drop_count;
+                q.played_from = q.played_from.saturating_sub(drop_count);
+                q.lookahead_loaded = q.lookahead_loaded.and_then(|i| i.checked_sub(drop_count));
+                if let Some(orig) = q.shuffle_orig.as_mut() {
+                    orig.retain(|item| !dropped_ids.contains(&item.video_id));
+                }
+            }
+            n
         };
         if added > 0 {
             tracing::info!(added, seed = %seed, "autoplay extended the queue");
@@ -4684,7 +4699,12 @@ impl AppState {
             if index >= q.items.len() || index == q.current {
                 return;
             }
-            q.items.remove(index);
+            let removed = q.items.remove(index);
+            if let Some(orig) = q.shuffle_orig.as_mut() {
+                if let Some(pos) = orig.iter().position(|item| item.video_id == removed.video_id) {
+                    orig.remove(pos);
+                }
+            }
             if index < q.current {
                 q.current -= 1;
                 // Removing from in front of the played run shifts it; removing from inside it just
@@ -4764,6 +4784,7 @@ impl AppState {
         {
             let mut q = self.queue.lock().await;
             let cur = q.current;
+            let cur_id = q.items.get(cur).map(|i| i.video_id.clone());
             let before = q.items.len();
             let mut i = 0;
             q.items.retain(|item| {
@@ -4773,6 +4794,12 @@ impl AppState {
             });
             if q.items.len() == before {
                 return; // nothing was queued — don't touch the lookahead
+            }
+            if let Some(orig) = q.shuffle_orig.as_mut() {
+                orig.retain(|item| {
+                    cur_id.as_deref() == Some(item.video_id.as_str())
+                        || !(item.queued || item.queued_end)
+                });
             }
             // Indices shifted — a primed lookahead may point at the wrong slot. Drop it
             // unconditionally (cheap; re-primed below), same as toggle_shuffle.
