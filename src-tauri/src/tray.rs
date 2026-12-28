@@ -12,11 +12,11 @@
 //! Both backends expose the same two entry points — [`init`] and [`set_playing`] — so lib.rs
 //! never learns which one is live.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::state::AppState;
 
@@ -24,6 +24,12 @@ pub use imp::{init, set_icon, set_playing};
 
 /// Bumped on every show/hide so background trim loops stop as soon as the user re-opens the window.
 static TRAY_HIDE_GEN: AtomicU64 = AtomicU64::new(0);
+/// True while "main" was intentionally destroyed on hide-to-tray so RunEvent keeps the app alive.
+static MAIN_UNLOADED: AtomicBool = AtomicBool::new(false);
+
+pub fn is_main_unloaded() -> bool {
+    MAIN_UNLOADED.load(Ordering::SeqCst)
+}
 
 #[cfg(target_os = "windows")]
 fn trim_process_working_set() {
@@ -83,28 +89,36 @@ fn set_webview_suspended(w: &WebviewWindow, suspend: bool) {
 #[cfg(not(target_os = "windows"))]
 fn set_webview_suspended(_w: &WebviewWindow, _suspend: bool) {}
 
-/// Handle hiding the main window into the system tray without ever destroying the window.
+/// Handle hiding the main window into the system tray, optionally destroying its renderer.
 pub fn hide_main_to_tray(app: &AppHandle, window: &WebviewWindow) {
     let gen = TRAY_HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    let (trim_mode, suspend_webview) = app
+    let (trim_mode, suspend_webview, destroy_tray) = app
         .try_state::<Arc<AppState>>()
         .map(|s| {
             let mode =
                 s.db.get_setting("ram_unload_tray_mode").unwrap_or_else(|| "off".to_string());
             let suspend = s.db.get_setting("ram_webview_suspend").as_deref() == Some("true");
-            (mode, suspend)
+            let destroy = s.db.get_setting("ram_destroy_tray").as_deref() == Some("true");
+            (mode, suspend, destroy)
         })
-        .unwrap_or_else(|| ("off".to_string(), false));
+        .unwrap_or_else(|| ("off".to_string(), false, false));
 
-    let _ = window.hide();
-    let _ = app.emit("ui-visible", false);
-
-    if suspend_webview {
-        set_webview_suspended(window, true);
-    }
-
-    if trim_mode == "balanced" || trim_mode == "ultra" {
+    if destroy_tray {
+        let _ = app.emit("ui-visible", false);
+        MAIN_UNLOADED.store(true, Ordering::SeqCst);
+        let _ = window.destroy();
         trim_process_working_set();
+    } else {
+        let _ = window.hide();
+        let _ = app.emit("ui-visible", false);
+
+        if suspend_webview {
+            set_webview_suspended(window, true);
+        }
+
+        if trim_mode == "balanced" || trim_mode == "ultra" {
+            trim_process_working_set();
+        }
     }
 
     if trim_mode == "ultra" {
@@ -115,10 +129,11 @@ pub fn hide_main_to_tray(app: &AppHandle, window: &WebviewWindow) {
                 if TRAY_HIDE_GEN.load(Ordering::SeqCst) != gen {
                     break;
                 }
-                let hidden = app_clone
-                    .get_webview_window("main")
-                    .map(|w| !w.is_visible().unwrap_or(true))
-                    .unwrap_or(false);
+                let hidden = MAIN_UNLOADED.load(Ordering::SeqCst)
+                    || app_clone
+                        .get_webview_window("main")
+                        .map(|w| !w.is_visible().unwrap_or(true))
+                        .unwrap_or(false);
                 if !hidden {
                     break;
                 }
@@ -133,12 +148,59 @@ pub fn show_main(app: &AppHandle) {
     TRAY_HIDE_GEN.fetch_add(1, Ordering::SeqCst);
     crate::mini::close(app);
     if let Some(w) = app.get_webview_window("main") {
+        MAIN_UNLOADED.store(false, Ordering::SeqCst);
         set_webview_suspended(&w, false);
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
         let _ = app.emit("ui-visible", true);
+        return;
     }
+
+    let app_clone = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = app_clone.get_webview_window("main") {
+            MAIN_UNLOADED.store(false, Ordering::SeqCst);
+            set_webview_suspended(&w, false);
+            let _ = w.show();
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+            let _ = app_clone.emit("ui-visible", true);
+            return;
+        }
+        MAIN_UNLOADED.store(false, Ordering::SeqCst);
+        let built =
+            WebviewWindowBuilder::new(&app_clone, "main", WebviewUrl::App("index.html".into()))
+                .title("Nocturne")
+                .inner_size(1200.0, 800.0)
+                .min_inner_size(640.0, 620.0)
+                .resizable(true)
+                .fullscreen(false)
+                .visible(false)
+                .decorations(false)
+                .transparent(true)
+                .drag_drop_enabled(false)
+                .build();
+        match built {
+            Ok(w) => {
+                #[cfg(target_os = "linux")]
+                crate::tune_webview_labelled(&app_clone, "main", true);
+                if crate::appicon::custom_path(&app_clone).is_some() {
+                    crate::appicon::apply(&app_clone);
+                }
+                #[cfg(target_os = "windows")]
+                crate::taskbar::init(&app_clone);
+                crate::media::reattach();
+                let _ = w.show();
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+                let _ = app_clone.emit("ui-visible", true);
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "tray: failed to recreate main window");
+            }
+        }
+    });
 }
 
 /// Shared by both backends: menu ids are the contract between them.

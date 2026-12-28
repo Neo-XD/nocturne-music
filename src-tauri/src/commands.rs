@@ -283,6 +283,7 @@ pub(crate) const UI_SETTINGS: &[&str] = &[
     "ram_saver_master",
     "ram_unload_tray_mode",
     "ram_webview_suspend",
+    "ram_destroy_tray",
     "ram_pause_bg_ui",
     "autostart",
     "start_minimized",

@@ -1222,6 +1222,8 @@
 	let addingAddon = $state(false);
 	let verifyingAddonId = $state<string | null>(null);
 	let verifyingAll = $state(false);
+	let addonVerifyResults = $state<Record<string, { ok: boolean; message: string }>>({});
+	let verifyAllSummary = $state<{ ok: boolean; text: string } | null>(null);
 
 	async function loadCommunityAddons() {
 		try {
@@ -1267,11 +1269,21 @@
 
 	async function handleReverifyAddon(id: string) {
 		verifyingAddonId = id;
+		verifyAllSummary = null;
 		try {
 			const updated = await api.reverifyCommunityAddon(id);
 			communityAddons = await api.getCommunityAddons();
+			addonVerifyResults = {
+				...addonVerifyResults,
+				[id]: { ok: true, message: 'Online' }
+			};
 			toast.success(`Addon "${updated.name}" re-verified (Online)`);
 		} catch (e) {
+			const msg = String(e).replace(/^Error:\s*/, '').trim() || 'Unreachable';
+			addonVerifyResults = {
+				...addonVerifyResults,
+				[id]: { ok: false, message: msg }
+			};
 			toast.error(`Verification failed: ${e}`);
 		} finally {
 			verifyingAddonId = null;
@@ -1281,18 +1293,33 @@
 	async function handleReverifyAllAddons() {
 		if (communityAddons.length === 0) return;
 		verifyingAll = true;
+		verifyAllSummary = null;
 		let successCount = 0;
 		let failCount = 0;
+		const nextResults: Record<string, { ok: boolean; message: string }> = {
+			...addonVerifyResults
+		};
 		for (const addon of communityAddons) {
 			try {
 				await api.reverifyCommunityAddon(addon.id);
+				nextResults[addon.id] = { ok: true, message: 'Online' };
 				successCount++;
-			} catch {
+			} catch (e) {
+				const msg = String(e).replace(/^Error:\s*/, '').trim() || 'Unreachable';
+				nextResults[addon.id] = { ok: false, message: msg };
 				failCount++;
 			}
 		}
+		addonVerifyResults = nextResults;
 		communityAddons = await api.getCommunityAddons();
 		verifyingAll = false;
+		verifyAllSummary = {
+			ok: failCount === 0,
+			text:
+				failCount === 0
+					? `${successCount}/${successCount} Online`
+					: `${successCount} Online, ${failCount} Failed`
+		};
 		if (failCount === 0) {
 			toast.success(`All ${successCount} addon(s) verified successfully`);
 		} else {
@@ -1482,6 +1509,7 @@
 		(settings.ram_unload_tray_mode as 'off' | 'balanced' | 'ultra' | undefined) ?? 'off'
 	);
 	const ramWebviewSuspendOn = $derived(settings.ram_webview_suspend === 'true');
+	const ramDestroyTrayOn = $derived(settings.ram_destroy_tray === 'true');
 	const ramPauseBgUiOn = $derived(settings.ram_pause_bg_ui === 'true');
 	const ramSaverMasterOn = $derived(
 		ramUnloadTrayMode !== 'off' || ramWebviewSuspendOn || ramPauseBgUiOn
@@ -1512,6 +1540,12 @@
 		const val = on ? 'true' : 'false';
 		settings.ram_webview_suspend = val;
 		await api.setSetting('ram_webview_suspend', val);
+	}
+
+	async function setRamDestroyTray(on: boolean) {
+		const val = on ? 'true' : 'false';
+		settings.ram_destroy_tray = val;
+		await api.setSetting('ram_destroy_tray', val);
 	}
 
 	async function setRamPauseBgUi(on: boolean) {
@@ -3074,6 +3108,15 @@
 											</div>
 											<div class="flex items-center gap-2">
 												{#if communityAddons.length > 0}
+													{#if verifyAllSummary}
+														<span
+															class="rounded-full px-2 py-0.5 text-[10px] font-medium border {verifyAllSummary.ok
+																? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25'
+																: 'bg-destructive/15 text-destructive border-destructive/30'}"
+														>
+															{verifyAllSummary.text}
+														</span>
+													{/if}
 													<Button
 														variant="ghost"
 														size="sm"
@@ -3152,6 +3195,20 @@
 															<p class="truncate font-mono text-[10px] text-muted-foreground/80 mt-0.5">{addon.baseUrl}</p>
 														</div>
 														<div class="flex items-center gap-2 shrink-0">
+															{#if verifyingAddonId === addon.id}
+																<span class="text-[10px] font-medium text-muted-foreground">
+																	Checking…
+																</span>
+															{:else if addonVerifyResults[addon.id]}
+																<span
+																	title={addonVerifyResults[addon.id].message}
+																	class="rounded-full px-2 py-0.5 text-[10px] font-medium border {addonVerifyResults[addon.id].ok
+																		? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25'
+																		: 'bg-destructive/15 text-destructive border-destructive/30'}"
+																>
+																	{addonVerifyResults[addon.id].ok ? 'Online' : 'Failed'}
+																</span>
+															{/if}
 															<button
 																type="button"
 																class="cursor-pointer text-muted-foreground hover:text-foreground p-1 rounded transition-colors disabled:opacity-40"
@@ -3264,7 +3321,7 @@
 										onclick={() => (ramDetailsOpen = !ramDetailsOpen)}
 										class="mt-3 flex w-full cursor-pointer items-center justify-between rounded-lg border border-border/60 bg-muted/35 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
 									>
-										<span>Customize RAM saving features (3)</span>
+										<span>Customize RAM saving features (4)</span>
 										<HugeiconsIcon
 											icon={ArrowRight01Icon}
 											size={14}
@@ -3302,6 +3359,18 @@
 													</p>
 												</div>
 												<Switch checked={ramWebviewSuspendOn} onCheckedChange={setRamWebviewSuspend} />
+											</div>
+
+											<div class="h-px bg-border/50"></div>
+
+											<div class="flex items-center justify-between gap-3">
+												<div class="min-w-0">
+													<div class="text-xs font-medium text-foreground">Destroy UI renderer in tray</div>
+													<p class="text-[11px] text-muted-foreground">
+														Reclaims full WebView RAM while hidden to tray and reloads the UI on reopen (playback & queue continue uninterrupted).
+													</p>
+												</div>
+												<Switch checked={ramDestroyTrayOn} onCheckedChange={setRamDestroyTray} />
 											</div>
 
 											<div class="h-px bg-border/50"></div>

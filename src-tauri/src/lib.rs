@@ -610,7 +610,6 @@ pub fn run() {
 
             #[cfg(target_os = "linux")]
             tune_webview_labelled(app.handle(), "main", true);
-            spawn_heap_trimmer(app_state.db.clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -892,6 +891,9 @@ pub fn run() {
             } = &event
             {
                 if label == "main" {
+                    if tray::is_main_unloaded() {
+                        return;
+                    }
                     for (name, win) in handle.webview_windows() {
                         if name != "main" {
                             let _ = win.destroy();

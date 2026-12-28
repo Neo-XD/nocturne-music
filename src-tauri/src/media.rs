@@ -33,7 +33,10 @@ enum MediaUpdate {
     },
     #[allow(dead_code)]
     Volume(i64), // slider percent, 0-100
+    Reattach,
 }
+
+static MEDIA_TX: OnceLock<Sender<MediaUpdate>> = OnceLock::new();
 
 /// App-side handle to the media-controls thread. Cheap to clone-send into. `None` when the OS
 /// integration failed to initialize (e.g. no session bus) — every push is then a no-op.
@@ -74,12 +77,25 @@ impl MediaHandle {
     pub fn set_volume(&self, volume: i64) {
         let _ = self.tx.send(MediaUpdate::Volume(volume));
     }
+
+    #[allow(dead_code)]
+    pub fn reattach(&self) {
+        let _ = self.tx.send(MediaUpdate::Reattach);
+    }
+}
+
+/// Ask the media-controls thread to re-attach to the recreated main window (Windows SMTC).
+pub fn reattach() {
+    if let Some(tx) = MEDIA_TX.get() {
+        let _ = tx.send(MediaUpdate::Reattach);
+    }
 }
 
 /// Spawn the media-controls owner thread. Returns `None` if the platform controls can't be
 /// created (integration simply absent then — MPRIS-only fallback is blessed, context/16).
 pub fn spawn(app: AppHandle) -> Option<MediaHandle> {
     let (tx, rx) = channel::<MediaUpdate>();
+    let _ = MEDIA_TX.set(tx.clone());
     let spawned =
         std::thread::Builder::new().name("media-controls".into()).spawn(move || run(app, rx));
     match spawned {
@@ -123,6 +139,8 @@ fn run(app: AppHandle, rx: std::sync::mpsc::Receiver<MediaUpdate>) {
     let mut duration: Option<f64> = None;
     #[cfg(target_os = "linux")]
     let mut volume: Option<i64> = None;
+    #[cfg(target_os = "windows")]
+    let mut last_playback: Option<(bool, f64)> = None;
 
     // `recv` blocks until the sender drops (app shutdown), keeping `controls` alive.
     while let Ok(update) = rx.recv() {
@@ -144,6 +162,10 @@ fn run(app: AppHandle, rx: std::sync::mpsc::Receiver<MediaUpdate>) {
                 apply_metadata(&mut controls, &title, &artist, &album, &cover, duration);
             }
             MediaUpdate::Playback { playing, pos } => {
+                #[cfg(target_os = "windows")]
+                {
+                    last_playback = Some((playing, pos));
+                }
                 let progress = Some(MediaPosition(Duration::from_secs_f64(pos.max(0.0))));
                 let state = if playing {
                     MediaPlayback::Playing { progress }
@@ -161,6 +183,58 @@ fn run(app: AppHandle, rx: std::sync::mpsc::Receiver<MediaUpdate>) {
             }
             #[cfg(not(target_os = "linux"))]
             MediaUpdate::Volume(_) => {}
+            #[cfg(target_os = "windows")]
+            MediaUpdate::Reattach => {
+                let Some(hwnd) =
+                    app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0)
+                else {
+                    tracing::warn!("media controls reattach skipped: no main window HWND");
+                    continue;
+                };
+                let config = PlatformConfig {
+                    dbus_name: "nocturne",
+                    display_name: "Nocturne Music",
+                    hwnd: Some(hwnd),
+                };
+                match MediaControls::new(config) {
+                    Ok(mut new_controls) => {
+                        let cb_app = app.clone();
+                        if let Err(e) =
+                            new_controls.attach(move |event| handle_event(&cb_app, event))
+                        {
+                            tracing::warn!(error = ?e, "media controls reattach failed");
+                            continue;
+                        }
+                        controls = new_controls;
+                        if !title.is_empty() {
+                            apply_metadata(
+                                &mut controls,
+                                &title,
+                                &artist,
+                                &album,
+                                &cover,
+                                duration,
+                            );
+                        }
+                        if let Some((playing, pos)) = last_playback {
+                            let progress =
+                                Some(MediaPosition(Duration::from_secs_f64(pos.max(0.0))));
+                            let state = if playing {
+                                MediaPlayback::Playing { progress }
+                            } else {
+                                MediaPlayback::Paused { progress }
+                            };
+                            let _ = controls.set_playback(state);
+                        }
+                        tracing::info!("OS media controls re-attached");
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = ?e, "media controls recreate failed");
+                    }
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            MediaUpdate::Reattach => {}
         }
     }
 }
