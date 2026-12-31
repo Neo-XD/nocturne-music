@@ -3812,6 +3812,7 @@ pub async fn download_and_run_installer(
         #[cfg(not(target_os = "windows"))]
         {
             open_external(dest.to_string_lossy().into_owned())
+                .await
                 .map_err(|e| format!("Failed to launch installer: {e}"))?;
         }
         Ok(())
