@@ -3,6 +3,7 @@
 	import * as api from '$lib/api';
 	import { LyricClock } from '$lib/lyric-clock';
 	import { lyricsSync, playback } from '$lib/player.svelte';
+	import { appearance } from '$lib/theme.svelte';
 
 	interface AmLyricsElement extends HTMLElement {
 		currentTime: number;
@@ -46,7 +47,26 @@
 		':host([data-compact]) .lyrics-container::-webkit-scrollbar { display: none; }' +
 		':host(:not([data-full]):not([data-compact])) .lyrics-container { --lyplus-font-size-base: clamp(16px, var(--am-lyric-font, 21px), 22px); --lyplus-font-size-subtext: 0.54em; --am-lyrics-line-height: 1.25; --am-lyrics-line-spacing: 0.62em; --lyrics-scroll-padding-top: 39%; --am-lyrics-inline-padding: 16px; padding-top: var(--am-lyric-pad, 38%) !important; padding-bottom: var(--am-lyric-pad, 38%) !important; }' +
 		'.lyrics-romanization-container { font-size: var(--lyplus-font-size-subtext, 0.52em) !important; font-weight: 500; opacity: 0.75; padding-top: 0.16em !important; }' +
-		'.romanized-line { font-size: var(--lyplus-font-size-subtext, 0.52em) !important; opacity: 0.72; }';
+		'.romanized-line { font-size: var(--lyplus-font-size-subtext, 0.52em) !important; opacity: 0.72; }' +
+		'.lyrics-line.active .lyrics-syllable.highlight, .lyrics-line.active { filter: var(--am-lyric-glow-filter, none); }';
+
+	$effect(() => {
+		const el = host;
+		if (!el) return;
+		const glow = Math.max(0, appearance.lyricsGlow);
+		if (glow <= 0) {
+			el.style.setProperty('--am-lyric-glow-filter', 'none');
+		} else {
+			const r1 = (10 * glow).toFixed(1);
+			const a1 = Math.min(1, 0.28 * glow).toFixed(2);
+			const filter =
+				glow > 1.0
+					? `drop-shadow(0 0 ${r1}px rgba(255,255,255,${a1})) drop-shadow(0 0 ${(18 * glow).toFixed(1)}px rgba(255,255,255,${Math.min(0.8, 0.2 * (glow - 1)).toFixed(2)}))`
+					: `drop-shadow(0 0 ${r1}px rgba(255,255,255,${a1}))`;
+			el.style.setProperty('--am-lyric-glow-filter', filter);
+		}
+		el.style.setProperty('--am-lyric-bounce', String(Math.max(0, appearance.lyricsBounce)));
+	});
 
 	let containerHeight = $state(0);
 	const lyricPadPx = $derived(Math.max(20, Math.round(containerHeight * 0.38)));

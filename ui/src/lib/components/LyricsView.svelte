@@ -520,17 +520,62 @@
 		return c * c * c * (c * (c * 6 - 15) + 10);
 	}
 
+	function formatGlowFilter(baseRadius: number, baseAlpha: number, glow: number): string {
+		if (glow <= 0) return '';
+		const r1 = (baseRadius * glow).toFixed(1);
+		const a1 = Math.min(1, baseAlpha * glow).toFixed(2);
+		if (glow > 1.0) {
+			const extra = glow - 1.0;
+			const r2 = (baseRadius * (1.2 + extra * 1.4)).toFixed(1);
+			const a2 = Math.min(0.85, baseAlpha * extra * 0.75).toFixed(2);
+			return ` filter: drop-shadow(0 0 ${r1}px rgba(255,255,255,${a1})) drop-shadow(0 0 ${r2}px rgba(255,255,255,${a2}));`;
+		}
+		return ` filter: drop-shadow(0 0 ${r1}px rgba(255,255,255,${a1}));`;
+	}
+
+	function wordMotionCss(
+		rawProgress: number,
+		progress: number,
+		currentMs: number,
+		endMs: number,
+		bounce: number,
+		glow: number,
+		activeBaseGlow: number,
+		activePulseGlow: number
+	): string {
+		if (rawProgress <= 0) {
+			return 'transform: translate3d(0, 0px, 0) scale(1); will-change: transform;';
+		}
+		if (rawProgress >= 1) {
+			const afterMs = Math.max(0, currentMs - endMs);
+			const settleT = Math.min(1, afterMs / 300);
+			const easeOut = 1 - Math.pow(1 - settleT, 3);
+			// Start dropPx at exact end lift (-3.2 * bounce) so transition has zero snap.
+			const dropPx = -3.2 * bounce * (1 - easeOut);
+			const glowCss = formatGlowFilter(4.0, 0.18 * (1 - easeOut), glow);
+			return settleT >= 1
+				? 'transform: translate3d(0, 0px, 0) scale(1);'
+				: `transform: translate3d(0, ${dropPx.toFixed(2)}px, 0) scale(1);${glowCss} will-change: transform;`;
+		}
+		const rise = 1 - Math.pow(1 - progress, 3);
+		const pulse = Math.sin(progress * Math.PI);
+		const liftPx = -(rise * 3.2 + pulse * 2.0) * bounce;
+		const scale = 1 + pulse * 0.03 * bounce;
+		const glowCss = formatGlowFilter(4 + pulse * 10, activeBaseGlow + pulse * activePulseGlow, glow);
+		return `transform: translate3d(0, ${liftPx.toFixed(2)}px, 0) scale(${scale.toFixed(4)});${glowCss} will-change: transform;`;
+	}
+
 	function getWordRenderInfo(word: api.LyricWord, currentMs: number, style: LyricsAnimationStyle) {
 		const rawProgress = getWordProgress(word, currentMs);
 		const isCurrent = rawProgress > 0 && rawProgress < 1;
 		const isFinished = rawProgress >= 1;
 		const progress = easeSwipe(rawProgress);
 		const pct = Math.min(100, Math.max(0, Math.round(progress * 100)));
+		const bounce = Math.max(0, appearance.lyricsBounce);
+		const glow = Math.max(0, appearance.lyricsGlow);
 
 		if (style === 'spicy') {
 			const dim = 'color-mix(in srgb, var(--foreground) 34%, transparent)';
-			const bounce = Math.max(0, appearance.lyricsBounce);
-			const glow = Math.max(0, appearance.lyricsGlow);
 			if (rawProgress <= 0) {
 				return {
 					bg: `linear-gradient(90deg, ${dim} 0%, ${dim} 100%)`,
@@ -538,46 +583,21 @@
 					style: 'transform: translate3d(0, 0px, 0) scale(1); will-change: transform;'
 				};
 			}
-			if (isFinished) {
-				const afterMs = Math.max(0, currentMs - word.end_ms);
-				const settleT = Math.min(1, afterMs / 300);
-				const easeOut = 1 - Math.pow(1 - settleT, 3);
-				const dropPx = -2.2 * bounce * (1 - easeOut);
-				const glowAlpha = (0.18 * glow * (1 - easeOut)).toFixed(2);
-				const glowCss =
-					glow > 0
-						? ` filter: drop-shadow(0 0 ${(4.0 * glow).toFixed(1)}px rgba(255,255,255,${glowAlpha}));`
-						: '';
-				return {
-					bg: 'linear-gradient(90deg, var(--foreground) 0%, var(--foreground) 100%)',
-					cls: '',
-					style:
-						settleT >= 1
-							? 'transform: translate3d(0, 0px, 0) scale(1);'
-							: `transform: translate3d(0, ${dropPx.toFixed(2)}px, 0) scale(1);${glowCss} will-change: transform;`
-				};
-			}
 			const lead = Math.max(0, pct - 2);
 			const feather = Math.min(100, pct + 4);
-			const rise = 1 - Math.pow(1 - progress, 3);
-			const pulse = Math.sin(progress * Math.PI);
-			const liftPx = -(rise * 2.2 + pulse * 0.8) * bounce;
-			const scale = 1 + pulse * 0.032 * bounce;
-			const glowPx = ((4 + pulse * 10) * glow).toFixed(1);
-			const glowAlpha = ((0.18 + pulse * 0.48) * glow).toFixed(2);
-			const glowCss =
-				glow > 0 ? ` filter: drop-shadow(0 0 ${glowPx}px rgba(255,255,255,${glowAlpha}));` : '';
 			return {
-				bg: `linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${lead}%, ${dim} ${feather}%, ${dim} 100%)`,
+				bg: isFinished
+					? 'linear-gradient(90deg, var(--foreground) 0%, var(--foreground) 100%)'
+					: `linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${lead}%, ${dim} ${feather}%, ${dim} 100%)`,
 				cls: '',
-				style: `transform: translate3d(0, ${liftPx.toFixed(2)}px, 0) scale(${scale.toFixed(4)});${glowCss} will-change: transform;`
+				style: wordMotionCss(rawProgress, progress, currentMs, word.end_ms, bounce, glow, 0.18, 0.48)
 			};
 		}
 		if (style === 'og') {
 			return {
 				bg: `linear-gradient(90deg, var(--primary) 0%, var(--primary) ${pct}%, var(--muted-foreground) ${Math.min(100, pct + 1)}%, var(--muted-foreground) 100%)`,
 				cls: '',
-				style: ''
+				style: wordMotionCss(rawProgress, progress, currentMs, word.end_ms, bounce, glow, 0.14, 0.36)
 			};
 		}
 		// 'none' / static
@@ -594,34 +614,31 @@
 		const dim = 'color-mix(in srgb, var(--foreground) 38%, transparent)';
 		if (!timing || timing.endMs <= timing.startMs) return '';
 		const raw = (currentMs - timing.startMs) / (timing.endMs - timing.startMs);
+		const glow = Math.max(0, appearance.lyricsGlow);
+		const glowCss = formatGlowFilter(14, 0.45, glow);
 		if (raw <= 0) {
 			return `background-image: linear-gradient(90deg, ${dim} 0%, ${dim} 100%);`;
 		}
 		if (raw >= 1) {
-			return 'background-image: linear-gradient(90deg, var(--foreground) 0%, var(--foreground) 100%);';
+			return `background-image: linear-gradient(90deg, var(--foreground) 0%, var(--foreground) 100%);${glowCss}`;
 		}
 		const pct = Math.round(easeSwipe(raw) * 100);
 		const lead = Math.max(0, pct - 2);
 		const feather = Math.min(100, pct + 4);
-		const glow = Math.max(0, appearance.lyricsGlow);
-		const glowCss =
-			glow > 0
-				? ` filter: drop-shadow(0 0 ${(14 * glow).toFixed(1)}px rgba(255,255,255,${Math.min(1, 0.45 * glow).toFixed(2)}));`
-				: '';
 		return `background-image: linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${lead}%, ${dim} ${feather}%, ${dim} 100%);${glowCss}`;
 	}
 
 	function getLineFallbackClass(isHighlight: boolean, style: LyricsAnimationStyle): string {
 		if (!isHighlight) return '';
 		if (style === 'spicy') return 'bg-clip-text text-transparent [-webkit-text-fill-color:transparent] font-bold';
-		if (style === 'og') return 'text-foreground font-bold drop-shadow-[0_0_10px_rgba(255,255,255,0.25)]';
+		if (style === 'og') return 'text-foreground font-bold';
 		return 'text-foreground font-bold';
 	}
 
 	function getLineClasses(isHighlight: boolean, isPast: boolean, dist: number, style: LyricsAnimationStyle): string {
 		if (isHighlight) {
 			if (style === 'spicy') return 'scale-[1.03] -translate-y-0.5 text-foreground font-bold opacity-100 blur-0';
-			if (style === 'og') return 'scale-[1.03] translate-y-0 text-foreground font-bold opacity-100 blur-0 drop-shadow-[0_0_10px_rgba(255,255,255,0.25)]';
+			if (style === 'og') return 'scale-[1.03] translate-y-0 text-foreground font-bold opacity-100 blur-0';
 			return 'scale-100 translate-y-0 text-foreground font-bold opacity-100 blur-0';
 		}
 
@@ -762,7 +779,13 @@
 						{:else}
 							<span
 								class="{getLineFallbackClass(isHighlight, currentAnimStyle)}"
-								style={isHighlight && currentAnimStyle === 'spicy' ? getSpicyLineSweepBg(i, posMs) : undefined}
+								style={isHighlight
+									? currentAnimStyle === 'spicy'
+										? getSpicyLineSweepBg(i, posMs)
+										: currentAnimStyle === 'og'
+											? formatGlowFilter(10, 0.25, Math.max(0, appearance.lyricsGlow)).trim() || undefined
+											: undefined
+									: undefined}
 							>
 								{line.text || '♪'}
 							</span>

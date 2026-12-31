@@ -4,6 +4,7 @@
 	import * as Popover from '$lib/components/ui/popover';
 	import KaraokePanel from './KaraokePanel.svelte';
 	import { playback, karaokeStatus, karaokeAvailability, toggleKaraoke } from '$lib/player.svelte';
+	import { appearance, setAppearance } from '$lib/theme.svelte';
 	import { t } from '$lib/i18n.svelte';
 
 	/**
@@ -92,6 +93,52 @@
 			class="z-[60] w-80 max-w-[calc(100vw-2rem)] gap-0 overflow-hidden p-0"
 		>
 			<KaraokePanel onclose={() => (open = false)} />
+			<div class="border-t border-border/50 bg-muted/20 px-4 py-3 space-y-2.5 text-xs">
+				<div class="flex items-center justify-between">
+					<span class="font-semibold text-foreground">Lyrics Motion</span>
+					<button
+						type="button"
+						onclick={() => setAppearance({ lyricsBounce: 1.0, lyricsGlow: 1.0 })}
+						class="cursor-pointer rounded border border-border/60 px-2 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+					>
+						Reset
+					</button>
+				</div>
+				<div class="flex items-center justify-between gap-3">
+					<span class="text-muted-foreground">Word bounce</span>
+					<div class="flex items-center gap-2 w-40">
+						<input
+							type="range"
+							class="range flex-1"
+							style="--pct:{(appearance.lyricsBounce / 2.0) * 100}%"
+							min="0"
+							max="2"
+							step="0.1"
+							value={appearance.lyricsBounce}
+							oninput={(e) => setAppearance({ lyricsBounce: parseFloat(e.currentTarget.value) })}
+							aria-label="Lyric word bounce"
+						/>
+						<span class="w-9 text-right font-mono text-[11px] text-muted-foreground">{Math.round(appearance.lyricsBounce * 100)}%</span>
+					</div>
+				</div>
+				<div class="flex items-center justify-between gap-3">
+					<span class="text-muted-foreground">Word glow</span>
+					<div class="flex items-center gap-2 w-40">
+						<input
+							type="range"
+							class="range flex-1"
+							style="--pct:{(appearance.lyricsGlow / 2.0) * 100}%"
+							min="0"
+							max="2"
+							step="0.1"
+							value={appearance.lyricsGlow}
+							oninput={(e) => setAppearance({ lyricsGlow: parseFloat(e.currentTarget.value) })}
+							aria-label="Lyric word glow"
+						/>
+						<span class="w-9 text-right font-mono text-[11px] text-muted-foreground">{Math.round(appearance.lyricsGlow * 100)}%</span>
+					</div>
+				</div>
+			</div>
 		</Popover.Content>
 	</Popover.Root>
 </span>
