@@ -441,114 +441,110 @@
 	<div class="relative z-10 flex min-h-0 flex-1 w-full overflow-hidden">
 		{#if isPortrait}
 			{@const portraitIdle = !userShowPanel && !controlsVisible}
-			<!-- Shared portrait layout for both Nocturne and Spotify themes: art+info top, panel middle, controls bottom -->
+			<!-- Shared portrait layout for both Nocturne and Spotify themes -->
 			<main
-				class="relative mx-auto flex h-full w-full max-w-2xl min-h-0 flex-col gap-4 px-5 pb-6 pt-3"
+				class="relative flex h-full w-full min-h-0 flex-col gap-4 px-5 pb-6 pt-3"
 				onwheel={wheelVolume}
 				ontouchstart={onUserActivity}
 			>
-				<!-- Top: album art on left, title & artist always to its right (fades out when idle with no panel) -->
-				<div
-					class="flex shrink-0 flex-row items-center gap-4 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {portraitIdle
-						? 'opacity-0 -translate-y-4 pointer-events-none'
-						: 'opacity-100 translate-y-0'}"
-				>
-					<div
-						role="button"
-						tabindex="0"
-						onclick={() => handleTogglePause()}
-						onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleTogglePause()}
-						class="group/art relative aspect-square w-24 shrink-0 cursor-pointer overflow-hidden rounded-2xl ring-1 ring-white/15 shadow-2xl sm:w-28"
-						title={playback.paused ? 'Play' : 'Pause'}
-					>
-						{#if coverSrc}
-							<img
-								src={coverSrc}
-								alt={playback.now?.title ?? 'Album Art'}
-								class="h-full w-full object-cover transition duration-500 group-hover/art:scale-102"
-								in:fade={{ duration: 250 }}
-							/>
-							{#if prefs.animatedAlbumArt && canvasUrl}
-								<!-- svelte-ignore a11y_media_has_caption -->
-								<video
-									bind:this={canvasVideoEl}
-									src={canvasUrl}
-									autoplay
-									loop
-									muted
-									playsinline
-									onloadeddata={() => (canvasReady = true)}
-									oncanplay={() => (canvasReady = true)}
-									class="pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ease-out {canvasReady ? 'opacity-100' : 'opacity-0'}"
-								></video>
+				{#if userShowPanel}
+					<!-- Panel open: compact art on left + title/artist to its right at top -->
+					<div class="mx-auto flex w-full max-w-2xl shrink-0 flex-row items-center gap-4">
+						<div
+							role="button"
+							tabindex="0"
+							onclick={() => handleTogglePause()}
+							onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleTogglePause()}
+							class="group/art relative aspect-square w-24 shrink-0 cursor-pointer overflow-hidden rounded-2xl ring-1 ring-white/15 shadow-2xl sm:w-28"
+							title={playback.paused ? 'Play' : 'Pause'}
+						>
+							{#if coverSrc}
+								<img
+									src={coverSrc}
+									alt={playback.now?.title ?? 'Album Art'}
+									class="h-full w-full object-cover transition duration-500 group-hover/art:scale-102"
+									in:fade={{ duration: 250 }}
+								/>
+								{#if prefs.animatedAlbumArt && canvasUrl}
+									<!-- svelte-ignore a11y_media_has_caption -->
+									<video
+										bind:this={canvasVideoEl}
+										src={canvasUrl}
+										autoplay
+										loop
+										muted
+										playsinline
+										onloadeddata={() => (canvasReady = true)}
+										oncanplay={() => (canvasReady = true)}
+										class="pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ease-out {canvasReady ? 'opacity-100' : 'opacity-0'}"
+									></video>
+								{/if}
+							{:else}
+								<div class="flex h-full w-full items-center justify-center bg-muted text-muted-foreground/40">
+									<HugeiconsIcon icon={MusicNote01Icon} class="h-10 w-10" />
+								</div>
 							{/if}
-						{:else}
-							<div class="flex h-full w-full items-center justify-center bg-muted text-muted-foreground/40">
-								<HugeiconsIcon icon={MusicNote01Icon} class="h-10 w-10" />
+						</div>
+
+						<div class="min-w-0 flex-1">
+							<div class="flex items-center gap-2 min-w-0">
+								<h2 class="truncate font-heading text-xl font-bold tracking-tight text-foreground sm:text-2xl">
+									{playback.now?.title ?? 'Nothing playing'}
+								</h2>
+								{#if playback.now}
+									<AiBadge verdict={isSongAi({ artists: playback.now.artists ?? '', artist_runs: playback.now.artistRuns })} />
+								{/if}
+							</div>
+							<div class="mt-1 flex items-center gap-1.5 truncate text-sm font-medium text-muted-foreground">
+								{#if playback.now?.explicit}
+									<ExplicitIcon class="h-3.5 w-3.5 shrink-0" />
+								{/if}
+								<span class="truncate">
+									<ArtistLine
+										runs={playback.now?.artistRuns}
+										text={playback.now?.artists ?? ''}
+										class="text-muted-foreground hover:text-foreground transition-colors"
+									/>
+								</span>
+								{#if playback.now?.audioQuality}
+									<AudioQualityBadge quality={playback.now?.audioQuality} size="sm" class="shrink-0" />
+								{/if}
+							</div>
+						</div>
+
+						{#if playback.now && !api.isLocalId(playback.now.videoId)}
+							<div class="flex shrink-0 items-center gap-1">
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									onclick={toggleLike}
+									aria-label="Like track"
+									class="hover:text-foreground cursor-pointer"
+								>
+									<span
+										class="inline-flex"
+										class:animate-heart-pop={justLiked}
+										onanimationend={() => (justLiked = false)}
+									>
+										<HugeiconsIcon
+											icon={FavouriteIcon}
+											class="h-5 w-5 {playback.rating === 'like' ? 'fill-current text-primary' : 'text-muted-foreground'}"
+										/>
+									</span>
+								</Button>
+								{#if currentSong}
+									<TrackMenu
+										song={currentSong}
+										onAdd={() => openAddToPlaylist(currentSong)}
+										triggerClass="hover:text-foreground cursor-pointer"
+									/>
+								{/if}
 							</div>
 						{/if}
 					</div>
 
-					<div class="min-w-0 flex-1">
-						<div class="flex items-center gap-2 min-w-0">
-							<h2 class="truncate font-heading text-xl font-bold tracking-tight text-foreground sm:text-2xl">
-								{playback.now?.title ?? 'Nothing playing'}
-							</h2>
-							{#if playback.now}
-								<AiBadge verdict={isSongAi({ artists: playback.now.artists ?? '', artist_runs: playback.now.artistRuns })} />
-							{/if}
-						</div>
-						<div class="mt-1 flex items-center gap-1.5 truncate text-sm font-medium text-muted-foreground">
-							{#if playback.now?.explicit}
-								<ExplicitIcon class="h-3.5 w-3.5 shrink-0" />
-							{/if}
-							<span class="truncate">
-								<ArtistLine
-									runs={playback.now?.artistRuns}
-									text={playback.now?.artists ?? ''}
-									class="text-muted-foreground hover:text-foreground transition-colors"
-								/>
-							</span>
-							{#if playback.now?.audioQuality}
-								<AudioQualityBadge quality={playback.now?.audioQuality} size="sm" class="shrink-0" />
-							{/if}
-						</div>
-					</div>
-
-					{#if playback.now && !api.isLocalId(playback.now.videoId)}
-						<div class="flex shrink-0 items-center gap-1">
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								onclick={toggleLike}
-								aria-label="Like track"
-								class="hover:text-foreground cursor-pointer"
-							>
-								<span
-									class="inline-flex"
-									class:animate-heart-pop={justLiked}
-									onanimationend={() => (justLiked = false)}
-								>
-									<HugeiconsIcon
-										icon={FavouriteIcon}
-										class="h-5 w-5 {playback.rating === 'like' ? 'fill-current text-primary' : 'text-muted-foreground'}"
-									/>
-								</span>
-							</Button>
-							{#if currentSong}
-								<TrackMenu
-									song={currentSong}
-									onAdd={() => openAddToPlaylist(currentSong)}
-									triggerClass="hover:text-foreground cursor-pointer"
-								/>
-							{/if}
-						</div>
-					{/if}
-				</div>
-
-				<!-- Middle: Lyrics / Queue / Comments panel -->
-				<div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-					{#if userShowPanel}
+					<!-- Middle: Lyrics / Queue / Comments panel -->
+					<div class="mx-auto flex w-full max-w-2xl min-h-0 flex-1 flex-col overflow-hidden">
 						{#if activeTab === 'lyrics'}
 							<section class="relative flex h-full w-full min-h-0 flex-col overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_6%,black_94%,transparent_100%)]">
 								<LyricsView expanded={true} />
@@ -562,24 +558,39 @@
 								<CommentsView videoId={playback.now?.videoId} />
 							</section>
 						{/if}
-					{/if}
-				</div>
-
-				<!-- Idle portrait ambient view: centered focal artwork + bottom-left title & artist after 3s -->
-				{#if !userShowPanel}
-					<div
-						class="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center px-6 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {portraitIdle
-							? 'opacity-100 scale-100'
-							: 'opacity-0 scale-90'}"
-						aria-hidden={!portraitIdle}
-					>
-						<div class="aspect-square w-[min(76vw,48vh,26rem)] overflow-hidden rounded-3xl ring-1 ring-white/15 shadow-[0_28px_80px_rgba(0,0,0,0.6)]">
+					</div>
+				{:else}
+					<!-- No panel open: artwork always centered vertically & horizontally; title & artist bottom-left above player bar -->
+					<div class="flex min-h-0 flex-1 flex-col items-center justify-center px-2">
+						<div
+							role="button"
+							tabindex="0"
+							onclick={() => handleTogglePause()}
+							onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleTogglePause()}
+							class="group/art relative aspect-square w-[min(78vw,48vh,28rem)] cursor-pointer overflow-hidden rounded-3xl ring-1 ring-white/15 shadow-[0_28px_80px_rgba(0,0,0,0.6)] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.01]"
+							title={playback.paused ? 'Play' : 'Pause'}
+						>
 							{#if coverSrc}
 								<img
 									src={coverSrc}
 									alt={playback.now?.title ?? 'Album Art'}
 									class="h-full w-full object-cover"
+									in:fade={{ duration: 250 }}
 								/>
+								{#if prefs.animatedAlbumArt && canvasUrl}
+									<!-- svelte-ignore a11y_media_has_caption -->
+									<video
+										bind:this={canvasVideoEl}
+										src={canvasUrl}
+										autoplay
+										loop
+										muted
+										playsinline
+										onloadeddata={() => (canvasReady = true)}
+										oncanplay={() => (canvasReady = true)}
+										class="pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ease-out {canvasReady ? 'opacity-100' : 'opacity-0'}"
+									></video>
+								{/if}
 							{:else}
 								<div class="flex h-full w-full items-center justify-center bg-muted text-muted-foreground/40">
 									<HugeiconsIcon icon={MusicNote01Icon} class="h-20 w-20" />
@@ -587,35 +598,77 @@
 							{/if}
 						</div>
 					</div>
+
 					<div
-						class="pointer-events-none absolute bottom-10 left-6 right-6 z-20 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {portraitIdle
-							? 'opacity-100 translate-y-0'
-							: 'opacity-0 translate-y-4'}"
-						aria-hidden={!portraitIdle}
+						class="flex w-full shrink-0 items-center justify-between gap-3 px-1 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {portraitIdle
+							? 'translate-y-24'
+							: 'translate-y-0'}"
 					>
-						<div class="flex items-center gap-2 min-w-0">
-							<h2 class="truncate font-heading text-2xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)]">
-								{playback.now?.title ?? 'Nothing playing'}
-							</h2>
-							{#if playback.now}
-								<AiBadge verdict={isSongAi({ artists: playback.now.artists ?? '', artist_runs: playback.now.artistRuns })} />
-							{/if}
+						<div class="min-w-0 flex-1">
+							<div class="flex items-center gap-2 min-w-0">
+								<h2 class="truncate font-heading text-2xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)]">
+									{playback.now?.title ?? 'Nothing playing'}
+								</h2>
+								{#if playback.now}
+									<AiBadge verdict={isSongAi({ artists: playback.now.artists ?? '', artist_runs: playback.now.artistRuns })} />
+								{/if}
+							</div>
+							<div class="mt-1 flex items-center gap-1.5 truncate text-sm font-medium text-white/80 drop-shadow-[0_1px_8px_rgba(0,0,0,0.6)]">
+								{#if playback.now?.explicit}
+									<ExplicitIcon class="h-3.5 w-3.5 shrink-0" />
+								{/if}
+								<span class="truncate">
+									<ArtistLine
+										runs={playback.now?.artistRuns}
+										text={playback.now?.artists ?? ''}
+										class="text-white/80 hover:text-white transition-colors"
+									/>
+								</span>
+								{#if playback.now?.audioQuality}
+									<AudioQualityBadge quality={playback.now?.audioQuality} size="sm" class="shrink-0" />
+								{/if}
+							</div>
 						</div>
-						<div class="mt-1 flex items-center gap-1.5 truncate text-sm font-medium text-white/80 drop-shadow-[0_1px_8px_rgba(0,0,0,0.6)]">
-							{#if playback.now?.explicit}
-								<ExplicitIcon class="h-3.5 w-3.5 shrink-0" />
-							{/if}
-							<span class="truncate">{playback.now?.artists ?? ''}</span>
-							{#if playback.now?.audioQuality}
-								<AudioQualityBadge quality={playback.now?.audioQuality} size="sm" class="shrink-0" />
-							{/if}
-						</div>
+
+						{#if playback.now && !api.isLocalId(playback.now.videoId)}
+							<div
+								class="flex shrink-0 items-center gap-1 transition-opacity duration-300 {portraitIdle
+									? 'opacity-0 pointer-events-none'
+									: 'opacity-100 pointer-events-auto'}"
+							>
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									onclick={toggleLike}
+									aria-label="Like track"
+									class="text-white/80 hover:text-white cursor-pointer"
+								>
+									<span
+										class="inline-flex"
+										class:animate-heart-pop={justLiked}
+										onanimationend={() => (justLiked = false)}
+									>
+										<HugeiconsIcon
+											icon={FavouriteIcon}
+											class="h-5 w-5 {playback.rating === 'like' ? 'fill-current text-primary' : 'text-white/80'}"
+										/>
+									</span>
+								</Button>
+								{#if currentSong}
+									<TrackMenu
+										song={currentSong}
+										onAdd={() => openAddToPlaylist(currentSong)}
+										triggerClass="text-white/80 hover:text-white cursor-pointer"
+									/>
+								{/if}
+							</div>
+						{/if}
 					</div>
 				{/if}
 
-				<!-- Bottom: Scrubber & playback controls always pinned to bottom (fades out when idle with no panel) -->
+				<!-- Bottom: Full-width scrubber & playback controls -->
 				<div
-					class="shrink-0 space-y-3 pt-2 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {portraitIdle
+					class="w-full shrink-0 space-y-3 pt-2 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {portraitIdle
 						? 'opacity-0 translate-y-4 pointer-events-none'
 						: 'opacity-100 translate-y-0'}"
 				>
