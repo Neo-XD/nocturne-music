@@ -1054,6 +1054,26 @@ mod tests {
     }
 
     #[test]
+    fn long_term_retention_keeps_plays_beyond_30_days() {
+        let d = db();
+        let day = 24 * 60 * 60;
+        let window_30d = 30 * day;
+        let retention_2y = 2 * 365 * day;
+        let now = 200_000_000;
+        let old_ts = now - (45 * day);
+        let recent_ts = now - (5 * day);
+
+        d.record_play("old", r#"{"id":"old"}"#, old_ts, retention_2y);
+        d.record_play("recent", r#"{"id":"recent"}"#, recent_ts, retention_2y);
+
+        // Long-term raw query retains both plays.
+        assert_eq!(d.raw_plays(now - 365 * day).len(), 2);
+        // 30-day On Repeat queries exclude the 45-day-old play.
+        assert_eq!(d.top_plays(now - window_30d, 20), vec![(r#"{"id":"recent"}"#.to_string(), 1)]);
+        assert_eq!(d.play_counts(now - window_30d), vec![("recent".to_string(), 1)]);
+    }
+
+    #[test]
     fn auth_identity_projections_are_updated_and_cleared_together() {
         let d = db();
         d.set_auth_identity(

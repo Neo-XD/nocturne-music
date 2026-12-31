@@ -306,6 +306,21 @@
 
 	<!-- Main Stats Body -->
 	<main class="mt-8 space-y-8 pb-16">
+		<!-- Nocturne Rewind Banner -->
+		<a
+			href="/rewind"
+			class="group flex items-center justify-between gap-4 rounded-2xl border border-white/12 bg-gradient-to-r from-violet-500/15 via-fuchsia-500/10 to-rose-500/15 px-5 py-4 backdrop-blur-md transition-all hover:border-white/25 hover:from-violet-500/20 hover:to-rose-500/20"
+		>
+			<div>
+				<div class="text-[11px] font-bold uppercase tracking-[0.14em] text-violet-300">Nocturne Rewind · {new Date().getFullYear()}</div>
+				<div class="mt-0.5 text-base font-bold text-foreground">Open your year in sound</div>
+			</div>
+			<span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-black transition-transform group-hover:translate-x-0.5">
+				<span>Open Rewind</span>
+				<HugeiconsIcon icon={ArrowRight01Icon} class="h-3.5 w-3.5" />
+			</span>
+		</a>
+
 		{#if loading && !localStats && !lastfmStats}
 			<div class="flex flex-col items-center justify-center py-24 gap-3 text-muted-foreground">
 				<div class="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent"></div>

@@ -31,6 +31,7 @@ pub const ON_REPEAT_ID: &str = "LIMUSIC_ON_REPEAT";
 /// How far back On Repeat looks. A month is long enough to survive a quiet week and short enough
 /// that the list still turns over with what you're actually playing.
 pub const ON_REPEAT_WINDOW_SECS: i64 = 30 * 24 * 60 * 60;
+pub const PLAYS_RETENTION_SECS: i64 = 2 * 365 * 24 * 60 * 60;
 /// How many songs it holds by default (user-customizable in settings).
 pub const ON_REPEAT_LIMIT: usize = 50;
 
@@ -3220,7 +3221,7 @@ impl AppState {
         // YouTube Music playlist — a row pointing at a path on this disk doesn't belong in it.
         if let Some(item) = played.filter(|i| !crate::local::is_local_song(&i.video_id)) {
             if let Ok(json) = serde_json::to_string(&item) {
-                self.db.record_play(&item.video_id, &json, now_secs(), ON_REPEAT_WINDOW_SECS);
+                self.db.record_play(&item.video_id, &json, now_secs(), PLAYS_RETENTION_SECS);
             }
         }
 

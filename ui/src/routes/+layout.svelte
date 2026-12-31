@@ -57,6 +57,8 @@
 	import { win, initWin, setWindowFullscreen, onFullscreenExit } from '$lib/win.svelte';
 	import { initZoom } from '$lib/zoom';
 	import { initShortcuts } from '$lib/shortcuts.svelte';
+	import * as api from '$lib/api';
+	import { REWIND_DISMISSED_KEY, shouldShowRewindPopup } from '$lib/rewind';
 	import {
 		updateState,
 		installUpdate,
@@ -189,6 +191,21 @@
 	// Apply the saved accent color before the first paint (ssr=false → nothing renders until now).
 	if (browser) initTheme();
 
+	let rewindPromptOpen = $state(false);
+	const rewindYear = new Date().getFullYear();
+
+	function dismissRewindPrompt() {
+		try {
+			localStorage.setItem(REWIND_DISMISSED_KEY, String(rewindYear));
+		} catch {}
+		rewindPromptOpen = false;
+	}
+
+	function openRewindFromPrompt() {
+		dismissRewindPrompt();
+		void goto('/rewind');
+	}
+
 	// Mirrors the condition that renders FullscreenPlayer, so a track ending cannot leave the window fullscreen with no overlay.
 	$effect(() => {
 		void setWindowFullscreen(np.fullscreenOpen && !!playback.now);
@@ -212,6 +229,22 @@
 				ui.onboardingOpen = true;
 			}
 		} catch {}
+		void (async () => {
+			try {
+				const dismissed = localStorage.getItem(REWIND_DISMISSED_KEY);
+				const now = new Date();
+				if (now.getMonth() === 11 && dismissed !== String(now.getFullYear())) {
+					const [local, lfm] = await Promise.all([
+						api.getLocalStats(365).catch(() => null),
+						api.lastfmStatus().catch(() => null)
+					]);
+					const hasData = (local?.totalPlays ?? 0) > 0 || !!lfm?.connected;
+					if (shouldShowRewindPopup(now, hasData, dismissed)) {
+						rewindPromptOpen = true;
+					}
+				}
+			} catch {}
+		})();
 		const teardownZoom = initZoom();
 		const teardownShortcuts = initShortcuts();
 		return () => {
@@ -485,6 +518,35 @@
 
 	{#if np.fullscreenOpen && playback.now}
 		<FullscreenPlayer />
+	{/if}
+
+	{#if rewindPromptOpen}
+		<div
+			transition:fade={{ duration: 180 }}
+			class="fixed inset-0 z-[110] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+		>
+			<div
+				class="w-full max-w-sm rounded-3xl border border-white/15 bg-card/95 p-6 shadow-2xl backdrop-blur-xl"
+			>
+				<div class="text-[11px] font-bold uppercase tracking-[0.14em] text-violet-300">
+					Nocturne Rewind · {rewindYear}
+				</div>
+				<h2 class="mt-2 text-2xl font-bold tracking-tight text-foreground">
+					Your year in sound is ready
+				</h2>
+				<p class="mt-2 text-sm text-muted-foreground">
+					Explore your top artists, tracks, listening peak hours, and shareable story card.
+				</p>
+				<div class="mt-5 flex items-center justify-end gap-2">
+					<Button variant="ghost" size="sm" onclick={dismissRewindPrompt} class="cursor-pointer">
+						Later
+					</Button>
+					<Button size="sm" onclick={openRewindFromPrompt} class="cursor-pointer rounded-full px-4">
+						Open Rewind
+					</Button>
+				</div>
+			</div>
+		</div>
 	{/if}
 
 	<!-- The two notification banners below run at z-[100]. Dialogs and menus sit at z-50 and portal to

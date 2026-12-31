@@ -469,6 +469,23 @@
 		     gap-10, not gap-8: with a heading, a row of cards and no rule between them, shelves any
 		     closer than this stop reading as separate sections. -->
 		<div class="content-in flex flex-col gap-10">
+			<a
+				href="/rewind"
+				class="group flex items-center justify-between gap-4 rounded-2xl border border-white/12 bg-gradient-to-r from-violet-500/15 via-fuchsia-500/10 to-rose-500/15 px-5 py-3.5 backdrop-blur-md transition-all hover:border-white/25 hover:from-violet-500/20 hover:to-rose-500/20"
+			>
+				<div>
+					<div class="text-[10.5px] font-bold uppercase tracking-[0.14em] text-violet-300">
+						Nocturne Rewind · {new Date().getFullYear()}
+					</div>
+					<div class="mt-0.5 text-sm font-semibold text-foreground">
+						Your year in sound is ready
+					</div>
+				</div>
+				<span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-black transition-transform group-hover:translate-x-0.5">
+					<span>Explore</span>
+					<HugeiconsIcon icon={ArrowRight01Icon} class="h-3.5 w-3.5" />
+				</span>
+			</a>
 			{#if visible.length === 0 && !loading}
 				<div class="flex flex-col items-center justify-center py-20 text-center">
 					<p class="text-sm font-medium text-muted-foreground">Everything on home is switched off.</p>
