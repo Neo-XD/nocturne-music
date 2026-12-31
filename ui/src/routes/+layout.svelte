@@ -94,14 +94,22 @@
 				np.open = !np.open;
 				return;
 			}
+			// Read visibility before clearing np.open so clicking `i` over NowPlaying opens the sidebar.
+			const wasVisible = activeRightSidebar === 'np' && !np.open;
 			np.open = false;
+			if (wasVisible) {
+				np.sidebarOpen = false;
+				activeRightSidebar = null;
+			} else {
+				np.sidebarOpen = true;
+				activeRightSidebar = 'np';
+			}
+			return;
 		}
 		if (activeRightSidebar === id) {
-			if (id === 'np') np.sidebarOpen = false;
 			activeRightSidebar = null;
 		} else {
-			if (id === 'np') np.sidebarOpen = true;
-			else np.sidebarOpen = false;
+			np.sidebarOpen = false;
 			activeRightSidebar = id;
 		}
 	}
@@ -150,8 +158,11 @@
 	});
 
 	$effect(() => {
-		if (np.sidebarOpen && activeRightSidebar === null && !np.open) {
+		if (np.open) return;
+		if (np.sidebarOpen && activeRightSidebar === null) {
 			activeRightSidebar = 'np';
+		} else if (!np.sidebarOpen && activeRightSidebar === 'np') {
+			activeRightSidebar = null;
 		} else {
 			np.sidebarOpen = npSidebarOpen;
 		}

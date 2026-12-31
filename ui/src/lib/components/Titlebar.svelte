@@ -248,7 +248,7 @@
 			>
 				<HugeiconsIcon icon={Refresh03Icon} strokeWidth={2.2} class="h-4 w-4" />
 			</button>
-		{#if !prefs.homeInSidebar && prefs.appLayout !== 'applemusic'}
+		{#if !prefs.homeInSidebar}
 			<a
 				href="/"
 				class="flex h-full w-8 items-center justify-center text-foreground/80 transition-colors hover:bg-accent/10 hover:text-foreground {page.url.pathname === '/' ? 'text-primary' : ''}"

@@ -187,8 +187,10 @@ export const prefs = $state({
 	appLayout: (() => {
 		if (!browser) return 'default';
 		const saved = localStorage.getItem('app_layout_mode');
-		return saved === 'applemusic' ? 'applemusic' : 'default';
-	})(),
+		if (saved === 'applemusic') return 'applemusic';
+		if (saved && saved !== 'default') localStorage.setItem('app_layout_mode', 'default');
+		return 'default';
+	})() as AppLayoutMode,
 	fullscreenLayout: ((): FullscreenLayoutMode => {
 		if (!browser) return 'nocturne';
 		const saved = localStorage.getItem('fullscreen_layout_mode');
@@ -271,10 +273,11 @@ export const prefs = $state({
 });
 
 export function setAppLayout(layout: AppLayoutMode) {
-	prefs.appLayout = layout;
+	const next: AppLayoutMode = layout === 'applemusic' ? 'applemusic' : 'default';
+	prefs.appLayout = next;
 	if (browser) {
-		localStorage.setItem('app_layout_mode', layout);
-		document.documentElement.dataset.appLayout = layout;
+		localStorage.setItem('app_layout_mode', next);
+		document.documentElement.dataset.appLayout = next;
 	}
 }
 

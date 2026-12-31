@@ -202,7 +202,7 @@
 								<div class="grid grid-cols-2 gap-2.5">
 									{#each [
 										{
-											id: 'nocturne' as AppLayoutMode,
+											id: 'default' as AppLayoutMode,
 											name: 'Nocturne',
 											desc: 'Fluid desktop layout with collapsible sidebars and docked player.'
 										},
