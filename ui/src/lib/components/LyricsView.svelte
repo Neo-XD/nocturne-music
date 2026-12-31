@@ -543,24 +543,32 @@
 		activeBaseGlow: number,
 		activePulseGlow: number
 	): string {
+		const speed = Math.max(0.25, appearance.lyricsBounceSpeed);
 		if (rawProgress <= 0) {
 			return 'transform: translate3d(0, 0px, 0) scale(1); will-change: transform;';
 		}
 		if (rawProgress >= 1) {
+			// Match the exact lift and scale reached at progress = 1 so settle starts with zero snap.
+			const endMotionT = Math.min(1, speed);
+			const endRise = 1 - Math.pow(1 - endMotionT, 3);
+			const endPulse = Math.sin(endMotionT * Math.PI);
+			const startDropPx = -(endRise * 3.2 + endPulse * 2.0) * bounce;
+			const startScale = 1 + endPulse * 0.03 * bounce;
 			const afterMs = Math.max(0, currentMs - endMs);
-			// Active sweep stays locked to audio; speed only scales how quickly finished words settle.
-			const settleMs = Math.round(300 / Math.max(0.25, appearance.lyricsBounceSpeed));
+			const settleMs = Math.round(300 / speed);
 			const settleT = Math.min(1, afterMs / settleMs);
 			const easeOut = 1 - Math.pow(1 - settleT, 3);
-			// Start dropPx at exact end lift (-3.2 * bounce) so transition has zero snap.
-			const dropPx = -3.2 * bounce * (1 - easeOut);
+			const dropPx = startDropPx * (1 - easeOut);
+			const scale = 1 + (startScale - 1) * (1 - easeOut);
 			const glowCss = formatGlowFilter(4.0, 0.18 * (1 - easeOut), glow);
 			return settleT >= 1
 				? 'transform: translate3d(0, 0px, 0) scale(1);'
-				: `transform: translate3d(0, ${dropPx.toFixed(2)}px, 0) scale(1);${glowCss} will-change: transform;`;
+				: `transform: translate3d(0, ${dropPx.toFixed(2)}px, 0) scale(${scale.toFixed(4)});${glowCss} will-change: transform;`;
 		}
-		const rise = 1 - Math.pow(1 - progress, 3);
-		const pulse = Math.sin(progress * Math.PI);
+		// Scale motion phase independently so text sweep stays synced to audio timestamps.
+		const motionT = Math.min(1, progress * speed);
+		const rise = 1 - Math.pow(1 - motionT, 3);
+		const pulse = Math.sin(motionT * Math.PI);
 		const liftPx = -(rise * 3.2 + pulse * 2.0) * bounce;
 		const scale = 1 + pulse * 0.03 * bounce;
 		const glowCss = formatGlowFilter(4 + pulse * 10, activeBaseGlow + pulse * activePulseGlow, glow);
