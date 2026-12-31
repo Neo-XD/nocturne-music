@@ -434,12 +434,12 @@
 			>
 				<div
 					class="flex h-full w-full max-w-[100rem] min-h-0 items-center justify-center transition-[gap] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {userShowPanel
-						? 'gap-10 xl:gap-16'
+						? 'gap-10 xl:gap-16 portrait:flex-col portrait:gap-5 portrait:pb-24'
 						: 'gap-0'}"
 				>
 					<div
 						class="flex shrink-0 items-center justify-center transition-[width,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {userShowPanel
-							? 'w-[min(34vw,24rem)]'
+							? 'w-[min(34vw,24rem)] portrait:w-[min(56vw,28vh,16rem)]'
 							: 'w-[min(46vw,54vh,30rem)]'}"
 					>
 						<div
@@ -482,8 +482,8 @@
 					<!-- Right-side Lyrics / Queue / Comments slot: smoothly expands/slides from right so artwork glides both ways -->
 					<div
 						class="relative flex min-h-0 h-[82vh] flex-col overflow-hidden transition-[flex-basis,flex-grow,max-width,opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {userShowPanel
-							? 'flex-[1_1_0%] max-w-[54rem] opacity-100 translate-x-0 pointer-events-auto'
-							: 'flex-[0_0_0%] max-w-0 opacity-0 translate-x-12 pointer-events-none'}"
+							? 'flex-[1_1_0%] max-w-[54rem] opacity-100 translate-x-0 pointer-events-auto portrait:h-auto portrait:w-full portrait:max-w-2xl portrait:translate-y-0'
+							: 'flex-[0_0_0%] max-w-0 opacity-0 translate-x-12 pointer-events-none portrait:h-0 portrait:w-full portrait:max-w-2xl portrait:translate-x-0 portrait:translate-y-6'}"
 						aria-hidden={!userShowPanel}
 					>
 						{#if userShowPanel}
@@ -762,13 +762,13 @@
 			<!-- Nocturne Fullscreen Layout: Unified single tree so album art glides smoothly between centered & two-column -->
 			<main
 				class="mx-auto flex h-full w-full max-w-[100rem] min-h-0 items-center justify-center px-8 pb-6 pt-2 sm:px-12 xl:px-16 transition-[gap] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {userShowPanel
-					? 'gap-10 xl:gap-20'
+					? 'gap-10 xl:gap-20 portrait:flex-col portrait:gap-5 portrait:px-6 portrait:pb-4'
 					: 'gap-0'}"
 			>
 				<!-- Left / Center Section: Cover & Playback Transport -->
 				<section
 					class="relative flex shrink-0 flex-col items-center justify-center transition-[width,max-width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {userShowPanel
-						? 'w-full max-w-sm sm:max-w-md xl:max-w-[26rem]'
+						? 'w-full max-w-sm sm:max-w-md xl:max-w-[26rem] portrait:max-w-md'
 						: 'w-full max-w-lg sm:max-w-xl'}"
 					onwheel={wheelVolume}
 				>
@@ -779,7 +779,7 @@
 						onclick={() => handleTogglePause()}
 						onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleTogglePause()}
 						class="group/art relative aspect-square overflow-hidden rounded-3xl ring-1 ring-white/10 shadow-2xl transition-[width,max-width,max-height,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.01] cursor-pointer {userShowPanel
-							? 'w-full max-h-[44vh] max-w-[19rem] sm:max-w-[23rem] lg:max-w-[26rem]'
+							? 'w-full max-h-[44vh] max-w-[19rem] sm:max-w-[23rem] lg:max-w-[26rem] portrait:max-h-[28vh] portrait:max-w-[28vh]'
 							: 'w-full max-h-[52vh] max-w-[22rem] sm:max-w-[28rem] lg:max-w-[32rem]'}"
 						title={playback.paused ? 'Play' : 'Pause'}
 					>
@@ -824,7 +824,7 @@
 					</div>
 
 					<!-- Track Info & Metadata -->
-					<div class="mt-6 w-full {userShowPanel ? 'text-left' : 'max-w-lg text-left'}">
+					<div class="mt-6 w-full {userShowPanel ? 'text-left portrait:mt-4' : 'max-w-lg text-left'}">
 						<div class="flex items-center justify-between gap-4">
 							<div class="min-w-0 flex-1">
 								<div class="flex items-center gap-2 min-w-0">
@@ -1021,8 +1021,8 @@
 				<!-- Right Section: Smoothly expands/slides from right alongside the artwork glide -->
 				<div
 					class="relative flex min-h-0 h-[82vh] flex-col overflow-hidden transition-[flex-basis,flex-grow,max-width,opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {userShowPanel
-						? 'flex-[1_1_0%] max-w-[54rem] opacity-100 translate-x-0 pointer-events-auto'
-						: 'flex-[0_0_0%] max-w-0 opacity-0 translate-x-10 pointer-events-none'}"
+						? 'flex-[1_1_0%] max-w-[54rem] opacity-100 translate-x-0 pointer-events-auto portrait:h-auto portrait:w-full portrait:max-w-2xl portrait:translate-y-0'
+						: 'flex-[0_0_0%] max-w-0 opacity-0 translate-x-10 pointer-events-none portrait:h-0 portrait:w-full portrait:max-w-2xl portrait:translate-x-0 portrait:translate-y-6'}"
 					aria-hidden={!userShowPanel}
 				>
 					{#if userShowPanel}
