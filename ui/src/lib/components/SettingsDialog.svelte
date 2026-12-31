@@ -3599,6 +3599,55 @@
 										</button>
 									{/each}
 								</div>
+								<div class="p-4 space-y-4">
+									<div class="flex items-center justify-between">
+										<div>
+											<div class="text-xs font-semibold text-foreground">Bounce & Glow</div>
+											<p class="text-[11px] text-muted-foreground">Tune word lift/scale and drop-shadow glow intensity (0% disables glow).</p>
+										</div>
+										<button
+											type="button"
+											onclick={() => setAppearance({ lyricsBounce: 1.0, lyricsGlow: 1.0 })}
+											class="cursor-pointer rounded-md border border-border/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+										>
+											Reset
+										</button>
+									</div>
+									<div class="flex items-center justify-between gap-4">
+										<span class="text-xs font-medium text-foreground">Word bounce</span>
+										<div class="flex items-center gap-3 w-48">
+											<input
+												type="range"
+												class="range flex-1"
+												style="--pct:{(appearance.lyricsBounce / 2.0) * 100}%"
+												min="0"
+												max="2"
+												step="0.1"
+												value={appearance.lyricsBounce}
+												oninput={(e) => setAppearance({ lyricsBounce: parseFloat(e.currentTarget.value) })}
+												aria-label="Lyric word bounce"
+											/>
+											<span class="w-10 text-right text-xs font-mono text-muted-foreground">{Math.round(appearance.lyricsBounce * 100)}%</span>
+										</div>
+									</div>
+									<div class="flex items-center justify-between gap-4">
+										<span class="text-xs font-medium text-foreground">Word glow</span>
+										<div class="flex items-center gap-3 w-48">
+											<input
+												type="range"
+												class="range flex-1"
+												style="--pct:{(appearance.lyricsGlow / 2.0) * 100}%"
+												min="0"
+												max="2"
+												step="0.1"
+												value={appearance.lyricsGlow}
+												oninput={(e) => setAppearance({ lyricsGlow: parseFloat(e.currentTarget.value) })}
+												aria-label="Lyric word glow"
+											/>
+											<span class="w-10 text-right text-xs font-mono text-muted-foreground">{Math.round(appearance.lyricsGlow * 100)}%</span>
+										</div>
+									</div>
+								</div>
 							</div>
 						</section>
 

@@ -171,7 +171,12 @@ export const appearance = $state({
 	/** Cards and list items surface opacity (0.20 to 1.0). */
 	cardOpacity: 0.80,
 	/** Modal dialog backdrop scrim dimming opacity (0.0 to 0.80). */
-	overlayDimming: 0.25
+	overlayDimming: 0.25,
+
+	/** Lyric word bounce intensity multiplier (0.0 to 2.0). */
+	lyricsBounce: 1.0,
+	/** Lyric word glow intensity multiplier (0.0 to 2.0). */
+	lyricsGlow: 1.0
 });
 
 export function applyTranslucencyVars(): void {
@@ -641,7 +646,9 @@ export function initTheme(): void {
 			'dialogOpacity',
 			'sidebarOpacity',
 			'cardOpacity',
-			'overlayDimming'
+			'overlayDimming',
+			'lyricsBounce',
+			'lyricsGlow'
 		] as const) {
 			if (typeof saved?.[k] === 'number') appearance[k] = saved[k];
 		}

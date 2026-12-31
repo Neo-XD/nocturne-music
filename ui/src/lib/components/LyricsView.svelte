@@ -28,6 +28,7 @@
 <script lang="ts">
 	import * as api from '$lib/api';
 	import { link } from '$lib/link.svelte';
+	import { appearance } from '$lib/theme.svelte';
 	import KaraokeButton from './KaraokeButton.svelte';
 	import {
 		playback,
@@ -528,6 +529,8 @@
 
 		if (style === 'spicy') {
 			const dim = 'color-mix(in srgb, var(--foreground) 34%, transparent)';
+			const bounce = Math.max(0, appearance.lyricsBounce);
+			const glow = Math.max(0, appearance.lyricsGlow);
 			if (rawProgress <= 0) {
 				return {
 					bg: `linear-gradient(90deg, ${dim} 0%, ${dim} 100%)`,
@@ -536,34 +539,38 @@
 				};
 			}
 			if (isFinished) {
-				// Gently settle back down to baseline over 520ms after the word finishes.
 				const afterMs = Math.max(0, currentMs - word.end_ms);
-				const settleT = Math.min(1, afterMs / 520);
+				const settleT = Math.min(1, afterMs / 300);
 				const easeOut = 1 - Math.pow(1 - settleT, 3);
-				const dropPx = -2.2 * (1 - easeOut);
-				const glowAlpha = (0.18 * (1 - easeOut)).toFixed(2);
+				const dropPx = -2.2 * bounce * (1 - easeOut);
+				const glowAlpha = (0.18 * glow * (1 - easeOut)).toFixed(2);
+				const glowCss =
+					glow > 0
+						? ` filter: drop-shadow(0 0 ${(4.0 * glow).toFixed(1)}px rgba(255,255,255,${glowAlpha}));`
+						: '';
 				return {
 					bg: 'linear-gradient(90deg, var(--foreground) 0%, var(--foreground) 100%)',
 					cls: '',
 					style:
 						settleT >= 1
 							? 'transform: translate3d(0, 0px, 0) scale(1);'
-							: `transform: translate3d(0, ${dropPx.toFixed(2)}px, 0) scale(1); filter: drop-shadow(0 0 4.0px rgba(255,255,255,${glowAlpha})); will-change: transform;`
+							: `transform: translate3d(0, ${dropPx.toFixed(2)}px, 0) scale(1);${glowCss} will-change: transform;`
 				};
 			}
-			const lead = Math.max(0, pct - 4);
-			const feather = Math.min(100, pct + 10);
-			// C1-continuous lift: 0px at t=0 -> smooth peak -> -2.20px at t=1 (zero snap at either end).
+			const lead = Math.max(0, pct - 2);
+			const feather = Math.min(100, pct + 4);
 			const rise = 1 - Math.pow(1 - progress, 3);
 			const pulse = Math.sin(progress * Math.PI);
-			const liftPx = -(rise * 2.2 + pulse * 0.8);
-			const scale = 1 + pulse * 0.032;
-			const glowPx = (4 + pulse * 10).toFixed(1);
-			const glowAlpha = (0.18 + pulse * 0.48).toFixed(2);
+			const liftPx = -(rise * 2.2 + pulse * 0.8) * bounce;
+			const scale = 1 + pulse * 0.032 * bounce;
+			const glowPx = ((4 + pulse * 10) * glow).toFixed(1);
+			const glowAlpha = ((0.18 + pulse * 0.48) * glow).toFixed(2);
+			const glowCss =
+				glow > 0 ? ` filter: drop-shadow(0 0 ${glowPx}px rgba(255,255,255,${glowAlpha}));` : '';
 			return {
 				bg: `linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${lead}%, ${dim} ${feather}%, ${dim} 100%)`,
 				cls: '',
-				style: `transform: translate3d(0, ${liftPx.toFixed(2)}px, 0) scale(${scale.toFixed(4)}); filter: drop-shadow(0 0 ${glowPx}px rgba(255,255,255,${glowAlpha})); will-change: transform;`
+				style: `transform: translate3d(0, ${liftPx.toFixed(2)}px, 0) scale(${scale.toFixed(4)});${glowCss} will-change: transform;`
 			};
 		}
 		if (style === 'og') {
@@ -594,21 +601,26 @@
 			return 'background-image: linear-gradient(90deg, var(--foreground) 0%, var(--foreground) 100%);';
 		}
 		const pct = Math.round(easeSwipe(raw) * 100);
-		const lead = Math.max(0, pct - 4);
-		const feather = Math.min(100, pct + 12);
-		return `background-image: linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${lead}%, ${dim} ${feather}%, ${dim} 100%);`;
+		const lead = Math.max(0, pct - 2);
+		const feather = Math.min(100, pct + 4);
+		const glow = Math.max(0, appearance.lyricsGlow);
+		const glowCss =
+			glow > 0
+				? ` filter: drop-shadow(0 0 ${(14 * glow).toFixed(1)}px rgba(255,255,255,${Math.min(1, 0.45 * glow).toFixed(2)}));`
+				: '';
+		return `background-image: linear-gradient(90deg, var(--foreground) 0%, var(--foreground) ${lead}%, ${dim} ${feather}%, ${dim} 100%);${glowCss}`;
 	}
 
 	function getLineFallbackClass(isHighlight: boolean, style: LyricsAnimationStyle): string {
 		if (!isHighlight) return '';
-		if (style === 'spicy') return 'bg-clip-text text-transparent [-webkit-text-fill-color:transparent] font-bold drop-shadow-[0_0_14px_rgba(255,255,255,0.45)]';
+		if (style === 'spicy') return 'bg-clip-text text-transparent [-webkit-text-fill-color:transparent] font-bold';
 		if (style === 'og') return 'text-foreground font-bold drop-shadow-[0_0_10px_rgba(255,255,255,0.25)]';
 		return 'text-foreground font-bold';
 	}
 
 	function getLineClasses(isHighlight: boolean, isPast: boolean, dist: number, style: LyricsAnimationStyle): string {
 		if (isHighlight) {
-			if (style === 'spicy') return 'scale-[1.03] -translate-y-0.5 text-foreground font-bold opacity-100 blur-0 drop-shadow-[0_0_18px_rgba(255,255,255,0.28)]';
+			if (style === 'spicy') return 'scale-[1.03] -translate-y-0.5 text-foreground font-bold opacity-100 blur-0';
 			if (style === 'og') return 'scale-[1.03] translate-y-0 text-foreground font-bold opacity-100 blur-0 drop-shadow-[0_0_10px_rgba(255,255,255,0.25)]';
 			return 'scale-100 translate-y-0 text-foreground font-bold opacity-100 blur-0';
 		}
