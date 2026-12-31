@@ -440,13 +440,19 @@
 	<!-- Main Content Area -->
 	<div class="relative z-10 flex min-h-0 flex-1 w-full overflow-hidden">
 		{#if isPortrait}
+			{@const portraitIdle = !userShowPanel && !controlsVisible}
 			<!-- Shared portrait layout for both Nocturne and Spotify themes: art+info top, panel middle, controls bottom -->
 			<main
-				class="mx-auto flex h-full w-full max-w-2xl min-h-0 flex-col gap-4 px-5 pb-6 pt-3"
+				class="relative mx-auto flex h-full w-full max-w-2xl min-h-0 flex-col gap-4 px-5 pb-6 pt-3"
 				onwheel={wheelVolume}
+				ontouchstart={onUserActivity}
 			>
-				<!-- Top: album art on left, title & artist always to its right -->
-				<div class="flex shrink-0 flex-row items-center gap-4">
+				<!-- Top: album art on left, title & artist always to its right (fades out when idle with no panel) -->
+				<div
+					class="flex shrink-0 flex-row items-center gap-4 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {portraitIdle
+						? 'opacity-0 -translate-y-4 pointer-events-none'
+						: 'opacity-100 translate-y-0'}"
+				>
 					<div
 						role="button"
 						tabindex="0"
@@ -559,8 +565,60 @@
 					{/if}
 				</div>
 
-				<!-- Bottom: Scrubber & playback controls always pinned to bottom -->
-				<div class="shrink-0 space-y-3 pt-2">
+				<!-- Idle portrait ambient view: centered focal artwork + bottom-left title & artist after 3s -->
+				{#if !userShowPanel}
+					<div
+						class="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center px-6 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {portraitIdle
+							? 'opacity-100 scale-100'
+							: 'opacity-0 scale-90'}"
+						aria-hidden={!portraitIdle}
+					>
+						<div class="aspect-square w-[min(76vw,48vh,26rem)] overflow-hidden rounded-3xl ring-1 ring-white/15 shadow-[0_28px_80px_rgba(0,0,0,0.6)]">
+							{#if coverSrc}
+								<img
+									src={coverSrc}
+									alt={playback.now?.title ?? 'Album Art'}
+									class="h-full w-full object-cover"
+								/>
+							{:else}
+								<div class="flex h-full w-full items-center justify-center bg-muted text-muted-foreground/40">
+									<HugeiconsIcon icon={MusicNote01Icon} class="h-20 w-20" />
+								</div>
+							{/if}
+						</div>
+					</div>
+					<div
+						class="pointer-events-none absolute bottom-10 left-6 right-6 z-20 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {portraitIdle
+							? 'opacity-100 translate-y-0'
+							: 'opacity-0 translate-y-4'}"
+						aria-hidden={!portraitIdle}
+					>
+						<div class="flex items-center gap-2 min-w-0">
+							<h2 class="truncate font-heading text-2xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)]">
+								{playback.now?.title ?? 'Nothing playing'}
+							</h2>
+							{#if playback.now}
+								<AiBadge verdict={isSongAi({ artists: playback.now.artists ?? '', artist_runs: playback.now.artistRuns })} />
+							{/if}
+						</div>
+						<div class="mt-1 flex items-center gap-1.5 truncate text-sm font-medium text-white/80 drop-shadow-[0_1px_8px_rgba(0,0,0,0.6)]">
+							{#if playback.now?.explicit}
+								<ExplicitIcon class="h-3.5 w-3.5 shrink-0" />
+							{/if}
+							<span class="truncate">{playback.now?.artists ?? ''}</span>
+							{#if playback.now?.audioQuality}
+								<AudioQualityBadge quality={playback.now?.audioQuality} size="sm" class="shrink-0" />
+							{/if}
+						</div>
+					</div>
+				{/if}
+
+				<!-- Bottom: Scrubber & playback controls always pinned to bottom (fades out when idle with no panel) -->
+				<div
+					class="shrink-0 space-y-3 pt-2 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {portraitIdle
+						? 'opacity-0 translate-y-4 pointer-events-none'
+						: 'opacity-100 translate-y-0'}"
+				>
 					<div class="w-full">
 						{#if prefs.waveformSeekbar}
 							<WaveformSeekbar
