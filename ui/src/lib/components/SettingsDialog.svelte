@@ -3607,7 +3607,8 @@
 										</div>
 										<button
 											type="button"
-											onclick={() => setAppearance({ lyricsBounce: 1.0, lyricsGlow: 1.0 })}
+											onclick={() =>
+												setAppearance({ lyricsBounce: 1.0, lyricsGlow: 1.0, lyricsBounceSpeed: 1.0 })}
 											class="cursor-pointer rounded-md border border-border/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
 										>
 											Reset
@@ -3645,6 +3646,23 @@
 												aria-label="Lyric word glow"
 											/>
 											<span class="w-10 text-right text-xs font-mono text-muted-foreground">{Math.round(appearance.lyricsGlow * 100)}%</span>
+										</div>
+									</div>
+									<div class="flex items-center justify-between gap-4">
+										<span class="text-xs font-medium text-foreground">Bounce speed</span>
+										<div class="flex items-center gap-3 w-48">
+											<input
+												type="range"
+												class="range flex-1"
+												style="--pct:{((appearance.lyricsBounceSpeed - 0.5) / 2.0) * 100}%"
+												min="0.5"
+												max="2.5"
+												step="0.1"
+												value={appearance.lyricsBounceSpeed}
+												oninput={(e) => setAppearance({ lyricsBounceSpeed: parseFloat(e.currentTarget.value) })}
+												aria-label="Lyric bounce speed"
+											/>
+											<span class="w-10 text-right text-xs font-mono text-muted-foreground">{appearance.lyricsBounceSpeed.toFixed(1)}x</span>
 										</div>
 									</div>
 								</div>

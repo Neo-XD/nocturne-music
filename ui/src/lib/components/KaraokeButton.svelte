@@ -98,7 +98,8 @@
 					<span class="font-semibold text-foreground">Lyrics Motion</span>
 					<button
 						type="button"
-						onclick={() => setAppearance({ lyricsBounce: 1.0, lyricsGlow: 1.0 })}
+						onclick={() =>
+							setAppearance({ lyricsBounce: 1.0, lyricsGlow: 1.0, lyricsBounceSpeed: 1.0 })}
 						class="cursor-pointer rounded border border-border/60 px-2 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
 					>
 						Reset
@@ -136,6 +137,23 @@
 							aria-label="Lyric word glow"
 						/>
 						<span class="w-9 text-right font-mono text-[11px] text-muted-foreground">{Math.round(appearance.lyricsGlow * 100)}%</span>
+					</div>
+				</div>
+				<div class="flex items-center justify-between gap-3">
+					<span class="text-muted-foreground">Bounce speed</span>
+					<div class="flex items-center gap-2 w-40">
+						<input
+							type="range"
+							class="range flex-1"
+							style="--pct:{((appearance.lyricsBounceSpeed - 0.5) / 2.0) * 100}%"
+							min="0.5"
+							max="2.5"
+							step="0.1"
+							value={appearance.lyricsBounceSpeed}
+							oninput={(e) => setAppearance({ lyricsBounceSpeed: parseFloat(e.currentTarget.value) })}
+							aria-label="Lyric bounce speed"
+						/>
+						<span class="w-9 text-right font-mono text-[11px] text-muted-foreground">{appearance.lyricsBounceSpeed.toFixed(1)}x</span>
 					</div>
 				</div>
 			</div>

@@ -176,7 +176,9 @@ export const appearance = $state({
 	/** Lyric word bounce intensity multiplier (0.0 to 2.0). */
 	lyricsBounce: 1.0,
 	/** Lyric word glow intensity multiplier (0.0 to 2.0). */
-	lyricsGlow: 1.0
+	lyricsGlow: 1.0,
+	/** Lyric word settle/fall speed multiplier (0.5 to 2.5). */
+	lyricsBounceSpeed: 1.0
 });
 
 export function applyTranslucencyVars(): void {
@@ -648,7 +650,8 @@ export function initTheme(): void {
 			'cardOpacity',
 			'overlayDimming',
 			'lyricsBounce',
-			'lyricsGlow'
+			'lyricsGlow',
+			'lyricsBounceSpeed'
 		] as const) {
 			if (typeof saved?.[k] === 'number') appearance[k] = saved[k];
 		}

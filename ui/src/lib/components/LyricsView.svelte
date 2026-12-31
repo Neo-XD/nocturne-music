@@ -548,7 +548,9 @@
 		}
 		if (rawProgress >= 1) {
 			const afterMs = Math.max(0, currentMs - endMs);
-			const settleT = Math.min(1, afterMs / 300);
+			// Active sweep stays locked to audio; speed only scales how quickly finished words settle.
+			const settleMs = Math.round(300 / Math.max(0.25, appearance.lyricsBounceSpeed));
+			const settleT = Math.min(1, afterMs / settleMs);
 			const easeOut = 1 - Math.pow(1 - settleT, 3);
 			// Start dropPx at exact end lift (-3.2 * bounce) so transition has zero snap.
 			const dropPx = -3.2 * bounce * (1 - easeOut);
