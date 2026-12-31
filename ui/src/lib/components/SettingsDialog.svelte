@@ -1753,7 +1753,7 @@
 			glassyWarp: 1.5,
 			glassySpeed: 0.5,
 			glassyLightness: 0.45,
-			glassyBlur: 18,
+			glassyBlur: 50,
 			glassySaturation: 1.0
 		});
 		toast.success('Reset Glassy theme background settings');
